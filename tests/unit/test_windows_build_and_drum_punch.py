@@ -42,7 +42,6 @@ def test_the_windows_build_script_uses_windows_line_endings():
 
 def test_the_build_compiles_the_real_program_entry_point():
     script = _build_script()
-    lines = [line.strip() for line in script.splitlines()]
     assert (REPOSITORY / "src" / "korshmer" / "__main__.py").is_file()
     assert "--python-flag=-m" in script and "--mode=standalone" in script
 
