@@ -21,28 +21,67 @@ def build_wheel():
     return result.returncode == 0
 
 
-def build_pyinstaller(target_name: str = "korshmer"):
+PYINSTALLER_EXCLUDES = (
+    "torch._dynamo",
+    "torch._inductor",
+    "torch._lazy",
+    "torch._numpy",
+    "torch.onnx",
+    "torch.utils.benchmark",
+    "torch.utils.tensorboard",
+    "triton",
+    "numba.cuda",
+    "numba.tests",
+    "onnxruntime.quantization",
+    "onnxruntime.tools",
+    "onnxruntime.transformers",
+    "basic_pitch.data",
+    "basic_pitch.train",
+    "pytest",
+    "_pytest",
+)
+PYINSTALLER_HIDDEN = ("numba._devicearray",)
+
+
+def pyinstaller_command(target_name: str = "korshmer", onefile: bool = False):
+    command = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--onefile" if onefile else "--onedir",
+        "--name",
+        target_name,
+    ]
+    for module in PYINSTALLER_EXCLUDES:
+        command += ["--exclude-module", module]
+    for module in PYINSTALLER_HIDDEN:
+        command += ["--hidden-import", module]
+    return [
+        *command,
+        "--add-data",
+        "src/korshmer/constants.py:korshmer",
+        "src/korshmer/__main__.py",
+    ]
+
+
+def build_pyinstaller(target_name: str = "korshmer", onefile: bool = False):
     result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "PyInstaller",
-            "--onefile",
-            "--name",
-            target_name,
-            "--add-data",
-            "src/korshmer/constants.py:korshmer",
-            "src/korshmer/__main__.py",
-        ],
+        pyinstaller_command(target_name, onefile=onefile),
         cwd=Path(__file__).parent.parent,
     )
     return result.returncode == 0
 
 
-def executable_path(target_name: str = "korshmer", system: str | None = None):
+def executable_path(
+    target_name: str = "korshmer",
+    system: str | None = None,
+    onefile: bool = False,
+):
     system = system or platform.system()
     suffix = ".exe" if system == "Windows" else ""
-    return ROOT / "dist" / (target_name + suffix)
+    folder = ROOT / "dist" if onefile else ROOT / "dist" / target_name
+    return folder / (target_name + suffix)
 
 
 def find_signtool():
@@ -153,6 +192,11 @@ def main():
         "--pyinstaller", action="store_true", help="Build standalone executable"
     )
     parser.add_argument(
+        "--onefile",
+        action="store_true",
+        help="Build one executable file instead of a folder (starts slower)",
+    )
+    parser.add_argument(
         "--sign",
         action="store_true",
         help="Code sign the executable built with --pyinstaller",
@@ -167,6 +211,8 @@ def main():
 
     if args.sign and not args.pyinstaller:
         parser.error("--sign needs --pyinstaller")
+    if args.onefile and not args.pyinstaller:
+        parser.error("--onefile needs --pyinstaller")
 
     if not (args.wheel or args.pyinstaller or args.briefcase):
         parser.print_help()
@@ -182,14 +228,14 @@ def main():
 
     if args.pyinstaller:
         print("Building PyInstaller executable...")
-        if build_pyinstaller():
+        if build_pyinstaller(onefile=args.onefile):
             print("PyInstaller build successful")
         else:
             print("PyInstaller build failed")
             sys.exit(1)
         if args.sign:
             print("Signing executable...")
-            if sign_executable(executable_path()):
+            if sign_executable(executable_path(onefile=args.onefile)):
                 print("Signing successful")
             else:
                 print("Signing failed")
