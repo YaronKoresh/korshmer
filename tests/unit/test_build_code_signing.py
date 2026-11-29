@@ -149,7 +149,7 @@ def test_failed_signing_exits_with_error(build_all, monkeypatch):
     monkeypatch.setattr(
         build_all.sys, "argv", ["build_all.py", "--pyinstaller", "--sign"]
     )
-    monkeypatch.setattr(build_all, "build_pyinstaller", lambda: True)
+    monkeypatch.setattr(build_all, "build_pyinstaller", lambda **kw: True)
     monkeypatch.setattr(build_all, "sign_executable", lambda path: False)
     with pytest.raises(SystemExit) as info:
         build_all.main()
@@ -160,7 +160,7 @@ def test_successful_signing_does_not_exit(build_all, monkeypatch):
     monkeypatch.setattr(
         build_all.sys, "argv", ["build_all.py", "--pyinstaller", "--sign"]
     )
-    monkeypatch.setattr(build_all, "build_pyinstaller", lambda: True)
+    monkeypatch.setattr(build_all, "build_pyinstaller", lambda **kw: True)
     signed = []
     monkeypatch.setattr(
         build_all, "sign_executable", lambda path: signed.append(path) or True
