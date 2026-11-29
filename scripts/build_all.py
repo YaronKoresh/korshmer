@@ -21,22 +21,49 @@ def build_wheel():
     return result.returncode == 0
 
 
+PYINSTALLER_MODULES = ("korshmer", "demucs")
+PYINSTALLER_DATA = ("basic_pitch", "demucs", "sklearn.utils._repr_html")
+BESIDE_EXECUTABLE = ("fluidsynth", "models")
+
+
+def pyinstaller_command(target_name: str = "korshmer"):
+    command = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--onefile",
+        "--name",
+        target_name,
+    ]
+    for package in PYINSTALLER_MODULES:
+        command += ["--collect-submodules", package]
+    for package in PYINSTALLER_DATA:
+        command += ["--collect-data", package]
+    return [
+        *command,
+        "--add-data",
+        "src/korshmer/constants.py:korshmer",
+        "src/korshmer/__main__.py",
+    ]
+
+
+def copy_beside_executable(folder, root=ROOT):
+    copied = []
+    for name in BESIDE_EXECUTABLE:
+        source = Path(root) / name
+        if source.is_dir():
+            shutil.copytree(source, Path(folder) / name, dirs_exist_ok=True)
+            copied.append(name)
+    return copied
+
+
 def build_pyinstaller(target_name: str = "korshmer"):
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "PyInstaller",
-            "--onefile",
-            "--name",
-            target_name,
-            "--add-data",
-            "src/korshmer/constants.py:korshmer",
-            "src/korshmer/__main__.py",
-        ],
-        cwd=Path(__file__).parent.parent,
-    )
-    return result.returncode == 0
+    result = subprocess.run(pyinstaller_command(target_name), cwd=ROOT)
+    if result.returncode != 0:
+        return False
+    copy_beside_executable(executable_path(target_name).parent)
+    return True
 
 
 def executable_path(target_name: str = "korshmer", system: str | None = None):
