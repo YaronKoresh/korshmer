@@ -1,0 +1,16 @@
+{
+  "action": "closed",
+  "number": 26,
+  "pull_request": {
+    "number": 26,
+    "title": "Record pull request events as git refs",
+    "user": {
+      "login": "YaronKoresh"
+    },
+    "head": {
+      "ref": "ci/pr-events-workflows",
+      "sha": "c6053085f01eef4832aa788b557e9e9554347ebd"
+    },
+    "merged": true
+  }
+}
