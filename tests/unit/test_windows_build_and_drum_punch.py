@@ -310,3 +310,16 @@ def test_the_build_bundles_every_module_of_the_program():
     assert lazy
     for name in lazy:
         assert importlib.util.find_spec(name) is not None, name
+
+
+def test_numba_keeps_the_module_its_dispatcher_loads_from_c():
+    if "numba.cuda" in _options("nofollow-import-to"):
+        assert "numba._devicearray" in _options("include-module")
+    spec = importlib.util.find_spec("numba._dispatcher")
+    if spec is None:
+        pytest.skip("numba is not installed")
+    binary = Path(spec.origin).read_bytes()
+    for name in _options("include-module"):
+        if name.startswith("numba."):
+            assert name.encode() in binary
+            assert importlib.util.find_spec(name) is not None
