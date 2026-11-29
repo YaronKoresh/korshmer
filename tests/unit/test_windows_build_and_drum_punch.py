@@ -342,6 +342,8 @@ def test_the_style_sheets_sklearn_reads_when_imported_are_bundled():
         pytest.skip("scikit-learn is not installed")
     source = Path(spec.origin).read_text(encoding="utf-8")
     assert "_CSS_STYLE = _get_css_style()" in source
-    for sheet in ("estimator.css", "params.css", "features.css"):
+    sheets = re.findall(r'Path\(__file__\)\.parent / "([\w.]+\.css)"', source)
+    assert "estimator.css" in sheets
+    for sheet in sheets:
         assert (Path(spec.origin).parent / sheet).is_file()
     assert "sklearn.utils._repr_html" in _options("include-package-data")
