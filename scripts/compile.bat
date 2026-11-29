@@ -45,6 +45,8 @@ python -m nuitka ^
 --include-package-data=numba ^
 --include-package-data=basic_pitch ^
 --include-package-data=demucs ^
+--include-package-data=librosa ^
+--include-package-data=sklearn.utils._repr_html ^
 --include-module=numba._devicearray ^
 --include-package=basic_pitch ^
 --include-package=demucs ^

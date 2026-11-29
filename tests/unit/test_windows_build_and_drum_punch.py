@@ -249,7 +249,7 @@ def test_the_build_leaves_out_only_parts_the_program_never_loads():
     assert "*.tests" not in left_out
     assert "sklearn" not in _options("include-package")
     assert "sklearn.cluster" in _options("include-package")
-    assert "librosa" not in _options("include-package-data")
+    assert "librosa" in _options("include-package-data")
     spectrum = REPOSITORY / "src" / "korshmer" / "visualization" / "spectrum.py"
     assert 'matplotlib.use("Agg")' in spectrum.read_text(encoding="utf-8")
 
@@ -323,3 +323,27 @@ def test_numba_keeps_the_module_its_dispatcher_loads_from_c():
         if name.startswith("numba."):
             assert name.encode() in binary
             assert importlib.util.find_spec(name) is not None
+
+
+def test_the_data_files_librosa_reads_when_imported_are_bundled():
+    spec = importlib.util.find_spec("librosa")
+    if spec is None:
+        pytest.skip("librosa is not installed")
+    data = Path(spec.origin).parent / "util" / "example_data"
+    assert (data / "registry.txt").is_file()
+    files = (data.parent / "files.py").read_text(encoding="utf-8")
+    assert "registry.txt" in files
+    assert "librosa" in _options("include-package-data")
+
+
+def test_the_style_sheets_sklearn_reads_when_imported_are_bundled():
+    spec = importlib.util.find_spec("sklearn.utils._repr_html.estimator")
+    if spec is None:
+        pytest.skip("scikit-learn is not installed")
+    source = Path(spec.origin).read_text(encoding="utf-8")
+    assert "_CSS_STYLE = _get_css_style()" in source
+    sheets = re.findall(r'Path\(__file__\)\.parent / "([\w.]+\.css)"', source)
+    assert "estimator.css" in sheets
+    for sheet in sheets:
+        assert (Path(spec.origin).parent / sheet).is_file()
+    assert "sklearn.utils._repr_html" in _options("include-package-data")
