@@ -25,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `korshmer.exe` no longer stops at start with `FileNotFoundError` for `librosa\util\example_data\registry.txt`: the build bundles the data files of librosa again, which librosa reads as soon as it is imported.
+- `korshmer.exe` no longer stops with `FileNotFoundError` for `estimator.css` the first time it uses scikit-learn (when it groups sounds with KMeans): the build bundles the three style sheets that scikit-learn reads as soon as it is imported.
 - `korshmer.exe` no longer stops at start with `ImportError: numba._devicearray failed to import`: the build leaves out the CUDA part of Numba but keeps the one module of it that Numba's dispatcher loads from its own compiled code.
 - Closing a window while the spectrogram of a file is still being drawn no longer stops the program with `QThread: Destroyed while thread is still running`: the drawing runs to its end on its own, and the program waits for it when it quits.
 - `korshmer.exe` no longer stops at start with `ModuleNotFoundError: No module named 'korshmer.audio_processing.effects'`: the build takes in every module of the program, also the ones it loads by name only when they are first needed, such as the effects, equalizers, dynamics and audio saving behind `korshmer.audio_processing`.
