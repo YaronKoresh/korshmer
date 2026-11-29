@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The PyInstaller build (`poe build-exe`) starts instead of stopping with `ModuleNotFoundError: No module named 'korshmer.audio_processing.effects'`: it takes in every module of the program and of Demucs, the transcription model of Basic Pitch, the Demucs model descriptions and the style sheets scikit-learn reads when imported, and it copies `fluidsynth/` and `models/` beside the program, where the program looks for them.
 - `korshmer.exe` no longer stops at start with `FileNotFoundError` for `librosa\util\example_data\registry.txt`: the build bundles the data files of librosa again, which librosa reads as soon as it is imported.
 - `korshmer.exe` no longer stops with `FileNotFoundError` for `estimator.css` the first time it uses scikit-learn (when it groups sounds with KMeans): the build bundles the three style sheets that scikit-learn reads as soon as it is imported.
 - `korshmer.exe` no longer stops at start with `ImportError: numba._devicearray failed to import`: the build leaves out the CUDA part of Numba but keeps the one module of it that Numba's dispatcher loads from its own compiled code.

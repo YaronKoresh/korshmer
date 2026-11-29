@@ -102,7 +102,7 @@ scripts\compile.bat
 
 The script installs Nuitka if it is missing, downloads the AI models into `models/`, and compiles KORSHMER with the models, `fluidsynth/` and the icon included. The build takes a long time and needs several GB of free disk space. The result is the folder `build\korshmer.dist\`, with `korshmer.exe` inside it.
 
-Alternative: `poe build-exe` makes a PyInstaller build in `dist/korshmer`, and `poe build-exe-signed` also signs it.
+Alternative: `poe build-exe` makes a PyInstaller build in `dist/korshmer` and copies `fluidsynth/` and `models/` (when the models were downloaded) beside it, and `poe build-exe-signed` also signs it.
 
 | Signing on | Set these environment variables |
 |------------|---------------------------------|
