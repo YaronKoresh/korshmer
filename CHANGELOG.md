@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `korshmer.exe` built with `poe build-exe` no longer stops at start with `ModuleNotFoundError: No module named 'korshmer.audio_processing.effects'`: the build again takes in every module of the program and of Demucs and the data files of Basic Pitch, Demucs, librosa and scikit-learn, which were dropped when the build became a folder, and it copies `fluidsynth/` and `models/` beside the program, into `dist/korshmer/`, or into `dist/` with `--onefile`.
 - The PyInstaller build (`poe build-exe`) starts instead of stopping with `ModuleNotFoundError: No module named 'korshmer.audio_processing.effects'`: it takes in every module of the program and of Demucs, the transcription model of Basic Pitch, the Demucs model descriptions and the style sheets scikit-learn reads when imported, and it copies `fluidsynth/` and `models/` beside the program, where the program looks for them.
 - `korshmer.exe` no longer stops at start with `FileNotFoundError` for `librosa\util\example_data\registry.txt`: the build bundles the data files of librosa again, which librosa reads as soon as it is imported.
 - `korshmer.exe` no longer stops with `FileNotFoundError` for `estimator.css` the first time it uses scikit-learn (when it groups sounds with KMeans): the build bundles the style sheets that scikit-learn reads as soon as it is imported, whichever of them the installed version has.

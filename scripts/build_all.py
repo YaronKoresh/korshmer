@@ -41,6 +41,14 @@ PYINSTALLER_EXCLUDES = (
     "_pytest",
 )
 PYINSTALLER_HIDDEN = ("numba._devicearray",)
+PYINSTALLER_MODULES = ("korshmer", "demucs")
+PYINSTALLER_DATA = (
+    "basic_pitch",
+    "demucs",
+    "librosa",
+    "sklearn.utils._repr_html",
+)
+BESIDE_EXECUTABLE = ("fluidsynth", "models")
 
 
 def pyinstaller_command(target_name: str = "korshmer", onefile: bool = False):
@@ -57,6 +65,10 @@ def pyinstaller_command(target_name: str = "korshmer", onefile: bool = False):
         command += ["--exclude-module", module]
     for module in PYINSTALLER_HIDDEN:
         command += ["--hidden-import", module]
+    for package in PYINSTALLER_MODULES:
+        command += ["--collect-submodules", package]
+    for package in PYINSTALLER_DATA:
+        command += ["--collect-data", package]
     return [
         *command,
         "--add-data",
@@ -65,12 +77,26 @@ def pyinstaller_command(target_name: str = "korshmer", onefile: bool = False):
     ]
 
 
+def copy_beside_executable(folder, root=ROOT):
+    copied = []
+    for name in BESIDE_EXECUTABLE:
+        source = Path(root) / name
+        if source.is_dir():
+            shutil.copytree(source, Path(folder) / name, dirs_exist_ok=True)
+            copied.append(name)
+    return copied
+
+
 def build_pyinstaller(target_name: str = "korshmer", onefile: bool = False):
     result = subprocess.run(
         pyinstaller_command(target_name, onefile=onefile),
         cwd=Path(__file__).parent.parent,
     )
-    return result.returncode == 0
+    if result.returncode != 0:
+        return False
+    program = executable_path(target_name, onefile=onefile)
+    copy_beside_executable(program.parent)
+    return True
 
 
 def executable_path(
