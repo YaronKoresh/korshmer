@@ -577,18 +577,19 @@ def test_editor_playback_sends_the_slides_of_the_editor_song_to_the_render(
             pass
 
     class _Preview:
-        preview_ready = _Signal()
-        preview_failed = _Signal()
+        audio_started = _Signal()
+        audio_finished = _Signal()
+        audio_failed = _Signal()
 
-        def __init__(self, midi_path, *args, **kwargs):
-            self.midi_path = midi_path
+        def __init__(self, render, *args, **kwargs):
+            self.render = render
 
         def start(self):
-            started.append(pretty_midi.PrettyMIDI(self.midi_path))
+            started.append(self.render)
 
     soundfont = tmp_path / "soundfont.sf3"
     soundfont.write_bytes(b"RIFF")
-    monkeypatch.setattr(app_main, "MidiPreviewThread", _Preview)
+    monkeypatch.setattr(app_main, "LivePlaybackThread", _Preview)
     monkeypatch.setattr(app_main, "TEMP_DIR", str(tmp_path))
     monkeypatch.setattr(app_main, "SF3_PATH", str(soundfont))
     monkeypatch.setattr(app_main, "publish", lambda *a, **k: None)

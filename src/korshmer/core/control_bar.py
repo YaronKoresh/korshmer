@@ -199,6 +199,14 @@ class ControlBar(QFrame):
             self.slider_seek.setRange(0, self.player.duration())
             self.update_time_label(0, self.player.duration())
 
+    def load_audio(self, data, rate, path=None):
+        self.stop_audio()
+        if self.player.load_audio(data, rate, path):
+            self.slider_seek.setRange(0, self.player.duration())
+            self.update_time_label(0, self.player.duration())
+            return True
+        return False
+
     def toggle_play(self):
         if self.player.data is None:
             return

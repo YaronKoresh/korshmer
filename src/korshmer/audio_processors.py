@@ -249,6 +249,9 @@ def process_stereo_widen(path, width=1.5):
 
 
 MAX_SIMULTANEOUS_NOTES = 128
+RENDER_SAMPLE_RATE = 44100
+RENDER_BLOCK_SECONDS = 0.05
+TAIL_SECONDS = 1.5
 REVERB_SETTINGS = (0.4, 0.5, 0.6, 0.12)
 CHORUS_SETTINGS = (3, 0.3, 0.3, 8.0, 0)
 RENDER_TARGET_RMS_DB = -16.0
@@ -357,7 +360,10 @@ def level_render(audio):
     if rms <= 1e-9:
         return audio
     gain = 10 ** (RENDER_TARGET_RMS_DB / 20.0) / rms
-    audio = audio * np.float32(gain)
+    return limited_render(audio * np.float32(gain))
+
+
+def limited_render(audio):
     knee = RENDER_LIMIT_KNEE
     over = np.abs(audio) > knee
     if np.any(over):
@@ -548,6 +554,202 @@ def _render_with_guitar_amps(instruments, render_batch, sr, bpm=120.0):
     return level_render(render_polish.polish_mix(mix, sr))
 
 
+def _prepared_events(fs, sfid, instruments_batch, bpm, available_kits):
+    from korshmer.audio_processing import render_polish
+
+    fs.set_reverb(*REVERB_SETTINGS)
+    fs.set_chorus(*CHORUS_SETTINGS)
+
+    melodic_channels = [i for i in range(16) if i != DRUM_CHANNEL]
+    melodic_ptr = 0
+    note_id = 0
+    events = MidiEventQueue()
+    bends = []
+    pans = []
+    swells = []
+    vibratos = []
+    beat = 60.0 / max(float(bpm), 1.0)
+    spare = len(melodic_channels) - sum(
+        1 for inst in instruments_batch if not inst.is_drum
+    )
+    twin_channels = melodic_channels[len(melodic_channels) - spare :]
+
+    def push_notes(channel, played):
+        nonlocal note_id
+        for start, end, pitch, velocity in played:
+            events.push(
+                MidiEvent(
+                    start,
+                    "noteon",
+                    channel,
+                    pitch,
+                    velocity,
+                    note_id,
+                )
+            )
+            events.push(MidiEvent(end, "noteoff", channel, pitch, 0, note_id))
+            note_id += 1
+
+    def express(channel, program, played):
+        swell, vibrato = render_polish.expression_curves(program, played)
+        swells.extend((at, channel, value) for at, value in swell)
+        vibratos.extend((at, channel, value) for at, value in vibrato)
+
+    for inst in instruments_batch:
+        is_drum = inst.is_drum
+        if is_drum:
+            channel = DRUM_CHANNEL
+        else:
+            if melodic_ptr < len(melodic_channels):
+                channel = melodic_channels[melodic_ptr]
+                melodic_ptr += 1
+            else:
+                logging.warning(
+                    "Not rendered: %s. Only %d instruments "
+                    "besides the drums can sound at once.",
+                    _sound_name(inst),
+                    len(melodic_channels),
+                )
+                continue
+
+        bank = 128 if is_drum else 0
+        program = inst.program
+        if is_drum and available_kits:
+            program = resolve_drum_kit(inst.program, available_kits)
+        fs.program_select(channel, sfid, bank, program)
+        reverb, chorus = effect_sends(program, is_drum)
+        fs.cc(channel, CC_REVERB_SEND, reverb)
+        fs.cc(channel, CC_CHORUS_SEND, chorus)
+        moves = pan_moves(inst)
+        if moves:
+            fs.cc(channel, CC_PAN, int(moves[0].value))
+            pans.extend(
+                (move.time, channel, int(move.value)) for move in moves[1:]
+            )
+        if _bends_own_their_channel(inst, instruments_batch):
+            fs.pitch_wheel_sens(channel, bend_range_of(inst))
+            bends.extend(
+                (bend.time, channel, bend.pitch + PITCH_BEND_CENTER)
+                for bend in inst.pitch_bends
+            )
+        seed = f"{program}:{channel}:{len(inst.notes)}"
+        played = render_polish.humanized_notes(
+            inst, seed, keep_time=bool(inst.pitch_bends), beat=beat
+        )
+        push_notes(channel, played)
+        if not is_drum:
+            express(channel, program, played)
+        if render_polish.wants_ensemble(inst) and twin_channels:
+            twin = twin_channels.pop(0)
+            detune = render_polish.ensemble_bend(render_polish.ENSEMBLE_CENTS)
+            fs.program_select(twin, sfid, bank, program)
+            fs.cc(twin, CC_REVERB_SEND, reverb)
+            fs.cc(twin, CC_CHORUS_SEND, chorus)
+            for part, sign in ((channel, -1), (twin, 1)):
+                fs.cc(part, CC_VOLUME, render_polish.ENSEMBLE_VOLUME)
+                fs.pitch_wheel_sens(part, ENSEMBLE_BEND_RANGE)
+                fs.pitch_bend(part, PITCH_BEND_CENTER + sign * detune)
+            if moves:
+                fs.cc(twin, CC_PAN, int(moves[0].value))
+                pans.extend(
+                    (move.time, twin, int(move.value)) for move in moves[1:]
+                )
+            else:
+                spread = render_polish.ENSEMBLE_SPREAD
+                fs.cc(channel, CC_PAN, CC_PAN_CENTRE - spread)
+                fs.cc(twin, CC_PAN, CC_PAN_CENTRE + spread)
+            echo = render_polish.ensemble_twin(
+                render_polish.humanized_notes(inst, f"{seed}:twin", beat=beat)
+            )
+            push_notes(twin, echo)
+            express(twin, program, echo)
+
+    if not len(events):
+        return None
+    ordered_events = _with_channel_events(
+        _with_pitch_bends(events.sorted_events(), bends),
+        pans,
+        PAN_EVENT,
+    )
+    ordered_events = _with_channel_events(
+        ordered_events, swells, EXPRESSION_EVENT
+    )
+    ordered_events = _with_channel_events(
+        ordered_events, vibratos, MODULATION_EVENT
+    )
+    return ordered_events
+
+
+def _played_events(fs, ordered_events, sr, stop_callback=None, on_chunk=None):
+    audio_left = []
+    audio_right = []
+    rendered = 0
+    check_interval = 200
+    block = max(1, int(sr * RENDER_BLOCK_SECONDS))
+
+    def advance(count):
+        nonlocal rendered
+        while count > 0:
+            if stop_callback and stop_callback():
+                return False
+            step = min(count, block)
+            left, right = fs.get_samples(step)
+            audio_left.append(left)
+            audio_right.append(right)
+            if on_chunk is not None:
+                on_chunk(rendered, left, right)
+            rendered += step
+            count -= step
+        return True
+
+    active_notes = 0
+    dropped_ids = set()
+    dropped_count = 0
+
+    for i, (time, etype, chan, note, vel, nid) in enumerate(ordered_events):
+        if i % check_interval == 0 and stop_callback and stop_callback():
+            return None
+        if not advance(int(time * sr) - rendered):
+            return None
+
+        if etype == PITCH_BEND_EVENT:
+            fs.pitch_bend(chan, note)
+        elif etype == PAN_EVENT:
+            fs.cc(chan, CC_PAN, note)
+        elif etype == EXPRESSION_EVENT:
+            fs.cc(chan, CC_EXPRESSION, note)
+        elif etype == MODULATION_EVENT:
+            fs.cc(chan, CC_MODULATION, note)
+        elif etype == "noteon":
+            if active_notes >= MAX_SIMULTANEOUS_NOTES:
+                dropped_ids.add(nid)
+                dropped_count += 1
+            else:
+                fs.note_on(chan, note, vel)
+                active_notes += 1
+        elif nid in dropped_ids:
+            dropped_ids.discard(nid)
+        else:
+            fs.note_off(chan, note)
+            active_notes -= 1
+
+    if dropped_count:
+        print(
+            f"Warning: skipped {dropped_count} notes above the "
+            f"{MAX_SIMULTANEOUS_NOTES} simultaneous notes limit."
+        )
+
+    if not advance(int(TAIL_SECONDS * sr)):
+        return None
+
+    if not audio_left:
+        return None
+
+    final_left = np.concatenate(audio_left)
+    final_right = np.concatenate(audio_right)
+    return np.vstack((final_left, final_right)).T
+
+
 def render_midi_to_wav(
     midi_path, save_path, fluid_dir, sf3_path, bpm=120.0, stop_callback=None
 ):
@@ -566,10 +768,7 @@ def render_midi_to_wav(
         print(f"Error reading MIDI: {e}")
         return None
 
-    sr = 44100
-
-    from korshmer.audio_processing import render_polish
-
+    sr = RENDER_SAMPLE_RATE
     available_kits = read_soundfont_kits(sf3_path)
     shared = _SharedSynth(fluid_dir, sr, sf3_path)
 
@@ -583,211 +782,14 @@ def render_midi_to_wav(
                     print(f"Error: Could not load SoundFont: {sf3_path}")
                     return None
 
-                fs.set_reverb(*REVERB_SETTINGS)
-                fs.set_chorus(*CHORUS_SETTINGS)
-
-                melodic_channels = [i for i in range(16) if i != DRUM_CHANNEL]
-                melodic_ptr = 0
-                note_id = 0
-                events = MidiEventQueue()
-                bends = []
-                pans = []
-                swells = []
-                vibratos = []
-                beat = 60.0 / max(float(bpm), 1.0)
-                spare = len(melodic_channels) - sum(
-                    1 for inst in instruments_batch if not inst.is_drum
+                ordered_events = _prepared_events(
+                    fs, sfid, instruments_batch, bpm, available_kits
                 )
-                twin_channels = melodic_channels[
-                    len(melodic_channels) - spare :
-                ]
-
-                def push_notes(channel, played):
-                    nonlocal note_id
-                    for start, end, pitch, velocity in played:
-                        events.push(
-                            MidiEvent(
-                                start,
-                                "noteon",
-                                channel,
-                                pitch,
-                                velocity,
-                                note_id,
-                            )
-                        )
-                        events.push(
-                            MidiEvent(
-                                end, "noteoff", channel, pitch, 0, note_id
-                            )
-                        )
-                        note_id += 1
-
-                def express(channel, program, played):
-                    swell, vibrato = render_polish.expression_curves(
-                        program, played
-                    )
-                    swells.extend((at, channel, value) for at, value in swell)
-                    vibratos.extend(
-                        (at, channel, value) for at, value in vibrato
-                    )
-
-                for inst in instruments_batch:
-                    is_drum = inst.is_drum
-                    if is_drum:
-                        channel = DRUM_CHANNEL
-                    else:
-                        if melodic_ptr < len(melodic_channels):
-                            channel = melodic_channels[melodic_ptr]
-                            melodic_ptr += 1
-                        else:
-                            logging.warning(
-                                "Not rendered: %s. Only %d instruments "
-                                "besides the drums can sound at once.",
-                                _sound_name(inst),
-                                len(melodic_channels),
-                            )
-                            continue
-
-                    bank = 128 if is_drum else 0
-                    program = inst.program
-                    if is_drum and available_kits:
-                        program = resolve_drum_kit(inst.program, available_kits)
-                    fs.program_select(channel, sfid, bank, program)
-                    reverb, chorus = effect_sends(program, is_drum)
-                    fs.cc(channel, CC_REVERB_SEND, reverb)
-                    fs.cc(channel, CC_CHORUS_SEND, chorus)
-                    moves = pan_moves(inst)
-                    if moves:
-                        fs.cc(channel, CC_PAN, int(moves[0].value))
-                        pans.extend(
-                            (move.time, channel, int(move.value))
-                            for move in moves[1:]
-                        )
-                    if _bends_own_their_channel(inst, instruments_batch):
-                        fs.pitch_wheel_sens(channel, bend_range_of(inst))
-                        bends.extend(
-                            (bend.time, channel, bend.pitch + PITCH_BEND_CENTER)
-                            for bend in inst.pitch_bends
-                        )
-                    seed = f"{program}:{channel}:{len(inst.notes)}"
-                    played = render_polish.humanized_notes(
-                        inst, seed, keep_time=bool(inst.pitch_bends), beat=beat
-                    )
-                    push_notes(channel, played)
-                    if not is_drum:
-                        express(channel, program, played)
-                    if render_polish.wants_ensemble(inst) and twin_channels:
-                        twin = twin_channels.pop(0)
-                        detune = render_polish.ensemble_bend(
-                            render_polish.ENSEMBLE_CENTS
-                        )
-                        fs.program_select(twin, sfid, bank, program)
-                        fs.cc(twin, CC_REVERB_SEND, reverb)
-                        fs.cc(twin, CC_CHORUS_SEND, chorus)
-                        for part, sign in ((channel, -1), (twin, 1)):
-                            fs.cc(
-                                part, CC_VOLUME, render_polish.ENSEMBLE_VOLUME
-                            )
-                            fs.pitch_wheel_sens(part, ENSEMBLE_BEND_RANGE)
-                            fs.pitch_bend(
-                                part, PITCH_BEND_CENTER + sign * detune
-                            )
-                        if moves:
-                            fs.cc(twin, CC_PAN, int(moves[0].value))
-                            pans.extend(
-                                (move.time, twin, int(move.value))
-                                for move in moves[1:]
-                            )
-                        else:
-                            spread = render_polish.ENSEMBLE_SPREAD
-                            fs.cc(channel, CC_PAN, CC_PAN_CENTRE - spread)
-                            fs.cc(twin, CC_PAN, CC_PAN_CENTRE + spread)
-                        echo = render_polish.ensemble_twin(
-                            render_polish.humanized_notes(
-                                inst, f"{seed}:twin", beat=beat
-                            )
-                        )
-                        push_notes(twin, echo)
-                        express(twin, program, echo)
-
-                if not len(events):
+                if ordered_events is None:
                     return None
-                ordered_events = _with_channel_events(
-                    _with_pitch_bends(events.sorted_events(), bends),
-                    pans,
-                    PAN_EVENT,
-                )
-                ordered_events = _with_channel_events(
-                    ordered_events, swells, EXPRESSION_EVENT
-                )
-                ordered_events = _with_channel_events(
-                    ordered_events, vibratos, MODULATION_EVENT
-                )
-
-                audio_left = []
-                audio_right = []
-                rendered = 0
-                check_interval = 200
-
-                active_notes = 0
-                dropped_ids = set()
-                dropped_count = 0
-
-                for i, (time, etype, chan, note, vel, nid) in enumerate(
-                    ordered_events
-                ):
-                    if (
-                        i % check_interval == 0
-                        and stop_callback
-                        and stop_callback()
-                    ):
-                        return None
-                    samples_needed = int(time * sr) - rendered
-                    if samples_needed > 0:
-                        l, r = fs.get_samples(samples_needed)
-                        audio_left.append(l)
-                        audio_right.append(r)
-                        rendered += samples_needed
-
-                    if etype == PITCH_BEND_EVENT:
-                        fs.pitch_bend(chan, note)
-                    elif etype == PAN_EVENT:
-                        fs.cc(chan, CC_PAN, note)
-                    elif etype == EXPRESSION_EVENT:
-                        fs.cc(chan, CC_EXPRESSION, note)
-                    elif etype == MODULATION_EVENT:
-                        fs.cc(chan, CC_MODULATION, note)
-                    elif etype == "noteon":
-                        if active_notes >= MAX_SIMULTANEOUS_NOTES:
-                            dropped_ids.add(nid)
-                            dropped_count += 1
-                        else:
-                            fs.note_on(chan, note, vel)
-                            active_notes += 1
-                    elif nid in dropped_ids:
-                        dropped_ids.discard(nid)
-                    else:
-                        fs.note_off(chan, note)
-                        active_notes -= 1
-
-                if dropped_count:
-                    print(
-                        f"Warning: skipped {dropped_count} notes above the "
-                        f"{MAX_SIMULTANEOUS_NOTES} simultaneous notes limit."
-                    )
-
-                tail_samples = int(1.5 * sr)
-                if tail_samples > 0:
-                    l, r = fs.get_samples(tail_samples)
-                    audio_left.append(l)
-                    audio_right.append(r)
-
-                if not audio_left:
+                mixed = _played_events(fs, ordered_events, sr, stop_callback)
+                if mixed is None:
                     return None
-
-                final_left = np.concatenate(audio_left)
-                final_right = np.concatenate(audio_right)
-                mixed = np.vstack((final_left, final_right)).T
                 return level_render(mixed) if level else mixed
         except Exception as e:
             print(f"FluidSynth Render Error: {e}")

@@ -102,7 +102,7 @@ def test_radio_buttons_have_a_visible_ring_in_both_states():
     )
 
 
-@pytest.mark.parametrize("name", ["editor_temp.mid", "editor_preview.wav"])
+@pytest.mark.parametrize("name", ["editor_preview.wav"])
 def test_editor_playback_files_are_written_to_the_temp_folder(name):
     import korshmer.__main__ as app_main
 

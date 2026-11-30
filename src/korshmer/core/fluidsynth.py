@@ -78,6 +78,9 @@ def suppress_stderr():
                 pass
 
 
+POLYPHONY = 4096
+
+
 class FluidSynth:
     def __init__(
         self,
@@ -117,7 +120,7 @@ class FluidSynth:
                     self.settings, b"synth.gain", float(gain)
                 )
                 self._lib.fluid_settings_setint(
-                    self.settings, b"synth.polyphony", 65535
+                    self.settings, b"synth.polyphony", POLYPHONY
                 )
                 self._lib.fluid_settings_setint(
                     self.settings,
