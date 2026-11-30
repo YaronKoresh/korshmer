@@ -58,8 +58,9 @@ from korshmer.midi.adaptive_snap import (
 )
 from korshmer.midi.section_dynamics import (
     apply_section_dynamics_from_file,
+    audible_stems,
     drop_silent_notes_from_file,
-    song_loud_level_from_files,
+    stem_loud_levels,
 )
 from korshmer.midi.tempo_follow import (
     follow_song_tempo,
@@ -403,6 +404,22 @@ def process_track(
         grid_div = GRID_RESOLUTIONS.get(grid_str, 4)
         loop_start_pct, loop_end_pct = 0.40, 0.80
         total_range = loop_end_pct - loop_start_pct
+        stem_levels = {}
+        try:
+            stem_levels = stem_loud_levels(
+                {stem: os.path.join(stems_path, stem) for stem in stem_files}
+            )
+        except Exception as exc:
+            progress(STEM_FILTER_PROGRESS, desc=f"Stem levels skipped: {exc}")
+        if stem_levels:
+            heard = audible_stems(stem_levels)
+            for stem in stem_files:
+                if stem not in heard:
+                    progress(
+                        STEM_FILTER_PROGRESS,
+                        desc=f"Skipping silent stem: {stem}",
+                    )
+            stem_files = [stem for stem in stem_files if stem in heard]
         num_stems = len(stem_files)
 
         if num_stems == 0:
@@ -411,15 +428,16 @@ def process_track(
             progress(1.0, desc="Done!")
             return generated_files
 
-        song_loud_db = None
-        try:
-            song_loud_db = song_loud_level_from_files(
-                os.path.join(stems_path, stem)
-                for stem in stem_files
-                if "drum" not in stem.lower()
-            )
-        except Exception as exc:
-            progress(STEM_FILTER_PROGRESS, desc=f"Song loudness skipped: {exc}")
+        song_loud_db = max(
+            (
+                level
+                for stem, level in stem_levels.items()
+                if stem in stem_files
+                and "drum" not in stem.lower()
+                and level is not None
+            ),
+            default=None,
+        )
 
         def process_stem_worker(idx, stem_name):
             try:

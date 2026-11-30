@@ -13,6 +13,7 @@ LOUD_PERCENTILE = 95
 DB_PER_VELOCITY_DECADE = 40.0
 MAX_STEM_DROP_DB = 6.0
 SILENT_BELOW_SONG_DB = 30.0
+SILENT_STEM_BELOW_DB = 40.0
 NOTE_LEVEL_WINDOW_S = 0.1
 NOTE_LEVEL_SPAN_S = 0.5
 
@@ -61,6 +62,30 @@ def song_loud_level_from_files(paths, window_s=3.0):
         SAMPLE_RATE,
         window_s,
     )
+
+
+def stem_loud_levels(paths, window_s=3.0):
+    import librosa
+
+    levels = {}
+    for name, path in paths.items():
+        audio, _ = librosa.load(str(path), sr=SAMPLE_RATE, mono=True)
+        _, level = loudness_curve(audio, SAMPLE_RATE, window_s)
+        levels[name] = loud_level(level) if len(level) else None
+    return levels
+
+
+def audible_stems(levels, below_db=SILENT_STEM_BELOW_DB):
+    validate_effect_number(below_db, "Silent stem range", 0, 200)
+    known = [level for level in levels.values() if level is not None]
+    if not known:
+        return list(levels)
+    floor = max(known) - below_db
+    return [
+        name
+        for name, level in levels.items()
+        if level is not None and level >= floor
+    ]
 
 
 def drop_silent_notes(
