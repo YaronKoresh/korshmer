@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Audio clips have a **Tune the Voice** fix, and **Fix Clip Automatically** now tunes the vocals after it removes their noise. The voice is followed note by note, and each note that is sharp or flat is moved onto the nearest note of the key of the song, or of the key the voice itself sings in when the song has fewer than eight notes, by up to a semitone and a half. The vibrato, the slides between notes and the sound of the voice are kept, because only the centre of each note is moved and the voice is shifted period by period without changing its length or its formants. A voice that is already within three cents of its notes, and every music part, are left as they were. The message after the fix names the key and the average and largest correction in cents.
 
+### Changed
+
+- The MIDI Generator keeps the hook of a melody on the same notes when the chord under it changes, instead of moving the whole hook to start from each new chord: only the notes on the strong beats move, to the nearest note of the new chord, and the hook is placed where most of its strong notes already belong to every chord it repeats over. A chorus that plays its hook twice now repeats more than half of its notes exactly, where before it repeated under a quarter of them, so the tune can be recognised and sung back.
+
 ### Fixed
 
 - The pull request bot no longer labels a dependency update `vulnerability` because the release notes, changelog or commits of the updated package, which Dependabot quotes in the description, mention a vulnerability; only the pull request's own words and changes count, so a description that names its own advisory, such as `CVE-2026-12345`, is still labelled.
