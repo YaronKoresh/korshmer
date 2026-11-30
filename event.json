@@ -1,0 +1,16 @@
+{
+  "action": "opened",
+  "number": 27,
+  "pull_request": {
+    "number": 27,
+    "title": "meta: bump nuitka from 4.3.5 to 4.4",
+    "user": {
+      "login": "dependabot[bot]"
+    },
+    "head": {
+      "ref": "dependabot/pip/nuitka-4.4",
+      "sha": "ab83dc3aa8232d2a008f90bd2a7220b47411ffe3"
+    },
+    "merged": false
+  }
+}
