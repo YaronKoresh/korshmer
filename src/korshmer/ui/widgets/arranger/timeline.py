@@ -97,6 +97,7 @@ CLIP_NOISE_LABEL = "Remove Background Noise"
 CLIP_QUALITY_LABEL = "Improve Level and Quality"
 CLIP_SPLIT_STAGE = "Splitting into vocals and music"
 CLIP_ALL_LABEL = "Fix Clip Automatically"
+CLIP_TUNE_LABEL = "Tune the Voice"
 CLIP_EARLIER_LABEL = "Move Clip One Beat Earlier"
 CLIP_LATER_LABEL = "Move Clip One Beat Later"
 CLIP_MOVE_TOLERANCE_S = 1e-3
@@ -1010,6 +1011,7 @@ class ArrangerTimeline(QWidget):
                 (CLIP_NOISE_LABEL, self.remove_clip_noise),
                 (CLIP_QUALITY_LABEL, self.improve_clip_quality),
                 (CLIP_ALL_LABEL, self.fix_clip_automatically),
+                (CLIP_TUNE_LABEL, self.tune_clip_voice),
                 (CLIP_EARLIER_LABEL, self.move_clip_one_beat_earlier),
                 (CLIP_LATER_LABEL, self.move_clip_one_beat_later),
             )
@@ -1064,7 +1066,16 @@ class ArrangerTimeline(QWidget):
         steady = self.model.tempo_map is None and self.model.normalized is None
         song_bpm = float(self.model.tempo) if steady else None
 
-        song = self.get_midi_from_editor() if "quality" in steps else None
+        song = (
+            self.get_midi_from_editor()
+            if {"quality", "tune"} & set(steps)
+            else None
+        )
+        key = None
+        if "tune" in steps:
+            from korshmer.audio_processing.vocal_tuning import song_key
+
+            key = song_key(song)
         grid_steps = self.current_grid_divisions()
         tempo = float(self.piano_roll.tempo)
         render = self.notes_audio
@@ -1077,7 +1088,7 @@ class ArrangerTimeline(QWidget):
 
         fix = (
             clip_polish.fix_clip_parts
-            if set(steps) == {"noise", "quality", "align"}
+            if set(steps) == {"noise", "tune", "quality", "align"}
             else clip_polish.fix_clip
         )
 
@@ -1092,6 +1103,7 @@ class ArrangerTimeline(QWidget):
                 notes=notes if song is not None else None,
                 grid_steps=grid_steps,
                 kind=kind,
+                key=key,
             )
 
         def job(report, cancelled):
@@ -1107,7 +1119,7 @@ class ArrangerTimeline(QWidget):
         from korshmer.audio_processing.clip_stems import KINDS
 
         return (
-            bool({"noise", "quality"} & set(steps))
+            bool({"noise", "tune", "quality"} & set(steps))
             and clip.kind not in KINDS
             and clip.source is None
         )
@@ -1336,8 +1348,11 @@ class ArrangerTimeline(QWidget):
 
     def fix_clip_automatically(self, clip_id):
         return self._start_clip_edit(
-            clip_id, CLIP_ALL_LABEL, ("noise", "quality", "align")
+            clip_id, CLIP_ALL_LABEL, ("noise", "tune", "quality", "align")
         )
+
+    def tune_clip_voice(self, clip_id):
+        return self._start_clip_edit(clip_id, CLIP_TUNE_LABEL, ("tune",))
 
     def _moved_by_beats(self, seconds, beats):
         if not beats:
@@ -1364,6 +1379,10 @@ class ArrangerTimeline(QWidget):
         from korshmer.audio_processing import clip_level
 
         notes = []
+        if "tuning" in result:
+            from korshmer.audio_processing.vocal_tuning import summary
+
+            notes.append(summary(result["tuning"]))
         if "readings" in result:
             notes.append(clip_level.summary(result["readings"]))
         if "tempo" in result:

@@ -29,13 +29,15 @@ SILENT = "silent"
 MIN_PULSE_SECONDS = 1.0
 NOISE_TAG = "clean"
 QUALITY_TAG = "improved"
+TUNE_TAG = "tuned"
 TEMPO_TAG = "tempo"
 ELASTIC_TAG = "onbeat"
 NOISE = "noise"
 QUALITY = "quality"
+TUNE = "tune"
 ALIGN = "align"
 EARLIER_TAGS = re.compile(
-    rf"(_({NOISE_TAG}(?:{VOCALS}|{MUSIC})?|{QUALITY_TAG}|{ELASTIC_TAG}"
+    rf"(_({NOISE_TAG}(?:{VOCALS}|{MUSIC})?|{QUALITY_TAG}|{TUNE_TAG}|{ELASTIC_TAG}"
     rf"|{TEMPO_TAG}[0-9.]*|{VOCALS}|{MUSIC})"
     rf"(_[0-9a-f]{{8}})?)+$"
 )
@@ -43,6 +45,7 @@ CLEANED_TAG = re.compile(
     rf"_{NOISE_TAG}(?:{VOCALS}|{MUSIC})?_[0-9a-f]{{8}}(?:_|$)"
 )
 NOISE_STAGE = "Removing background noise"
+TUNE_STAGE = "Tuning the voice"
 QUALITY_STAGE = "Measuring and improving the level"
 NOTES_STAGE = "Listening to the notes of the song"
 TEMPO_STAGE = "Comparing the tempo with the song"
@@ -256,6 +259,17 @@ def was_cleaned(path):
     return bool(CLEANED_TAG.search(os.path.splitext(os.path.basename(path))[0]))
 
 
+def tune_vocal_file(path, folder=None, key=None):
+    from korshmer.audio_processing.vocal_tuning import tune_vocal
+
+    data, sample_rate = _read(path)
+    tuned, reading = tune_vocal(data, sample_rate, key)
+    if not reading.changed:
+        return path, reading
+    target = fixed_clip_path(path, TUNE_TAG, folder)
+    return _write(target, tuned, sample_rate), reading
+
+
 def improve_quality_file(
     path, folder=None, notes=None, origin=0.0, kind=VOCALS, cleaned=None
 ):
@@ -309,11 +323,13 @@ def _stretches_inside(clip, song_bpm, grid_steps):
     )
 
 
-def _stages(steps, clip, song_bpm, notes=None, grid_steps=None):
+def _stages(steps, clip, song_bpm, notes=None, grid_steps=None, kind=VOCALS):
     paths = 1 + (clip.source_path is not None)
     stages = []
     if NOISE in steps:
         stages += [NOISE_STAGE] * paths
+    if TUNE in steps and kind == VOCALS:
+        stages += [TUNE_STAGE] * paths
     if QUALITY in steps:
         stages += [NOTES_STAGE] * (notes is not None)
         stages += [QUALITY_STAGE] * paths
@@ -337,9 +353,10 @@ def fix_clip(
     notes=None,
     grid_steps=None,
     kind=None,
+    key=None,
 ):
     kind = kind if kind in KINDS else VOCALS
-    stages = _stages(steps, clip, song_bpm, notes, grid_steps)
+    stages = _stages(steps, clip, song_bpm, notes, grid_steps, kind)
     made = []
     done = 0
 
@@ -359,8 +376,8 @@ def fix_clip(
     result = {"steps": tuple(steps), "path": clip.path}
     current = {"path": clip.path, "source": clip.source_path}
     try:
-        for step in (NOISE, QUALITY):
-            if step not in steps:
+        for step in (NOISE, TUNE, QUALITY):
+            if step not in steps or (step == TUNE and kind != VOCALS):
                 continue
             if step == QUALITY and notes is not None:
                 enter(NOTES_STAGE)
@@ -371,6 +388,11 @@ def fix_clip(
                 if step == NOISE:
                     enter(NOISE_STAGE)
                     fixed = remove_noise_file(current[role], folder, kind)
+                elif step == TUNE:
+                    enter(TUNE_STAGE)
+                    fixed, tuning = tune_vocal_file(current[role], folder, key)
+                    if role == "path":
+                        result["tuning"] = tuning
                 else:
                     enter(QUALITY_STAGE)
                     fixed, readings = improve_quality_file(
@@ -705,6 +727,7 @@ def fix_clip_parts(
     notes=None,
     grid_steps=None,
     kind=None,
+    key=None,
 ):
     def whole():
         return fix_clip(
@@ -718,6 +741,7 @@ def fix_clip_parts(
             notes,
             grid_steps,
             kind,
+            key,
         )
 
     if clip.source_path is not None:
@@ -742,6 +766,7 @@ def fix_clip_parts(
                 notes,
                 grid_steps,
                 kind,
+                key,
             ),
         )
     if len(spans) < 2:
@@ -788,6 +813,7 @@ def fix_clip_parts(
                 notes,
                 grid_steps,
                 kind,
+                key,
             )
             fixed["start"] = piece.start
             fixed["seconds"] = end - begin

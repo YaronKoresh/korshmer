@@ -127,7 +127,7 @@ If signing or its verification fails, the build fails.
 | Import or merge MIDI | Use **✚ File** or drop the file on the window. **EDITOR → ✚ Import/Merge MIDI** adds it to the open song. |
 | Separate stems | **EFFECTS → Audio Tools → Stem Separation**. The **STEMS** tab chooses which stems a conversion uses. Accept **Load into editor** to get the vocals as an audio clip and the instruments as MIDI lanes. |
 | Put an audio file on the timeline | Press 🎤 next to it in **My music**, or drag it onto the editor. |
-| Fix a clip | Right-click it: align to the beat, remove noise, improve the level, fix automatically, or move it one beat earlier or later. |
+| Fix a clip | Right-click it: align to the beat, remove noise, improve the level, fix automatically, tune the voice, or move it one beat earlier or later. |
 | Generate a song | **MIDI Generator**: choose a style, a mood and roles, then **Generate → Editor**. The same seed always gives the same song, and an empty seed gives a new one. |
 | Add tracks to a song you have | **MIDI Generator → Layer over editor**. **Continue editor** extends the song past its end. |
 | Change the tempo | Use the BPM box or **Tap tempo** in the **THEORY** tab. Decimals are allowed. |
@@ -138,7 +138,7 @@ If signing or its verification fails, the build fails.
 
 - **Editor**: a lane per instrument with mute, solo and visibility, plus velocity, quantize, humanize, transpose and full undo. You get time signatures from 2/4 to 12/8, a grid that starts at the real first bar line, adaptive snapping, and pitch slides that stay with their notes.
 - **Audio clips**: you can trim a clip by dragging its edges. Fixes work on new files, so the original recording is never changed.
-- **Fix Clip Automatically**: splits a clip into vocals and music, splits each part at its pauses, cleans each part its own way, sets its level, and places it on the beat. Background noise or voice that the separation leaves behind is dropped. One undo brings back the original clip.
+- **Fix Clip Automatically**: splits a clip into vocals and music, splits each part at its pauses, cleans each part its own way, tunes the vocals to the key of the song, sets its level, and places it on the beat. Background noise or voice that the separation leaves behind is dropped. One undo brings back the original clip.
 - **Tempo**: changing the tempo keeps notes and clips on their beats and stretches clips from their original recording. Tempo detection gives a decimal BPM, and the bar lines follow the real downbeat, including a pickup.
 - **Conversion**: audio-to-MIDI uses basic-pitch, and stem separation uses Demucs plus an MDX vocal model. Drums are detected hit by hit into a General MIDI drum track.
 - **Song generator**: rule-based and needs no download. It builds sections, key and mode, chord movement, mood and instrument changes from a seed, and can layer new tracks over an existing song.
