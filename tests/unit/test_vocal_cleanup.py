@@ -193,7 +193,7 @@ def test_invalid_sample_rate_is_rejected(sr):
         clean_vocal(audio, sr)
 
 
-def test_default_voice_level_sits_below_the_midi_render():
+def test_default_voice_level_sits_above_the_midi_render():
     from korshmer.audio_processing.vocal_cleanup import (
         VOCAL_ABOVE_MIDI_DB,
         active_level_db,
@@ -202,8 +202,8 @@ def test_default_voice_level_sits_below_the_midi_render():
 
     voice = _sung(-18.0)
     level = active_level_db(voice * vocal_clip_gain(voice, midi_level_db=-12.0))
-    assert VOCAL_ABOVE_MIDI_DB < 0
-    assert level < -12.0
+    assert VOCAL_ABOVE_MIDI_DB > 0
+    assert level > -12.0
 
 
 @pytest.mark.parametrize("length", [1, 5, 15, 18, 19])

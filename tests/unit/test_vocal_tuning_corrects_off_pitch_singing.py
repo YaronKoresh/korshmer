@@ -177,3 +177,30 @@ def test_right_clicking_a_clip_offers_to_tune_the_voice(qapp, tmp_path):
     assert labels.index(CLIP_TUNE_LABEL) == (
         labels.index("Fix Clip Automatically") + 1
     )
+
+
+def test_the_voice_returns_to_the_recording_in_step_after_a_tuned_note():
+    flat = _voice(69.4, 1.5, vibrato=0.0)
+    steady = _voice(69.0, 1.5, vibrato=0.0)
+    take = np.concatenate([flat, steady])
+
+    tuned, reading = vocal_tuning.tune_vocal(take, RATE)
+
+    assert reading.changed
+    tail = slice(int(2.4 * RATE), int(2.9 * RATE))
+    match = np.corrcoef(tuned[tail], take[tail])[0, 1]
+    assert match > 0.95
+
+
+def test_tuning_leaves_no_level_dip_where_the_correction_ends():
+    take = np.concatenate([_voice(60.4, 1.0), _voice(60.0, 1.0)])
+
+    tuned, reading = vocal_tuning.tune_vocal(take, RATE)
+
+    assert reading.changed
+    frame = int(0.01 * RATE)
+    count = len(take) // frame
+    before = take[: count * frame].reshape(count, frame)
+    after = tuned[: count * frame].reshape(count, frame)
+    ratio = np.sqrt((after**2).mean(axis=1) / (before**2).mean(axis=1))
+    assert 20 * np.log10(ratio[5 : count - 5].min()) > -1.5

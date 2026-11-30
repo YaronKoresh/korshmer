@@ -77,11 +77,11 @@ def _sung(level_db, seconds=3.0):
     return (tone * 10 ** (level_db / 20.0) * np.sqrt(2)).astype(np.float32)
 
 
-def test_a_separated_vocal_starts_a_third_louder_than_before():
-    assert VOCAL_ABOVE_MIDI_DB == -1.5
+def test_a_separated_vocal_starts_two_db_above_the_notes():
+    assert VOCAL_ABOVE_MIDI_DB == 2.0
     gain = vocal_clip_gain(_sung(-20.0), midi_level_db=-12.0)
     before = vocal_clip_gain(
-        _sung(-20.0), midi_level_db=-12.0, above_midi_db=-4.0
+        _sung(-20.0), midi_level_db=-12.0, above_midi_db=-1.5
     )
-    assert gain / before == pytest.approx(10 ** (2.5 / 20.0), rel=1e-3)
-    assert 1.3 < gain / before < 1.37
+    assert gain / before == pytest.approx(10 ** (3.5 / 20.0), rel=1e-3)
+    assert 1.45 < gain / before < 1.55

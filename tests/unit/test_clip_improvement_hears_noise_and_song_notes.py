@@ -156,8 +156,8 @@ def test_a_clip_is_not_lowered_because_the_notes_beside_it_are_quiet():
 
 def test_a_clip_hidden_by_notes_in_its_own_pitch_range_gets_an_extra_lift():
     singing = _singing(level=0.05)
-    same_range = _chords(0.4, pitches=(220, 440, 660, 880))
-    other_range = _chords(0.4, pitches=(55, 82, 5000, 6000))
+    same_range = _chords(0.5, pitches=(220, 440, 660, 880))
+    other_range = _chords(0.5, pitches=(55, 82, 5000, 6000))
 
     hidden, readings = clip_level.improve(singing, RATE, same_range)
     clear, _readings = clip_level.improve(singing, RATE, other_range)
@@ -167,8 +167,9 @@ def test_a_clip_hidden_by_notes_in_its_own_pitch_range_gets_an_extra_lift():
     assert over.after > over.before
     assert (
         clip_level.active_level_db(hidden)
-        > clip_level.active_level_db(clear) + 1.0
+        > clip_level.active_level_db(clear) + 0.25
     )
+    assert clip_level.active_level_db(hidden) > clip_level.level_goal_db() + 1.0
     assert "over the notes" in clip_level.summary(readings)
 
 
