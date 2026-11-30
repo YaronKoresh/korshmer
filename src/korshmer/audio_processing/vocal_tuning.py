@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import librosa
 import numpy as np
 from scipy.ndimage import median_filter, uniform_filter1d
+from scipy.signal import butter, sosfiltfilt
 
 from korshmer.audio_processing.vocal_melody import (
     VocalMelodyOptions,
@@ -18,7 +19,7 @@ FMAX = 1000.0
 MIN_VOICED_PROB = 0.3
 YIN_AGREEMENT = 0.5
 CENTRE_S = 0.2
-RETUNE_S = 0.04
+RETUNE_S = 0.08
 EDGE_FRAMES = 4
 GLIDE_START = 0.5
 GLIDE_WIDTH = 0.5
@@ -30,6 +31,8 @@ MIN_KEY_NOTES = 8
 MIN_KEY_PITCHES = 3
 FADE_S = 0.01
 MIN_WINDOW_SUM = 1e-3
+MARK_LOWPASS_HZ = 1000.0
+RELOCK_SHARE = 0.5
 CHROMATIC = tuple(range(12))
 
 
@@ -169,7 +172,7 @@ def corrections(smooth, runs, pitches):
         steady = np.clip(1.0 - (apart - GLIDE_START) / GLIDE_WIDTH, 0.0, 1.0)
         wanted = uniform_filter1d(wanted * steady, retune, mode="nearest")
         wanted *= _edge_ramp(stop - start)
-        wanted[np.abs(wanted) < DEADBAND] = 0.0
+        wanted = np.sign(wanted) * np.maximum(np.abs(wanted) - DEADBAND, 0.0)
         shift[start:stop] = wanted
     return shift, centre
 
@@ -201,6 +204,8 @@ def _psola(data, mono, period, ratio, first, last):
         here = min(int(place), len(period) - 1)
         nearest = int(np.argmin(np.abs(marks - place)))
         mark = int(marks[nearest])
+        if ratio[here] == 1.0:
+            place += RELOCK_SHARE * (mark - place)
         half = int(period[min(mark, len(period) - 1)])
         if mark - half < 0 or mark + half >= data.shape[0]:
             place += period[here] / ratio[here]
@@ -236,20 +241,29 @@ def _blend(result, data, begin, end, out, weight, first, last, sample_rate):
     result[begin:end] = original + fade[:, None] * (shifted - original)
 
 
-def _spans(shift):
-    moving = shift != 0.0
-    index = np.flatnonzero(moving)
+def _spans(shift, voiced):
+    index = np.flatnonzero(voiced)
     if index.size == 0:
         return []
     breaks = np.flatnonzero(np.diff(index) > 1) + 1
-    return [(run[0], run[-1] + 1) for run in np.split(index, breaks)]
+    return [
+        (run[0], run[-1] + 1)
+        for run in np.split(index, breaks)
+        if np.any(shift[run[0] : run[-1] + 1] != 0.0)
+    ]
+
+
+def _marking_signal(mono, sample_rate):
+    cutoff = min(MARK_LOWPASS_HZ, 0.45 * sample_rate)
+    band = butter(4, cutoff, "lowpass", fs=sample_rate, output="sos")
+    return sosfiltfilt(band, mono)
 
 
 def retuned(data, sample_rate, f0, shift):
     data = np.asarray(data, dtype=np.float64)
     if data.ndim == 1:
         data = data[:, None]
-    mono = data.mean(axis=1)
+    mono = _marking_signal(data.mean(axis=1), sample_rate)
     frames = np.arange(len(f0)) * HOP / ANALYSIS_RATE
     seconds = np.arange(data.shape[0]) / sample_rate
     known = np.isfinite(f0)
@@ -259,9 +273,10 @@ def retuned(data, sample_rate, f0, shift):
     period = sample_rate / np.maximum(hz, FMIN)
     ratio = 2.0 ** (np.interp(seconds, frames, shift) / 12.0)
     result = data.copy()
-    for start, stop in _spans(shift):
+    hop_s = HOP / ANALYSIS_RATE
+    for start, stop in _spans(shift, known):
         first = int(frames[start] * sample_rate)
-        last = min(int(frames[stop - 1] * sample_rate) + HOP, data.shape[0])
+        last = min(int((frames[stop - 1] + hop_s) * sample_rate), data.shape[0])
         if last - first < 2 * period[first]:
             continue
         begin, end, out, weight = _psola(data, mono, period, ratio, first, last)

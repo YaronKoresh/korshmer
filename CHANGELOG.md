@@ -8,11 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Audio clips have a **Tune the Voice** fix, and **Fix Clip Automatically** now tunes the vocals after it removes their noise. The voice is followed note by note, and each note that is sharp or flat is moved onto the nearest note of the key of the song, or of the key the voice itself sings in when the song has fewer than eight notes, by up to a semitone and a half. The vibrato, the slides between notes and the sound of the voice are kept, because only the centre of each note is moved and the voice is shifted period by period without changing its length or its formants. A voice that is already within three cents of its notes, and every music part, are left as they were. The message after the fix names the key and the average and largest correction in cents.
+- Audio clips have a **Tune the Voice** fix, and **Fix Clip Automatically** now tunes the vocals after it removes their noise. The voice is followed note by note, and each note that is sharp or flat is moved onto the nearest note of the key of the song, or of the key the voice itself sings in when the song has fewer than eight notes, by up to a semitone and a half. The vibrato, the slides between notes and the sound of the voice are kept, because only the centre of each note is moved, the correction glides in over about 80 ms, and the voice is shifted period by period without changing its length or its formants. A whole sung phrase is shifted together and comes back in step with the recording wherever no correction is needed, so the voice does not flutter, dip or click where a correction ends. A voice that is already within three cents of its notes, and every music part, are left as they were. The message after the fix names the key and the average and largest correction in cents.
 
 ### Changed
 
 - The MIDI Generator keeps the hook of a melody on the same notes when the chord under it changes, instead of moving the whole hook to start from each new chord: only the notes on the strong beats move, to the nearest note of the new chord, and the hook is placed where most of its strong notes already belong to every chord it repeats over. A chorus that plays its hook twice now repeats more than half of its notes exactly, where before it repeated under a quarter of them, so the tune can be recognised and sung back.
+- A vocal clip is set 2 dB above the level the notes are rendered at, instead of 1.5 dB below it, by **Improve Level and Quality**, **Fix Clip Automatically** and when separated vocals are loaded into the editor, so the voice sits on top of the song: before, it had to be turned up by about 3.5 dB, to about 150 %, to be heard over a generated song.
 
 ### Fixed
 

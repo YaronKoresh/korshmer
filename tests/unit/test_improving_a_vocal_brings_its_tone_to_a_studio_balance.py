@@ -77,4 +77,6 @@ def test_a_dark_muddy_vocal_is_brought_to_a_studio_tone_balance():
     for centre in (250, 500, 2000, 4000, 8000):
         assert after[centre] == pytest.approx(NATURAL[centre], abs=3.5)
     assert "tone" in clip_level.summary(readings)
-    assert "not reached" not in clip_level.summary(readings)
+    reached = {reading.name: reading.reached for reading in readings}
+    assert reached[clip_level.TONE]
+    assert reached[clip_level.PEAK]
