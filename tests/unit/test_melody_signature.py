@@ -161,14 +161,24 @@ def test_chorus_restates_the_hook_bar_for_bar(style):
 
 
 @pytest.mark.parametrize("style", SONG_STYLES)
-def test_same_hook_sits_differently_over_each_chord(style):
-    comp = _song(style)
-    grouped = _bars(comp)
-    for s in _choruses(comp):
-        first = s.start_bar
-        if s.progression[0] != s.progression[1]:
-            assert _signature(grouped, first) != _signature(grouped, first + 1)
+def test_same_hook_keeps_its_notes_over_each_chord(style):
+    kept = moved = 0
+    for seed in SEEDS:
+        comp = _song(style, seed)
+        grouped = _bars(comp)
+        for s in _choruses(comp):
+            first = s.start_bar
+            if s.progression[0] == s.progression[1]:
+                continue
             assert _rhythm(grouped, first) == _rhythm(grouped, first + 1)
+            chord = comp.bar_chords[first + 1]
+            for a, b in zip(grouped[first], grouped[first + 1], strict=True):
+                if a.pitch == b.pitch:
+                    kept += 1
+                else:
+                    assert b.pitch % 12 in chord
+                    moved += 1
+    assert kept > moved / 2
 
 
 @pytest.mark.parametrize("style", STRAIGHT)

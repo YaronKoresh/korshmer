@@ -922,6 +922,7 @@ _SNAP_REACH = (0, 1, -1, 2, -2, 3, -3)
 _PLACE_SHIFTS = (0, -2, 2)
 _SHIFT_COST = 0.5
 _STANDSTILL_COST = 100.0
+_CLASH_COST = 6.0
 _LEAD_FLOOR = 60
 _LEAD_ROOF = 77
 
@@ -962,13 +963,22 @@ class _Lead:
             near = [d for d in near if self.low <= d <= self.high] or near
         return self.clamp(near[0])
 
-    def place(self, chord, steps, previous):
+    def clashes(self, degrees, strong, chords):
+        n = len(self.ctx.intervals)
+        return sum(
+            (degree - chord) % n not in (0, 2, 4)
+            for chord in chords
+            for degree, firm in zip(degrees, strong, strict=True)
+            if firm
+        )
+
+    def place(self, chord, steps, previous, strong=(), chords=()):
         n = len(self.ctx.intervals)
         home = round((self.mid - chord) / n)
         best, best_cost, best_base = None, None, None
         moved = self.last and self.last[0] != chord
         for octave, shift in itertools.product(
-            (home - 1, home, home + 1), _PLACE_SHIFTS
+            (home - 1, home, home + 1), _SNAP_REACH if chords else _PLACE_SHIFTS
         ):
             base = chord + octave * n + shift
             degrees = [base + s for s in steps]
@@ -986,6 +996,8 @@ class _Lead:
                 cost += _STANDSTILL_COST
             if moved and [self.clamp(d) for d in degrees] == self.last[2]:
                 cost += _STANDSTILL_COST
+            if chords:
+                cost += _CLASH_COST * self.clashes(degrees, strong, chords)
             if best_cost is None or cost < best_cost:
                 best, best_cost, best_base = degrees, cost, base
         placed = [self.clamp(d) for d in best]
@@ -1070,9 +1082,11 @@ def generate_melody(
     previous = lead.mid
     settled = {}
     plans = {}
-    for b, role in enumerate(
-        hooks.bar_roles(kind, bars, final, phrases or feel.phrases)
-    ):
+    roles = hooks.bar_roles(kind, bars, final, phrases or feel.phrases)
+    under = {}
+    for b, role in enumerate(roles):
+        under.setdefault(role, []).append(ctx.chord_at(start_bar + b))
+    for b, role in enumerate(roles):
         stretch = (role, b // _PLAN_STRETCH)
         if stretch not in plans:
             plans[stretch] = hooks.plan_bar(hook, role, rng)
@@ -1080,11 +1094,18 @@ def generate_melody(
         t0 = (start_bar + b) * bar
         chord = ctx.chord_at(start_bar + b)
         steps = [s for _, _, s in plan if s is not None]
-        degrees = settled.get((chord, role))
+        degrees = settled.get(role)
         if degrees is None:
-            degrees = lead.place(chord, steps, previous)
-            if role in hooks.FIXED_ROLES:
-                settled[(chord, role)] = degrees
+            fixed = role in hooks.FIXED_ROLES
+            degrees = lead.place(
+                chord,
+                steps,
+                previous,
+                [hooks.strong(o, l) for o, l, s in plan if s is not None],
+                under[role] if fixed else (),
+            )
+            if fixed:
+                settled[role] = degrees
         placed = iter(degrees)
         for onset, length, step in plan:
             legato = gate
