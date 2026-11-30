@@ -1,0 +1,1 @@
+{"action":"opened","number":30,"pull_request":{"number":30,"title":"Stop quoted release notes and tooling changes from driving releases","user":{"login":"YaronKoresh"},"head":{"ref":"fix/autobot-release-signals","sha":"cc4692de8c627855b46379a99b4f8ab27e5e7e1d"},"merged":false}}
