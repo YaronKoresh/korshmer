@@ -211,9 +211,14 @@ class ControllerMappingDialog(QDialog):
         try:
             import mido
 
-            self._learn_port = mido.open_input(
-                None if self.device_name == GENERIC_DEVICE else self.device_name
-            )
+            from korshmer.midi.ports import PORTS
+
+            with PORTS:
+                self._learn_port = mido.open_input(
+                    None
+                    if self.device_name == GENERIC_DEVICE
+                    else self.device_name
+                )
         except Exception:
             self.label_status.setText(
                 "Learn is not available: no MIDI input could be opened."

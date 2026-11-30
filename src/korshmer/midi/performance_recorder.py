@@ -113,8 +113,11 @@ def open_input_port(
         import mido
     except ImportError:
         raise RuntimeError("MIDI input needs the mido package.") from None
+    from korshmer.midi.ports import PORTS
+
     try:
-        names = mido.get_input_names()
+        with PORTS:
+            names = mido.get_input_names()
         name = device_name or (names[0] if names else None)
         if name is None:
             raise RuntimeError("No MIDI input device found.")
@@ -126,7 +129,8 @@ def open_input_port(
                     data[key] = getattr(msg, key)
             recorder.feed(data)
 
-        return mido.open_input(name, callback=on_message)
+        with PORTS:
+            return mido.open_input(name, callback=on_message)
     except RuntimeError:
         raise
     except Exception as e:

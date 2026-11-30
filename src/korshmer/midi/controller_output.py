@@ -89,10 +89,13 @@ def open_midi_output(device_name: str):
     try:
         import mido
 
-        name = find_output_name(device_name, list(mido.get_output_names()))
-        if name is None:
-            return None
-        return MidiOutputPort(mido.open_output(name))
+        from korshmer.midi.ports import PORTS
+
+        with PORTS:
+            name = find_output_name(device_name, list(mido.get_output_names()))
+            if name is None:
+                return None
+            return MidiOutputPort(mido.open_output(name))
     except Exception:
         logging.debug("Could not open MIDI output", exc_info=True)
         return None
