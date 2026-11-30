@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Audio clips have a **Tune the Voice** fix, and **Fix Clip Automatically** now tunes the vocals after it removes their noise. The voice is followed note by note, and each note that is sharp or flat is moved onto the nearest note of the key of the song, or of the key the voice itself sings in when the song has fewer than eight notes, by up to a semitone and a half. The vibrato, the slides between notes and the sound of the voice are kept, because only the centre of each note is moved and the voice is shifted period by period without changing its length or its formants. A voice that is already within three cents of its notes, and every music part, are left as they were. The message after the fix names the key and the average and largest correction in cents.
 
+### Fixed
+
+- The pull request bot no longer labels a dependency update `vulnerability` because the release notes, changelog or commits of the updated package, which Dependabot quotes in the description, mention a vulnerability; only the pull request's own words and changes count, so a description that names its own advisory, such as `CVE-2026-12345`, is still labelled.
+- The pull request bot no longer asks for a release when a pull request changes only tooling, such as Python or TypeScript scripts in `scripts/` or `tools/`, together with tests, documentation or `.github` files; before, code patterns in a Python script, such as a `subprocess.run` call, gave it a release-relevant label and a patch release. Files in `tools/` count as tooling, like those in `scripts/`.
+
 ## [1.2.0] - 2026-11-29
 
 ### Added

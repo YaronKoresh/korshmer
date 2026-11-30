@@ -6,6 +6,7 @@ const MAX_TOP_FILES = 10;
 const MIN_BEHAVIORAL_ADDITION_LINES = 80;
 const MIN_PUBLIC_CONTRACT_MOVES = 3;
 const MAINTENANCE_ONLY_CATEGORIES = new Set(["documentation", "test", "workflow", "github", "config", "dependencies", "tooling"]);
+const TOOLING_ONLY_CATEGORIES = new Set(["documentation", "test", "workflow", "github", "tooling"]);
 const PR_CANONICAL_LABEL_REPLACEMENTS = Object.freeze({
   accessibility: "navigation",
   ci: "workflow",
@@ -166,6 +167,7 @@ module.exports = {
   LABEL_SUPPORT_PATTERNS,
   LOCALIZATION_TEXT_PATTERN,
   MAINTENANCE_ONLY_CATEGORIES,
+  TOOLING_ONLY_CATEGORIES,
   MAX_PATCH_CHARS_PER_FILE,
   MAX_TOP_DIRECTORIES,
   MAX_TOP_FILES,
