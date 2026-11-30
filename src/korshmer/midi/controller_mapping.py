@@ -11,6 +11,7 @@ from korshmer.midi.message_validator import (
     validate_midi_note,
     validate_note_message,
 )
+from korshmer.midi.ports import PORTS
 from korshmer.midi_processing.mpe_support import MPEControllerMapper
 
 DEFAULT_CONTROLLER_TYPE: str = "generic"
@@ -195,7 +196,8 @@ def list_input_device_names() -> list[str]:
     try:
         import mido
 
-        return list(mido.get_input_names())
+        with PORTS:
+            return list(mido.get_input_names())
     except Exception:
         return []
 
