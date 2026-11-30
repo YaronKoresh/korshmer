@@ -354,6 +354,7 @@ def fix_clip(
     grid_steps=None,
     kind=None,
     key=None,
+    bar_beats=clip_elastic.BAR_BEATS,
 ):
     kind = kind if kind in KINDS else VOCALS
     stages = _stages(steps, clip, song_bpm, notes, grid_steps, kind)
@@ -411,7 +412,7 @@ def fix_clip(
                 clip,
                 current,
                 result,
-                (beats_at, song_bpm, grid_steps),
+                (beats_at, song_bpm, grid_steps, bar_beats),
                 (enter, kept, folder),
             )
     except Exception:
@@ -427,7 +428,7 @@ def fix_clip(
 
 
 def _align(clip, current, result, song, tools):
-    beats_at, song_bpm, grid_steps = song
+    beats_at, song_bpm, grid_steps, bar_beats = song
     enter, kept, folder = tools
     offset, duration = clip.offset, clip.duration
     data, sample_rate = _read(current["path"])
@@ -459,7 +460,7 @@ def _align(clip, current, result, song, tools):
     placed = clip.start + (result["shift"] or 0.0) * 60.0 / song_bpm
     if placed < 0.0:
         placed += 60.0 / song_bpm
-    song = (beats_at, song_bpm, grid_steps)
+    song = (beats_at, song_bpm, grid_steps, bar_beats)
     nudge, anchors = _sounds_on_grid(
         data,
         sample_rate,
@@ -485,7 +486,7 @@ def _align(clip, current, result, song, tools):
 
 
 def _sounds_on_grid(data, sample_rate, song, place, offset, duration):
-    beats_at, song_bpm, grid_steps = song
+    beats_at, song_bpm, grid_steps, bar_beats = song
     placed, follows_pulse = place
     whole = data.shape[0] / sample_rate
     mono = _kept_part(data, sample_rate, offset, duration)
@@ -496,11 +497,11 @@ def _sounds_on_grid(data, sample_rate, song, place, offset, duration):
     if follows_pulse:
         nudge = clip_elastic.common_move(
             clip_elastic.grid_moves(
-                starts, beats_at, placed, grid_steps, song_bpm
+                starts, beats_at, placed, grid_steps, song_bpm, bar_beats
             )
         )
     moves = clip_elastic.grid_moves(
-        starts, beats_at, placed + nudge, grid_steps, song_bpm
+        starts, beats_at, placed + nudge, grid_steps, song_bpm, bar_beats
     )
     inside = clip_elastic.beat_map(moves, 0.0, mono.shape[0] / sample_rate)
     if not clip_elastic.worth_stretching(inside):
@@ -728,6 +729,7 @@ def fix_clip_parts(
     grid_steps=None,
     kind=None,
     key=None,
+    bar_beats=clip_elastic.BAR_BEATS,
 ):
     def whole():
         return fix_clip(
@@ -742,6 +744,7 @@ def fix_clip_parts(
             grid_steps,
             kind,
             key,
+            bar_beats,
         )
 
     if clip.source_path is not None:
@@ -767,6 +770,7 @@ def fix_clip_parts(
                 grid_steps,
                 kind,
                 key,
+                bar_beats,
             ),
         )
     if len(spans) < 2:
@@ -814,6 +818,7 @@ def fix_clip_parts(
                 grid_steps,
                 kind,
                 key,
+                bar_beats,
             )
             fixed["start"] = piece.start
             fixed["seconds"] = end - begin
