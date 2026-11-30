@@ -1,0 +1,1 @@
+{"action":"opened","number":33,"pull_request":{"number":33,"title":"Stop concurrent MIDI port calls from crashing the program","user":{"login":"YaronKoresh"},"head":{"ref":"fix/midi-ports-one-at-a-time","sha":"d7b838e2655443a8dfa350b33cb26e8feb4b419c"},"merged":false}}
