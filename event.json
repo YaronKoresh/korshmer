@@ -1,0 +1,1 @@
+{"action":"closed","number":29,"pull_request":{"number":29,"title":"Keep the performed timing of recordings without a steady beat","user":{"login":"YaronKoresh"},"head":{"ref":"fix/beatless-notes-timing","sha":"2f443693f8b7a04faf679af10b04af041dc783de"},"merged":true}}
