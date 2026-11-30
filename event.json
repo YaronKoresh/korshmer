@@ -1,0 +1,1 @@
+{"action":"synchronize","number":28,"before":"be5ddc4a23a0ed4d0cefabd4e569e5be24165b5e","after":"638bb0d653c52189de414a476d8835bce960b7a8","pull_request":{"number":28,"title":"Tune vocal clips to the key of the song","user":{"login":"YaronKoresh"},"head":{"ref":"feat/vocal-tuning","sha":"638bb0d653c52189de414a476d8835bce960b7a8"},"merged":false}}
