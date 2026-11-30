@@ -1,7 +1,7 @@
 name: pr-events-fork
 on:
   workflow_run:
-    workflows: [pr-events, ALL]
+    workflows: [pr-events, Autobot Smart Link, Check Quality, CodeQL]
     types: [completed]
   schedule:
     - cron: '23 */6 * * *'
