@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The pull request bot no longer labels a dependency update `vulnerability` because the release notes, changelog or commits of the updated package, which Dependabot quotes in the description, mention a vulnerability; only the pull request's own words and changes count, so a description that names its own advisory, such as `CVE-2026-12345`, is still labelled.
 - The pull request bot no longer asks for a release when a pull request changes only tooling, such as Python or TypeScript scripts in `scripts/` or `tools/`, together with tests, documentation or `.github` files; before, code patterns in a Python script, such as a `subprocess.run` call, gave it a release-relevant label and a patch release. Files in `tools/` count as tooling, like those in `scripts/`.
+- Converting a recording whose notes follow no steady beat, such as a voice sung on its own, keeps the timing it was performed with instead of pulling every note onto the grid of a beat the recording does not have, which moved notes by up to a quarter of a second and changed the rhythm of the melody. When at least 16 notes start and they line up with the best grid less than a quarter of the way, no grid is used; fewer notes, or notes that follow a loose beat, are still snapped as before.
 
 ## [1.2.0] - 2026-11-29
 

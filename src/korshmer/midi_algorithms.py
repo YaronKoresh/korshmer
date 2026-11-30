@@ -33,6 +33,8 @@ MAX_DELAY_SECONDS = 60.0
 MAX_DELAY_REPEATS = 64
 LEGATO_MODES = ("Legato", "Staccato")
 VELOCITY_MODES = ("Original", "Fixed", "Compressed")
+MIN_GRID_ONSETS = 16
+FREE_TIME_ALIGNMENT = 0.25
 
 
 def _finite_number(value, name, low=None, high=None):
@@ -1790,7 +1792,7 @@ def fit_beat_grid(
     grid_divisions=4,
     search=0.04,
     resolution=0.0001,
-    min_onsets=16,
+    min_onsets=MIN_GRID_ONSETS,
     min_alignment=0.4,
 ):
     times = np.asarray(onset_times, dtype=float)
@@ -1818,13 +1820,21 @@ def fit_beat_grid_or_best(onset_times, tempo_hint, grid_divisions=4):
     grid = fit_beat_grid(onset_times, tempo_hint, grid_divisions)
     if grid is not None:
         return grid
-    return fit_beat_grid(
+    best = fit_beat_grid(
         onset_times,
         tempo_hint,
         grid_divisions,
         min_onsets=1,
         min_alignment=0.0,
     )
+    times = np.asarray(onset_times, dtype=float)
+    if (
+        best is not None
+        and np.isfinite(times).sum() >= MIN_GRID_ONSETS
+        and best[2] < FREE_TIME_ALIGNMENT
+    ):
+        return None
+    return best
 
 
 def _is_positive_number(value):
