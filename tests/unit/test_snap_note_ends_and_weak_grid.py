@@ -56,3 +56,24 @@ def test_weak_grid_falls_back_to_best_phase():
     grid = fit_beat_grid_or_best(onsets, TEMPO, 4)
     assert grid is not None
     assert np.isfinite(grid).all()
+
+
+def _sung_freely(count=300, seed=4):
+    rng = np.random.default_rng(seed)
+    return np.cumsum(rng.uniform(0.12, 0.9, count))
+
+
+def test_notes_sung_without_a_steady_beat_get_no_grid():
+    onsets = _sung_freely()
+    assert fit_beat_grid(onsets, TEMPO, 2) is None
+    assert fit_beat_grid_or_best(onsets, TEMPO, 2) is None
+
+
+def test_a_loose_beat_still_gets_its_best_grid():
+    rng = np.random.default_rng(5)
+    steady = np.arange(120) * BEAT / 2 + rng.normal(0, 0.04, 120)
+    onsets = np.sort(np.concatenate([steady, _sung_freely(120, 6)]))
+    assert fit_beat_grid(onsets, TEMPO, 2) is None
+    grid = fit_beat_grid_or_best(onsets, TEMPO, 2)
+    assert grid is not None
+    assert grid[2] >= 0.25
