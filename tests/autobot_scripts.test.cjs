@@ -3141,3 +3141,95 @@ test("smart-link source ignores non-security repository dispatch events", async 
   assert.equal(core.outputs.get("ready"), "false");
   assert.equal(core.outputs.get("reason"), "unsupported-dispatch-source");
 });
+
+function toolingSnapshot({ title, body = "", headRef, files }) {
+  return {
+    pullRequest: { number: 41, title, body, headRef },
+    commits: [{ sha: "a1", message: title }],
+    totals: { filesChanged: files.length, additions: 12, deletions: 2, totalChanges: 14 },
+    files: files.map((file) => ({ status: "modified", additions: 6, deletions: 1, rawPatchAvailable: true, ...file }))
+  };
+}
+
+const QUOTED_RELEASE_NOTES = [
+  "Bumps [nuitka](https://github.com/Nuitka/Nuitka) from 4.3.5 to 4.4.",
+  "<details>",
+  "<summary>Changelog</summary>",
+  "<blockquote>",
+  "<p>Fixed an exploitable path traversal in the download cache.</p>",
+  "</blockquote>",
+  "</details>",
+  "> Security advisory GHSA-abcd-1234-wxyz was resolved upstream."
+].join("\n");
+
+const NUITKA_BUMP_PATCH = [
+  "@@ -77,7 +77,7 @@ build = [",
+  "-    \"nuitka==4.3.5\",",
+  "+    \"nuitka==4.4\",",
+  "     \"pyinstaller>=6.0\","
+].join("\n");
+
+test("quoted upstream release notes do not make a dependency bump a vulnerability fix", () => {
+  const outputs = analyzePullRequestSnapshotData(toolingSnapshot({
+    title: "meta: bump nuitka from 4.3.5 to 4.4",
+    body: QUOTED_RELEASE_NOTES,
+    headRef: "dependabot/pip/nuitka-4.4",
+    files: [{ filename: "pyproject.toml", patch: NUITKA_BUMP_PATCH }]
+  }));
+
+  assert.ok(!JSON.parse(outputs.deterministic_labels_json).includes("vulnerability"));
+});
+
+test("a dependency bump that names its own advisory is still a vulnerability fix", () => {
+  const outputs = analyzePullRequestSnapshotData(toolingSnapshot({
+    title: "fix(deps): bump nuitka from 4.3.5 to 4.4",
+    body: "Fixes CVE-2026-12345 in the build tool.",
+    headRef: "fix/nuitka-advisory",
+    files: [{ filename: "pyproject.toml", patch: NUITKA_BUMP_PATCH }]
+  }));
+
+  assert.ok(JSON.parse(outputs.deterministic_labels_json).includes("vulnerability"));
+});
+
+for (const filename of ["scripts/build_all.py", "tools/template-sync.ts"]) {
+  test(`a fix to ${filename} alone does not ask for a release`, () => {
+    const outputs = analyzePullRequestSnapshotData(toolingSnapshot({
+      title: "fix(scripts): report failed builds",
+      headRef: "fix/report-failed-builds",
+      files: [
+        {
+          filename,
+          patch: [
+            "+import subprocess",
+            "+def build(command):",
+            "+    return subprocess.run(command, check=False).returncode"
+          ].join("\n")
+        },
+        { filename: "tests/unit/test_build_script.py", patch: "+def test_build():\n+    assert True" }
+      ]
+    }));
+
+    assert.equal(outputs.release_relevant, "false");
+    assert.equal(JSON.parse(outputs.deterministic_semver_json).decision, "none");
+  });
+}
+
+test("a fix to the shipped source still asks for a release", () => {
+  const outputs = analyzePullRequestSnapshotData(toolingSnapshot({
+    title: "fix(audio): keep the last frame",
+    headRef: "fix/last-frame",
+    files: [
+      {
+        filename: "src/app/audio.py",
+        patch: [
+          "+import subprocess",
+          "+def render(command):",
+          "+    return subprocess.run(command, check=False).returncode"
+        ].join("\n")
+      }
+    ]
+  }));
+
+  assert.equal(outputs.release_relevant, "true");
+  assert.equal(JSON.parse(outputs.deterministic_semver_json).decision, "patch");
+});

@@ -35,6 +35,7 @@ const {
   LABEL_SUPPORT_PATTERNS,
   LOCALIZATION_TEXT_PATTERN,
   MAINTENANCE_ONLY_CATEGORIES,
+  TOOLING_ONLY_CATEGORIES,
   MAX_TOP_DIRECTORIES,
   MAX_TOP_FILES,
   MIN_BEHAVIORAL_ADDITION_LINES,
@@ -630,6 +631,24 @@ function hasDependencyVersionMutation(patch) {
     && removedLines.some((line) => hasVersionSignal(line));
 }
 
+function ownDescriptionText(body) {
+  return String(body || "")
+    .replace(/<details\b[\s\S]*?<\/details>/gi, "\n")
+    .replace(/<blockquote\b[\s\S]*?<\/blockquote>/gi, "\n")
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*>/.test(line))
+    .join("\n");
+}
+
+function isToolingOnlyChange(filesWithContext) {
+  return filesWithContext.length > 0
+    && filesWithContext.some((file) => (file.categories || []).includes("tooling"))
+    && filesWithContext.every((file) => {
+      const fileCategories = file.categories || [];
+      return fileCategories.length > 0 && fileCategories.every((category) => TOOLING_ONLY_CATEGORIES.has(category));
+    });
+}
+
 function hasVulnerabilityKeywordEvidence(text) {
   return /\b(vulnerab\w*|advisory|cve-\d{4}-\d+|ghsa-[a-z0-9-]+|exploit(?:able)?|security advisory|security notification)\b/.test(text)
     || VULNERABILITY_CLASS_TEXT_PATTERN.test(text);
@@ -1108,7 +1127,7 @@ function classifyFile(file) {
   ) {
     categories.add("docker");
   }
-  if (/^scripts\//.test(normalized) || /^\.github\/scripts\//.test(normalized) || /^\.vscode\//.test(normalized)) {
+  if (/^(scripts|tools)\//.test(normalized) || /^\.github\/scripts\//.test(normalized) || /^\.vscode\//.test(normalized)) {
     categories.add("tooling");
   }
   if (hasDependencySurfaceChange(normalized, patch)) {
@@ -2860,7 +2879,7 @@ function analyzePullRequestSnapshotData(snapshot) {
   const totalDeletions = Number(snapshot.totals.deletions || 0);
   const totalChanges = Number(snapshot.totals.totalChanges || 0);
   const prSignalText = `${snapshot.pullRequest.title}`.toLowerCase();
-  const securityContextText = `${snapshot.pullRequest.title}\n${snapshot.pullRequest.body || ""}`.toLowerCase();
+  const securityContextText = `${snapshot.pullRequest.title}\n${ownDescriptionText(snapshot.pullRequest.body)}`.toLowerCase();
   const titleSignals = deriveTitleSignals(prSignalText, `${snapshot.pullRequest.body || ""}`.toLowerCase());
   const prSecurityIntent = titleSignals.security || hasSecurityIntentText(securityContextText);
   const prNamesSecurityAdvisory = SECURITY_ADVISORY_ID_PATTERN.test(securityContextText);
@@ -3497,6 +3516,7 @@ function analyzePullRequestSnapshotData(snapshot) {
   };
   const autobotInfrastructureOnly = filesWithContext.length > 0
     && filesWithContext.every((file) => isAutobotClassificationInfrastructure(String(file.filename || "").toLowerCase()));
+  const toolingOnly = isToolingOnlyChange(filesWithContext);
   const candidateLabels = applyPrLabelPolicy(
     mergeRankedLabels(
       scorerRetainedLabels,
@@ -3683,7 +3703,7 @@ function analyzePullRequestSnapshotData(snapshot) {
       })
       .map((file) => file.filename),
     shipsBehavior: hasBehavioralSurfaceChange && !maintenanceOnlyEligible && !autobotInfrastructureOnly,
-    structuralReleaseRelevant: AutobotLabelRegistry.hasReleaseRelevantLabel(deterministicLabels),
+    structuralReleaseRelevant: !toolingOnly && AutobotLabelRegistry.hasReleaseRelevantLabel(deterministicLabels),
     structuralSemver: scoring.semver
   });
   const fallbackLabel = releaseImpact.label && !deterministicLabels.includes(releaseImpact.label)
@@ -3709,8 +3729,9 @@ function analyzePullRequestSnapshotData(snapshot) {
     );
   const releaseRelevant = !autobotInfrastructureOnly
     && !devOnlyDependencyMaintenance
+    && !toolingOnly
     && AutobotLabelRegistry.hasReleaseRelevantLabel(deterministicLabels);
-  const semver = devOnlyDependencyMaintenance || (!releaseRelevant && !releaseImpact.semver.hardRule)
+  const semver = devOnlyDependencyMaintenance || toolingOnly || (!releaseRelevant && !releaseImpact.semver.hardRule)
     ? { ...releaseImpact.semver, decision: "none" }
     : releaseImpact.semver;
 
