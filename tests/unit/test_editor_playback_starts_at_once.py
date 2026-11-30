@@ -250,6 +250,35 @@ def test_another_soundfont_replaces_and_closes_the_loaded_synth(loads):
     assert loads.closed == ["old.sf3"]
 
 
+def test_a_synth_that_fails_to_load_is_reported_to_the_playback(monkeypatch):
+    def broken(fluid_dir, sample_rate, sf3_path):
+        raise OSError("the SoundFont is damaged")
+
+    monkeypatch.setattr(live_render, "_loaded_synth", broken)
+    synth = LiveSynth()
+
+    with pytest.raises(OSError, match="damaged"):
+        with synth.using("fluid", "song.sf3"):
+            pass
+
+
+def test_the_synth_loads_on_its_own_thread(monkeypatch):
+    import threading
+
+    threads = []
+
+    def load(fluid_dir, sample_rate, sf3_path):
+        threads.append(threading.current_thread())
+        return Loads()(fluid_dir, sample_rate, sf3_path)
+
+    monkeypatch.setattr(live_render, "_loaded_synth", load)
+
+    LiveSynth().preload("fluid", "song.sf3").result()
+
+    assert threads[0] is not threading.current_thread()
+    assert threads[0].name == "live-synth"
+
+
 def test_releasing_the_synth_closes_it(loads):
     synth = LiveSynth()
     synth.preload("fluid", "song.sf3").result()

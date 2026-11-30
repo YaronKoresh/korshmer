@@ -1,6 +1,6 @@
 import contextlib
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 
 import numpy as np
 
@@ -26,7 +26,6 @@ class LiveSynth:
         self._render_lock = threading.Lock()
         self._key = None
         self._future = None
-        self._pool = None
 
     def preload(self, fluid_dir, sf3_path, sample_rate=RENDER_SAMPLE_RATE):
         key = (str(fluid_dir), str(sf3_path), int(sample_rate))
@@ -34,12 +33,8 @@ class LiveSynth:
             if self._key == key and self._future is not None:
                 return self._future
             earlier = self._future
-            if self._pool is None:
-                self._pool = ThreadPoolExecutor(
-                    max_workers=1, thread_name_prefix="live-synth"
-                )
             self._key = key
-            self._future = self._pool.submit(
+            self._future = _in_background(
                 _loaded_synth, fluid_dir, sample_rate, sf3_path
             )
             future = self._future
@@ -58,6 +53,21 @@ class LiveSynth:
             earlier, self._future, self._key = self._future, None, None
         if earlier is not None:
             _close_when_done(earlier)
+
+
+def _in_background(function, *args):
+    future = Future()
+
+    def run():
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            future.set_result(function(*args))
+        except BaseException as error:
+            future.set_exception(error)
+
+    threading.Thread(target=run, name="live-synth").start()
+    return future
 
 
 def _loaded_synth(fluid_dir, sample_rate, sf3_path):
