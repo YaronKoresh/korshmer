@@ -1077,6 +1077,7 @@ class ArrangerTimeline(QWidget):
 
             key = song_key(song)
         grid_steps = self.current_grid_divisions()
+        bar_beats = self.piano_roll.beats_per_bar
         tempo = float(self.piano_roll.tempo)
         render = self.notes_audio
         heard = {}
@@ -1104,6 +1105,7 @@ class ArrangerTimeline(QWidget):
                 grid_steps=grid_steps,
                 kind=kind,
                 key=key,
+                bar_beats=bar_beats,
             )
 
         def job(report, cancelled):

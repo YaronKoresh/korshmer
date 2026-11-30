@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 
 from korshmer.audio_processing import clip_tempo
@@ -11,6 +13,16 @@ FASTEST_STRETCH = 1.67
 ON_GRID_S = 0.015
 REFERENCE_BPM = 120.0
 MIN_MOVED_SHARE = 0.3
+BAR_BEATS = 4
+METRIC_PULL_BEATS = 0.05
+MAX_METRIC_PULL = 0.25
+MAX_LEAN_S = 0.1
+BAR_LEVEL = 4.0
+HALF_BAR_LEVEL = 3.0
+GROUP_LEVEL = 2.5
+BEAT_LEVEL = 2.0
+HALF_BEAT_LEVEL = 1.0
+COMPOUND_GROUP = 3
 
 
 def sound_starts(mono, sample_rate):
@@ -28,11 +40,59 @@ def sound_starts(mono, sample_rate):
     return sorted(kept)
 
 
-def grid_moves(starts, beats_at, clip_start, steps_per_beat, bpm):
+def metric_level(step, steps_per_beat, bar_beats=BAR_BEATS):
+    per_bar = steps_per_beat * bar_beats
+    if step % per_bar == 0:
+        return BAR_LEVEL
+    if bar_beats % 2 == 0 and step % (per_bar // 2) == 0:
+        return HALF_BAR_LEVEL
+    if (
+        bar_beats > COMPOUND_GROUP
+        and bar_beats % COMPOUND_GROUP == 0
+        and step % (COMPOUND_GROUP * steps_per_beat) == 0
+    ):
+        return GROUP_LEVEL
+    if step % steps_per_beat == 0:
+        return BEAT_LEVEL
+    if steps_per_beat % 2 == 0 and step % (steps_per_beat // 2) == 0:
+        return HALF_BEAT_LEVEL
+    return 0.0
+
+
+def strong_grid_beat(
+    beat, steps_per_beat, bar_beats=BAR_BEATS, max_lean_beats=math.inf
+):
+    steps_per_beat = max(1, int(steps_per_beat))
+    bar_beats = max(1, int(bar_beats))
+    low = math.floor(beat * steps_per_beat)
+    share = beat * steps_per_beat - low
+    lean = (
+        METRIC_PULL_BEATS
+        * steps_per_beat
+        * (
+            metric_level(low + 1, steps_per_beat, bar_beats)
+            - metric_level(low, steps_per_beat, bar_beats)
+        )
+    )
+    lean = max(-MAX_METRIC_PULL, min(MAX_METRIC_PULL, lean))
+    step = low + 1 if share > 0.5 - lean else low
+    nearest = low + 1 if share > 0.5 else low
+    if step != nearest and abs(step - beat * steps_per_beat) > (
+        max_lean_beats * steps_per_beat
+    ):
+        step = nearest
+    return step / steps_per_beat
+
+
+def grid_moves(
+    starts, beats_at, clip_start, steps_per_beat, bpm, bar_beats=BAR_BEATS
+):
     moves = []
     for second, weight in starts:
         beat = float(beats_at(clip_start + second))
-        wanted = round(beat * steps_per_beat) / steps_per_beat
+        wanted = strong_grid_beat(
+            beat, steps_per_beat, bar_beats, MAX_LEAN_S * bpm / 60.0
+        )
         moves.append((second, second + (wanted - beat) * 60.0 / bpm, weight))
     return moves
 
