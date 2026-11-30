@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The MIDI Generator keeps melody hooks on the same notes across chords.
+- Vocal clips sit above the level of the rendered notes, not below.
 
 ### Fixed
 
