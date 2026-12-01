@@ -312,6 +312,10 @@ class CoreActionsMixin:
         if hasattr(self, "preview_thread") and self.preview_thread.isRunning():
             self.preview_thread.stop()
             self.preview_thread.wait()
+        live = getattr(self, "live_thread", None)
+        if live is not None and live.isRunning():
+            live.stop()
+            live.wait()
         if hasattr(self, "worker") and self.worker.isRunning():
             self.worker.stop()
             self.worker.terminate()

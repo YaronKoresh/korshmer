@@ -5,7 +5,6 @@ import os
 import sys
 import threading
 import time
-from functools import partial
 from pathlib import Path
 
 import pretty_midi
@@ -30,6 +29,7 @@ from korshmer.core.window_initializer import (
     update_frame_margin,
 )
 from korshmer.event_bus import Event, publish, subscribe, unsubscribe
+from korshmer.live_render import LIVE_SYNTH, LiveRender
 from korshmer.mixins.actions import ActionsMixin
 from korshmer.mixins.files import FilesMixin, is_audio_path
 from korshmer.mixins.performance_mode import PerformanceModeMixin
@@ -79,6 +79,7 @@ from korshmer.utils.log_stream import install_log_stream, remove_log_stream
 from korshmer.utils.tempo import TapTempo, validate_bpm
 from korshmer.utils.track_layout import merge_by_instrument
 from korshmer.workers.generic import WorkerThread
+from korshmer.workers.live_playback import LivePlaybackThread
 from korshmer.workers.midi_preview import MidiPreviewThread
 
 setup_event_loop()
@@ -86,8 +87,10 @@ initialize_logging()
 
 
 UNSAVED_SONG_FILE = "Unsaved song.kproj"
+LIVE_PRELOAD_DELAY_MS = 1500
 BACKGROUND_THREAD_NAMES = (
     "preview_thread",
+    "live_thread",
     "worker",
     "stem_thread",
     "export_thread",
@@ -203,6 +206,10 @@ class MainWindow(
         self._remembers_layout = False
         self._wire_time_display()
         apply_accessible_names(self)
+
+    def _preload_live_synth(self):
+        if os.path.exists(SF3_PATH):
+            LIVE_SYNTH.preload(FLUID_DIR, SF3_PATH)
 
     def _wire_time_display(self):
         bar = self.control_bar
@@ -1049,39 +1056,41 @@ class MainWindow(
             self.arranger.piano_roll.playback_offset = 0
 
             os.makedirs(TEMP_DIR, exist_ok=True)
-            temp_mid = os.path.join(TEMP_DIR, "editor_temp.mid")
-            play_midi.write(temp_mid)
             preview_wav = os.path.join(TEMP_DIR, "editor_preview.wav")
 
-            if (
-                hasattr(self, "preview_thread")
-                and self.preview_thread.isRunning()
-            ):
-                self.preview_thread.terminate()
+            earlier = getattr(self, "live_thread", None)
+            if earlier is not None and earlier.isRunning():
+                earlier.stop()
+                earlier.wait()
 
-            self.preview_thread = MidiPreviewThread(
-                temp_mid,
-                FLUID_DIR,
-                SF3_PATH,
-                preview_wav,
-                bpm=target_bpm,
-                render_func=partial(render_editor_mix, clips=clips),
+            if not os.path.exists(SF3_PATH):
+                play_midi.instruments = []
+            render = LiveRender(play_midi, target_bpm, clips)
+            self.live_thread = LivePlaybackThread(
+                render, FLUID_DIR, SF3_PATH, preview_wav
             )
 
-            def on_ready(wav):
+            def on_started(audio, rate):
                 publish(Event.CONVERT_BUTTON_STATE, enabled=True)
-                publish(
-                    Event.AUDIO_LOAD_REQUESTED,
-                    path=wav,
-                    analyze=True,
-                    load_player=True,
-                )
+                if not self.control_bar.load_audio(audio, rate):
+                    return
                 self.control_bar.player.setPosition(0)
                 self.control_bar.player.play()
                 clip_info = f" + {len(clips)} clip(s)" if clips else ""
                 publish(
                     Event.STATUS_UPDATE,
                     text=f"Playing at {target_bpm} BPM{clip_info}",
+                )
+
+            def on_finished(wav):
+                player = self.control_bar.player
+                if player.data is render.audio:
+                    player.current_path = wav
+                publish(
+                    Event.AUDIO_LOAD_REQUESTED,
+                    path=wav,
+                    analyze=True,
+                    load_player=False,
                 )
 
             def on_fail(err):
@@ -1093,9 +1102,10 @@ class MainWindow(
                     f"Could not render editor audio:\n{err}",
                 )
 
-            self.preview_thread.preview_ready.connect(on_ready)
-            self.preview_thread.preview_failed.connect(on_fail)
-            self.preview_thread.start()
+            self.live_thread.audio_started.connect(on_started)
+            self.live_thread.audio_finished.connect(on_finished)
+            self.live_thread.audio_failed.connect(on_fail)
+            self.live_thread.start()
         else:
             publish(Event.STATUS_UPDATE, text="Editor is empty.")
 
@@ -1486,6 +1496,7 @@ def main():
     window = MainWindow()
     window.restore_window_layout()
     window.show()
+    QTimer.singleShot(LIVE_PRELOAD_DELAY_MS, window._preload_live_synth)
     sys.exit(app.exec())
 
 

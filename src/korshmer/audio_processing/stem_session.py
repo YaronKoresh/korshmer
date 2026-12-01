@@ -723,16 +723,8 @@ def trimmed_clip_audio(data, clip, sample_rate):
     return part
 
 
-def mix_render_with_clips(
-    render_path, clips, out_path, sample_rate=44100, headroom_db=-1.0
-):
-    sample_rate = int(sample_rate) if sample_rate and sample_rate > 0 else 44100
+def clip_layers(clips, sample_rate):
     layers = []
-    if render_path and os.path.isfile(str(render_path)):
-        try:
-            layers.append((0, _load_stereo_at_rate(render_path, sample_rate)))
-        except Exception as exc:
-            logger.error(f"Could not load render {render_path}: {exc}")
     for clip in clips or []:
         if not isinstance(clip, dict) or clip.get("muted"):
             continue
@@ -751,6 +743,20 @@ def mix_render_with_clips(
             data = data * np.float32(gain)
         data = panned_stereo(data, _clip_pan(clip))
         layers.append((_clip_start_samples(clip, sample_rate), data))
+    return layers
+
+
+def mix_render_with_clips(
+    render_path, clips, out_path, sample_rate=44100, headroom_db=-1.0
+):
+    sample_rate = int(sample_rate) if sample_rate and sample_rate > 0 else 44100
+    layers = []
+    if render_path and os.path.isfile(str(render_path)):
+        try:
+            layers.append((0, _load_stereo_at_rate(render_path, sample_rate)))
+        except Exception as exc:
+            logger.error(f"Could not load render {render_path}: {exc}")
+    layers.extend(clip_layers(clips, sample_rate))
     layers = [(offset, data) for offset, data in layers if data.shape[0] > 0]
     if not layers:
         return None

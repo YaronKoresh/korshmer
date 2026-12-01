@@ -322,36 +322,7 @@ class AudioEngine(QObject):
                 check_decoded_audio_memory(path)
                 d, fs = sf.read(path, dtype="float32")
 
-            if d is None or len(d) == 0:
-                self._logger.error(
-                    f"Failed to load audio: empty data from {path}"
-                )
-                return False
-
-            if d.ndim == 1:
-                d = d.reshape(-1, 1)
-
-            device_info = sd.query_devices(kind="output")
-            device_sr = int(device_info["default_samplerate"])
-
-            if fs != device_sr:
-                self._logger.warning(
-                    f"Audio sample rate ({fs} Hz) differs from device rate ({device_sr} Hz). "
-                    f"Resampling may be needed for optimal playback."
-                )
-
-            previous = self.data
-            self.data = d
-            self.fs = fs
-            self.idx = 0
-            self.clear_loop()
-            self.current_path = path
-            if isinstance(previous, StreamedAudio) and previous is not d:
-                previous.close()
-            self._logger.info(
-                f"Loaded audio: {path} ({fs} Hz, {len(d)} samples)"
-            )
-            return True
+            return self._adopt(d, fs, path)
         except FileNotFoundError:
             self._logger.error(f"Audio file not found: {path}")
             return False
@@ -361,6 +332,45 @@ class AudioEngine(QObject):
         except Exception as e:
             self._logger.error(f"Failed to load audio {path}: {e}")
             return False
+
+    def load_audio(self, data, fs: int, path: str | None = None) -> bool:
+        if self.stream:
+            self.stop()
+        self._stop_prefetch()
+        self._segment_cache.clear()
+        try:
+            return self._adopt(data, fs, path)
+        except Exception as e:
+            self._logger.error(f"Failed to load audio from memory: {e}")
+            return False
+
+    def _adopt(self, d, fs, path) -> bool:
+        if d is None or len(d) == 0:
+            self._logger.error(f"Failed to load audio: empty data from {path}")
+            return False
+
+        if d.ndim == 1:
+            d = d.reshape(-1, 1)
+
+        device_info = sd.query_devices(kind="output")
+        device_sr = int(device_info["default_samplerate"])
+
+        if fs != device_sr:
+            self._logger.warning(
+                f"Audio sample rate ({fs} Hz) differs from device rate ({device_sr} Hz). "
+                f"Resampling may be needed for optimal playback."
+            )
+
+        previous = self.data
+        self.data = d
+        self.fs = fs
+        self.idx = 0
+        self.clear_loop()
+        self.current_path = path
+        if isinstance(previous, StreamedAudio) and previous is not d:
+            previous.close()
+        self._logger.info(f"Loaded audio: {path} ({fs} Hz, {len(d)} samples)")
+        return True
 
     def read_segment(self, start_frame: int, stop_frame: int):
         path = self.current_path
