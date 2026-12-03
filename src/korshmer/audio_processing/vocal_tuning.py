@@ -33,6 +33,9 @@ FADE_S = 0.01
 MIN_WINDOW_SUM = 1e-3
 MARK_LOWPASS_HZ = 1000.0
 RELOCK_SHARE = 0.5
+DRIFT_S = 4.0
+MIN_DRIFT_NOTES = 4
+DRIFT_AGREEMENT = 0.6
 CHROMATIC = tuple(range(12))
 
 
@@ -160,13 +163,53 @@ def _edge_ramp(length):
     return ramp
 
 
+def _note_votes(centre, runs):
+    places, deviations = [], []
+    for start, stop in runs:
+        rounded = np.round(centre[start:stop])
+        edges = np.flatnonzero(np.diff(rounded)) + 1
+        for first, last in zip(
+            (0, *edges), (*edges, stop - start), strict=True
+        ):
+            part = centre[start + first : start + last]
+            places.append(start + (first + last) / 2)
+            deviations.append(float(np.median(part - np.round(part))))
+    return np.asarray(places), np.asarray(deviations)
+
+
+def drift(centre, runs):
+    offset = np.zeros(centre.shape)
+    places, deviations = _note_votes(centre, runs)
+    if len(places) < MIN_DRIFT_NOTES:
+        return offset
+    votes = np.concatenate(([0], np.cumsum(np.exp(2j * np.pi * deviations))))
+    reach = DRIFT_S * ANALYSIS_RATE / HOP / 2
+    for start, stop in runs:
+        frames = np.arange(start, stop)
+        low = np.searchsorted(places, frames - reach)
+        high = np.searchsorted(places, frames + reach, side="right")
+        nearest = np.clip(
+            np.searchsorted(places, frames) - MIN_DRIFT_NOTES // 2,
+            0,
+            len(places) - MIN_DRIFT_NOTES,
+        )
+        few = high - low < MIN_DRIFT_NOTES
+        low = np.where(few, nearest, low)
+        high = np.where(few, nearest + MIN_DRIFT_NOTES, high)
+        mean = (votes[high] - votes[low]) / (high - low)
+        agreed = np.abs(mean) >= DRIFT_AGREEMENT
+        offset[start:stop] = np.where(agreed, np.angle(mean) / (2 * np.pi), 0.0)
+    return offset
+
+
 def corrections(smooth, runs, pitches):
     centre = _centre(smooth, runs)
+    offset = drift(centre, runs)
     shift = np.zeros(smooth.shape)
     retune = max(int(round(RETUNE_S * ANALYSIS_RATE / HOP)), 1)
     for start, stop in runs:
         segment = centre[start:stop]
-        target = _allowed_path(segment, pitches)
+        target = _allowed_path(segment - offset[start:stop], pitches)
         wanted = np.clip(target - segment, -MAX_CORRECTION, MAX_CORRECTION)
         apart = np.abs(smooth[start:stop] - segment)
         steady = np.clip(1.0 - (apart - GLIDE_START) / GLIDE_WIDTH, 0.0, 1.0)

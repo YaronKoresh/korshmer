@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Mastering keeps bright inter-sample peaks under the ceiling without clipping samples.
+- Tuning keeps the intended notes when a singer drifts sharp or flat.
 - Generated notes stay on keys each instrument's sounds can play.
 - Mastering widens the stereo image only while it stays mono safe.
 
