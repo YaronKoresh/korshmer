@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Playing the editor starts at once, before the whole song is rendered.
 - Editor playback skips the studio finish, which exports and renders still apply.
 
+### Fixed
+
+- Mastering keeps bright inter-sample peaks under the ceiling without clipping samples.
+
 ## [1.3.0] - 2026-11-30
 
 ### Added

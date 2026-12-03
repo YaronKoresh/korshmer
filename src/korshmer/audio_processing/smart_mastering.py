@@ -89,6 +89,7 @@ WIDTH_POWER_FLOOR = 1e-24
 EXCITER_MIN_SAMPLES = 1024
 OVERSAMPLING_TAPS_PER_FACTOR = 48
 TRUE_PEAK_GUARD_DB = 0.3
+TRUE_PEAK_PASSES = 4
 EXPANSION_MIN_SAMPLES = 2048
 SIDE_FILTER_MIN_SAMPLES = 10
 DEFAULT_SMOOTHING_OCTAVES = 1.0 / 3.0
@@ -468,6 +469,28 @@ def _lowered_rate(x: np.ndarray, factor: int, kernel: np.ndarray) -> np.ndarray:
             down = signal.resample_poly(piece, 1, factor, window=kernel)
             lowered[index, first:last] = down[before : before + last - first]
     return lowered
+
+
+def _true_peaks(x: np.ndarray, factor: int, kernel: np.ndarray) -> np.ndarray:
+    count = x.shape[-1]
+    if factor <= 1:
+        result: np.ndarray = np.abs(x).max(axis=0)
+        return result
+    reach = kernel.shape[0] // factor + 1
+    peaks = np.zeros(count)
+    for row in x:
+        for first in range(0, count, LIMITER_BLOCK):
+            last = min(count, first + LIMITER_BLOCK)
+            before = min(first, reach)
+            piece = row[first - before : last + reach]
+            high = signal.resample_poly(piece, factor, 1, window=kernel)
+            high = high[before * factor : (before + last - first) * factor]
+            np.maximum(
+                peaks[first:last],
+                np.abs(high).reshape(-1, factor).max(axis=1),
+                out=peaks[first:last],
+            )
+    return peaks
 
 
 def _build_oversampling_kernel(
@@ -1767,9 +1790,34 @@ class SmartMastering:
             _build_oversampling_kernel(self.sr, os_factor, p.kaiser_beta),
         )
         del x
-        lim_full = 10.0 ** (ceil_db / 20.0)
-        np.clip(result, -lim_full, lim_full, out=result)
         return result
+
+    def _hold_true_peak(
+        self, y: np.ndarray, ceil_db: float, p: LimiterParams
+    ) -> np.ndarray:
+        held = np.atleast_2d(np.asarray(y, dtype=np.float64))
+        limit = 10.0 ** ((ceil_db - TRUE_PEAK_GUARD_DB) / 20.0)
+        kernel = _build_oversampling_kernel(self.sr, p.os_factor, p.kaiser_beta)
+        lookahead = max(1, int(round(p.lookahead_ms * self.sr / 1000.0)))
+        for _ in range(TRUE_PEAK_PASSES):
+            peaks = _true_peaks(held, p.os_factor, kernel)
+            if peaks.max(initial=0.0) <= limit:
+                break
+            gain_db = self._limiter_gain_db(
+                peaks,
+                limit,
+                lookahead,
+                self.sr,
+                p.release_fast_ms,
+                p.release_slow_ms,
+                p.slow_weight,
+            )
+            held *= 10.0 ** (gain_db / 20.0)
+        else:
+            top = _true_peaks(held, p.os_factor, kernel).max(initial=0.0)
+            if top > limit:
+                held *= limit / top
+        return held[0] if np.ndim(y) == 1 else held
 
     def _apply_limiter(
         self,
@@ -1790,7 +1838,7 @@ class SmartMastering:
         x_os = self._limiter_prepare(y, p)
         progress.advance(LIMITER_PREPARE_SHARE)
         out = self._limit_oversampled(x_os, drive_db, ceil_db, p)
-        out = out[..., :orig_len]
+        out = self._hold_true_peak(out[..., :orig_len], ceil_db, p)
         return out[0] if was_1d else out
 
     def _limit_to_target(
@@ -1809,9 +1857,13 @@ class SmartMastering:
 
         current = self._measure_lufs(y2)
         if target_lufs is None or current is None:
-            return self._limit_oversampled(x_os, 0.0, p.ceil_db, p)[
-                ..., :orig_len
-            ]
+            return self._hold_true_peak(
+                self._limit_oversampled(x_os, 0.0, p.ceil_db, p)[
+                    ..., :orig_len
+                ],
+                p.ceil_db,
+                p,
+            )
 
         norm = 10.0 ** ((target_lufs - current) / 20.0)
         for band_os in x_os:
@@ -1865,7 +1917,7 @@ class SmartMastering:
 
         if best is None:
             raise RuntimeError("Limiter produced no output")
-        return best
+        return self._hold_true_peak(best, p.ceil_db, p)
 
     @staticmethod
     def _k_weighting_coeffs(sr: float):
@@ -2106,23 +2158,20 @@ class SmartMastering:
             )
         del work
 
-        lin_amp = 10.0 ** ((lp.ceil_db - TRUE_PEAK_GUARD_DB) / 20.0)
-        y_clip = np.clip(y_lim, -lin_amp, lin_amp)
-
-        if y_clip.shape[-1] != expected_len:
-            if y_clip.shape[-1] > expected_len:
-                y_clip = y_clip[..., :expected_len]
+        if y_lim.shape[-1] != expected_len:
+            if y_lim.shape[-1] > expected_len:
+                y_lim = y_lim[..., :expected_len]
             else:
-                y_clip = np.pad(
-                    y_clip,
+                y_lim = np.pad(
+                    y_lim,
                     (
-                        *((0, 0),) * (y_clip.ndim - 1),
-                        (0, expected_len - y_clip.shape[-1]),
+                        *((0, 0),) * (y_lim.ndim - 1),
+                        (0, expected_len - y_lim.shape[-1]),
                     ),
                 )
 
         progress.finish()
-        return y_clip, self.sr
+        return y_lim, self.sr
 
 
 def validation_report(master: SmartMastering, y: np.ndarray, sr: int):
