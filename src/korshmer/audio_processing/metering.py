@@ -1,5 +1,6 @@
 import librosa
 import numpy as np
+from scipy import signal
 
 from .validation import (
     MAX_N_FFT,
@@ -10,6 +11,81 @@ from .validation import (
     validate_n_fft,
     validate_sample_rate,
 )
+
+SILENCE_LUFS = -70.0
+MOMENTARY_SECONDS = 0.4
+SHORT_TERM_SECONDS = 3.0
+INTEGRATED_HOP = 0.1
+RANGE_HOP = 0.1
+INTEGRATED_GATE_LU = 10.0
+RANGE_GATE_LU = 20.0
+RANGE_PERCENTILES = (10.0, 95.0)
+CLIP_LEVEL = 0.999
+TILT_BAND_HZ = (50.0, 16000.0)
+EPS = 1e-12
+
+
+def _channels(audio_data):
+    audio = np.asarray(audio_data, dtype=np.float64)
+    return audio[np.newaxis, :] if audio.ndim == 1 else audio
+
+
+def _biquad(b, a):
+    return np.array(b) / a[0], np.array(a) / a[0]
+
+
+def k_weighting(sample_rate):
+    gain, q, fc = 4.0, 1 / np.sqrt(2.0), 1500.0
+    big = 10 ** (gain / 40.0)
+    w0 = 2 * np.pi * fc / sample_rate
+    alpha = np.sin(w0) / (2 * q)
+    cos, root = np.cos(w0), 2 * np.sqrt(big) * alpha
+    shelf = _biquad(
+        [
+            big * ((big + 1) + (big - 1) * cos + root),
+            -2 * big * ((big - 1) + (big + 1) * cos),
+            big * ((big + 1) + (big - 1) * cos - root),
+        ],
+        [
+            (big + 1) - (big - 1) * cos + root,
+            2 * ((big - 1) - (big + 1) * cos),
+            (big + 1) - (big - 1) * cos - root,
+        ],
+    )
+    w0 = 2 * np.pi * 38.0 / sample_rate
+    alpha, cos = np.sin(w0) / (2 * 0.5), np.cos(w0)
+    high_pass = _biquad(
+        [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2],
+        [1 + alpha, -2 * cos, 1 - alpha],
+    )
+    return shelf, high_pass
+
+
+def block_loudness(audio_data, sample_rate, seconds, hop_seconds):
+    audio = _channels(audio_data)
+    size = int(round(seconds * sample_rate))
+    hop = max(1, int(round(hop_seconds * sample_rate)))
+    if audio.shape[-1] < size or size <= 0:
+        return np.empty(0)
+    weighted = audio
+    for b, a in k_weighting(sample_rate):
+        weighted = signal.lfilter(b, a, weighted, axis=-1)
+    power = np.sum(weighted**2, axis=0)
+    total = np.concatenate(([0.0], np.cumsum(power)))
+    starts = np.arange(0, audio.shape[-1] - size + 1, hop)
+    mean_square = (total[starts + size] - total[starts]) / size
+    return -0.691 + 10 * np.log10(mean_square + EPS)
+
+
+def _energy_mean(levels):
+    return 10 * np.log10(np.mean(10 ** (levels / 10.0)) + EPS)
+
+
+def gated_loudness(levels, relative_gate):
+    heard = levels[levels > SILENCE_LUFS]
+    if heard.size == 0:
+        return heard
+    return heard[heard > _energy_mean(heard) - relative_gate]
 
 
 class AudioMetering:
@@ -120,6 +196,85 @@ class AudioMetering:
         result: np.ndarray = zcr[0]
         return result
 
+    @reject_empty_audio
+    def integrated_loudness(self, audio_data: np.ndarray) -> float:
+        levels = block_loudness(
+            audio_data, self.sr, MOMENTARY_SECONDS, INTEGRATED_HOP
+        )
+        heard = gated_loudness(levels, INTEGRATED_GATE_LU)
+        if heard.size == 0:
+            return SILENCE_LUFS
+        return float(_energy_mean(heard))
+
+    @reject_empty_audio
+    def loudness_range(self, audio_data: np.ndarray) -> float:
+        levels = block_loudness(
+            audio_data, self.sr, SHORT_TERM_SECONDS, RANGE_HOP
+        )
+        heard = gated_loudness(levels, RANGE_GATE_LU)
+        if heard.size < 2:
+            return 0.0
+        low, high = np.percentile(heard, RANGE_PERCENTILES)
+        return float(high - low)
+
+    @reject_empty_audio
+    def max_short_term_loudness(self, audio_data: np.ndarray) -> float:
+        levels = block_loudness(
+            audio_data, self.sr, SHORT_TERM_SECONDS, RANGE_HOP
+        )
+        if levels.size == 0:
+            return self.integrated_loudness(audio_data)
+        return float(max(np.max(levels), SILENCE_LUFS))
+
+    @reject_empty_audio
+    def peak_to_loudness(self, audio_data: np.ndarray) -> float:
+        return self.peak_level(audio_data) - self.integrated_loudness(
+            audio_data
+        )
+
+    @reject_empty_audio
+    def clipped_ratio(self, audio_data: np.ndarray) -> float:
+        return float(np.mean(np.abs(audio_data) >= CLIP_LEVEL))
+
+    @reject_empty_audio
+    def dc_offset(self, audio_data: np.ndarray) -> float:
+        return float(np.max(np.abs(np.mean(_channels(audio_data), axis=-1))))
+
+    @reject_empty_audio
+    def side_to_mid(self, audio_data: np.ndarray) -> float:
+        if audio_data.ndim != 2 or audio_data.shape[0] != 2:
+            return float(10 * np.log10(EPS))
+        left, right = _channels(audio_data)
+        mid = np.mean(((left + right) / 2) ** 2)
+        side = np.mean(((left - right) / 2) ** 2)
+        return float(10 * np.log10((side + EPS) / (mid + EPS)))
+
+    @reject_empty_audio
+    def mono_loss(self, audio_data: np.ndarray) -> float:
+        if audio_data.ndim != 2 or audio_data.shape[0] != 2:
+            return 0.0
+        left, right = _channels(audio_data)
+        apart = (np.mean(left**2) + np.mean(right**2)) / 2
+        if apart <= EPS:
+            return 0.0
+        summed = np.mean(((left + right) / 2) ** 2)
+        return float(10 * np.log10((summed + EPS) / apart))
+
+    @reject_empty_audio
+    def spectral_tilt(self, audio_data: np.ndarray) -> float:
+        mono = np.mean(_channels(audio_data), axis=0)
+        size = int(min(len(mono), 8192))
+        if size < 64:
+            return 0.0
+        freqs, power = signal.welch(mono, fs=self.sr, nperseg=size)
+        low, high = TILT_BAND_HZ
+        band = (freqs >= low) & (freqs <= min(high, self.sr / 2))
+        if np.count_nonzero(band) < 2 or np.max(power[band]) <= EPS:
+            return 0.0
+        octaves = np.log2(freqs[band])
+        level = 10 * np.log10(power[band] + EPS)
+        return float(np.polyfit(octaves, level, 1)[0])
+
 
 class Analyzer:
     def __init__(self, sample_rate: int = 44100) -> None:
@@ -135,12 +290,25 @@ class Analyzer:
             "rms_db": self.metering.rms_level(audio_data),
             "crest_factor_db": self.metering.crest_factor(audio_data),
             "dynamic_range_db": self.metering.dynamic_range(audio_data),
+            "integrated_lufs": self.metering.integrated_loudness(audio_data),
+            "loudness_range_lu": self.metering.loudness_range(audio_data),
+            "max_short_term_lufs": self.metering.max_short_term_loudness(
+                audio_data
+            ),
+            "peak_to_loudness_db": self.metering.peak_to_loudness(audio_data),
+            "clipped_ratio": self.metering.clipped_ratio(audio_data),
+            "dc_offset": self.metering.dc_offset(audio_data),
+            "spectral_tilt_db_per_octave": self.metering.spectral_tilt(
+                audio_data
+            ),
         }
 
         if audio_data.ndim == 2 and audio_data.shape[0] == 2:
             analysis["stereo_correlation"] = self.metering.stereo_correlation(
                 audio_data
             )
+            analysis["side_to_mid_db"] = self.metering.side_to_mid(audio_data)
+            analysis["mono_loss_db"] = self.metering.mono_loss(audio_data)
 
         return analysis
 
