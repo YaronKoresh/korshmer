@@ -27,6 +27,7 @@ from korshmer.midi_generation.korshmer_schema import (
     validate_minutes,
     whole_routines,
 )
+from korshmer.utils.soundfont_ranges import fit_instrument
 from korshmer.utils.tempo import validate_bpm
 from korshmer.utils.track_layout import merge_by_instrument
 
@@ -2025,6 +2026,11 @@ def compose(options, existing=None):
             if role == "chords":
                 genre_feel.apply_strum(inst, feel.strum)
     for role, inst in voices:
+        fit_instrument(
+            inst,
+            choices=profile.programs.get(role, ()),
+            taken={i.program for r, i in voices if r == role and i is not inst},
+        )
         _clip_notes(inst, song_start, song_end)
         engine.trim_overlaps(inst)
         if role == "melody":
@@ -2073,6 +2079,9 @@ def compose(options, existing=None):
             for inst in texture:
                 _clip_notes(inst, song_start, song_end)
             texture = [i for i in texture if i.notes]
+        for inst in texture:
+            fit_instrument(inst)
+            engine.trim_overlaps(inst)
         instruments += texture
     if layer_offset:
         for inst in instruments:
