@@ -6,6 +6,7 @@ import pretty_midi
 
 from korshmer.constants import GRID_RESOLUTIONS, NOTE_NAMES, SCALES
 from korshmer.midi_generation import genre_feel, genres, hooks, moods
+from korshmer.utils.soundfont_ranges import fit_instrument
 from korshmer.utils.tempo import validate_bpm
 
 PROGRESSION_PRESETS = {
@@ -1258,6 +1259,7 @@ def build_song(
         cursor += bars
     for key in parts:
         if key in out:
+            fit_instrument(out[key])
             trim_overlaps(out[key])
             if out[key].notes:
                 pm.instruments.append(out[key])

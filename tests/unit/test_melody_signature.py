@@ -20,6 +20,14 @@ CHORUS_REGISTER = {"Phonk": (54, 81), "other": (60, 89)}
 MELODY_RANGE = {"Phonk": (45, 96), "other": (48, 96)}
 
 
+@pytest.fixture
+def planned_lines(monkeypatch):
+    """Measure the planned line, before notes are fitted to the sound."""
+    from korshmer.midi_generation import composer
+
+    monkeypatch.setattr(composer, "fit_instrument", lambda *a, **k: 0)
+
+
 def _song(style, seed=3, root="A", scale="Minor", minutes=3.0):
     return compose(
         ComposeOptions(
@@ -232,7 +240,9 @@ def test_melody_repeats_its_own_rhythm_and_phrases(style):
 
 @pytest.mark.parametrize("style", SONG_STYLES)
 @pytest.mark.parametrize("scale", ["Minor", "Major"])
-def test_chorus_usually_sits_above_the_verse_whatever_the_key(style, scale):
+def test_chorus_usually_sits_above_the_verse_whatever_the_key(
+    style, scale, planned_lines
+):
     gaps = [
         chorus - verse
         for chorus, verse in (
@@ -246,7 +256,7 @@ def test_chorus_usually_sits_above_the_verse_whatever_the_key(style, scale):
 
 
 @pytest.mark.parametrize("style", SONG_STYLES)
-def test_chorus_register_does_not_drift_with_the_key(style):
+def test_chorus_register_does_not_drift_with_the_key(style, planned_lines):
     low, high = CHORUS_REGISTER.get(style, CHORUS_REGISTER["other"])
     spreads = []
     heights = []
@@ -263,7 +273,9 @@ def test_chorus_register_does_not_drift_with_the_key(style):
 
 
 @pytest.mark.parametrize("style", SONG_STYLES)
-def test_climax_chorus_is_usually_higher_than_the_first_statement(style):
+def test_climax_chorus_is_usually_higher_than_the_first_statement(
+    style, planned_lines
+):
     gaps = []
     for seed in range(1, 13):
         comp = _song(style, seed)

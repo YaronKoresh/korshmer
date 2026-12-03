@@ -34,6 +34,7 @@ from korshmer.ui.widgets.material import (
 )
 from korshmer.utils.soundfont_ranges import (
     instrument_label,
+    playable_keys,
     playable_range,
     range_text,
 )
@@ -646,7 +647,7 @@ class TrackPanel(QWidget):
 
     def update_status(self):
         text = self.model.summary_text()
-        silent = self.model.silent_notes(playable_range)
+        silent = self.model.silent_notes(playable_keys)
         for track_id, count in list(silent.items())[:SILENT_NOTICE_LINES]:
             track = self.model.tracks[track_id]
             keys = playable_range(track.program, track.is_drum)

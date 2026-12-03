@@ -313,8 +313,13 @@ def instrument_ranges(monkeypatch):
     def fake(program, is_drum=False, path=None):
         return (27, 87) if is_drum else RANGES.get(program, (0, 127))
 
+    def fake_keys(program, is_drum=False, path=None):
+        low, high = fake(program, is_drum, path)
+        return frozenset(range(low, high + 1))
+
     monkeypatch.setattr(piano_roll, "playable_range", fake)
     monkeypatch.setattr(track_panel, "playable_range", fake)
+    monkeypatch.setattr(track_panel, "playable_keys", fake_keys)
     return fake
 
 

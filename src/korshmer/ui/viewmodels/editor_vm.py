@@ -1422,14 +1422,18 @@ class EditorModel:
                 latest = clip.end
         return latest
 
-    def silent_notes(self, range_for):
+    def silent_notes(self, keys_for):
         counts = {}
         for note in self.notes:
             track = self.tracks.get(note.track_id)
             if track is None:
                 continue
-            low, high = range_for(track.program, track.is_drum)
-            if not low <= note.pitch <= high:
+            keys = keys_for(track.program, track.is_drum)
+            if isinstance(keys, tuple):
+                heard = keys[0] <= note.pitch <= keys[1]
+            else:
+                heard = note.pitch in keys
+            if not heard:
                 counts[track.id] = counts.get(track.id, 0) + 1
         return counts
 
