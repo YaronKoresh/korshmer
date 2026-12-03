@@ -85,6 +85,7 @@ EXCITER_KAISER_BETA = 12.0
 EXCITER_GUARD_RATIO = 1.5
 EXCITER_SILENCE_LEVEL = 1e-15
 EXCITER_POWER_FLOOR = 1e-24
+WIDTH_POWER_FLOOR = 1e-24
 EXCITER_MIN_SAMPLES = 1024
 OVERSAMPLING_TAPS_PER_FACTOR = 48
 TRUE_PEAK_GUARD_DB = 0.3
@@ -358,6 +359,8 @@ class SmartMasteringConfig:
     bass_mono_hz: float | None = 160.0
     exciter_mix: float = 1.0
     stereo_width: float = 1.15
+    max_side_ratio: float | None = 0.5
+    min_stereo_width: float = 0.6
 
     low_cut: int | None = 30
     high_cut: int | None = 20000
@@ -1169,6 +1172,8 @@ class SmartMastering:
         self.presence_octaves = cfg.presence_octaves
         self.exciter_mix = cfg.exciter_mix
         self.stereo_width = cfg.stereo_width
+        self.max_side_ratio = cfg.max_side_ratio
+        self.min_stereo_width = cfg.min_stereo_width
         self.bass_db, self.bass_hz, self.bass_octaves = (
             cfg.bass_db,
             cfg.bass_hz,
@@ -1553,9 +1558,30 @@ class SmartMastering:
             out += band
         return out[0] if np.ndim(y) == 1 else out
 
+    def _mono_safe_width(
+        self,
+        mid: np.ndarray,
+        side: np.ndarray,
+        side_presence: np.ndarray,
+        width: float,
+    ) -> float:
+        if self.max_side_ratio is None:
+            return width
+        mid_power = float(np.mean(mid**2))
+        high_power = float(np.mean(side_presence**2))
+        low_power = float(np.mean((side - side_presence) ** 2))
+        if high_power <= WIDTH_POWER_FLOOR:
+            return width
+        room = self.max_side_ratio * mid_power - low_power
+        if room <= 0.0:
+            return self.min_stereo_width
+        safe = float(np.sqrt(room / high_power))
+        return float(np.clip(safe, self.min_stereo_width, width))
+
     def _stereo_widen(
         self, y: np.ndarray, width: float | None = None
     ) -> np.ndarray:
+        automatic = width is None
         width = self.stereo_width if width is None else width
         mono_hz = self.bass_mono_hz
         if y.ndim < 2 or y.shape[0] != 2:
@@ -1572,11 +1598,13 @@ class SmartMastering:
             )
             side = signal.sosfiltfilt(sos, side)
 
+        sos_w = signal.butter(
+            2, 350.0 / (self.sr / 2.0), btype="high", output="sos"
+        )
+        side_presence = signal.sosfiltfilt(sos_w, side)
+        if automatic:
+            width = self._mono_safe_width(mid, side, side_presence, width)
         if abs(width - 1.0) >= 1e-3:
-            sos_w = signal.butter(
-                2, 350.0 / (self.sr / 2.0), btype="high", output="sos"
-            )
-            side_presence = signal.sosfiltfilt(sos_w, side)
             side = side + (width - 1.0) * side_presence
 
         return np.stack([mid + side, mid - side])

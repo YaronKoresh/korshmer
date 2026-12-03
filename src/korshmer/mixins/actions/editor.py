@@ -229,6 +229,18 @@ class EditorActionsMixin:
             return field.label()
         return str(used)
 
+    def _follow_sung_vocals(self, pm, arranger):
+        clips = getattr(getattr(arranger, "model", None), "clips", None)
+        if pm is None or not clips:
+            return pm
+        try:
+            from korshmer.midi_generation.sung_lead import with_sung_lead
+
+            return with_sung_lead(pm, clips)
+        except Exception as e:
+            logging.warning(f"Could not follow the sung vocals: {e}")
+            return pm
+
     def run_midi_generator(self):
         try:
             from korshmer.midi_generation import ComposeOptions, compose
@@ -241,7 +253,7 @@ class EditorActionsMixin:
         arranger = self._editor()
         if arranger is None:
             return
-        pm = self._editor_midi()
+        pm = self._follow_sung_vocals(self._editor_midi(), arranger)
         root, scale = self._resolve_key(pm)
         bpm = self._current_bpm()
         mode = self.combo_gen_mode.currentText()

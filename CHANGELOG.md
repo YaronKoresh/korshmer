@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The MIDI Generator follows the melody sung in vocal audio clips.
+- Audio analysis reports loudness range, stereo width, clipping and spectral tilt.
+
 ### Changed
 
 - Playing the editor starts at once, before the whole song is rendered.
@@ -14,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Tuning keeps the intended notes when a singer drifts sharp or flat.
+- Generated notes stay on keys each instrument's sounds can play.
+- Mastering widens the stereo image only while it stays mono safe.
 
 ## [1.3.0] - 2026-11-30
 
