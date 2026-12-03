@@ -186,10 +186,7 @@ class StemsActionsMixin:
         self.current_session = session
         self._apply_session_tempo(session)
         loaded = 0
-        from korshmer.audio_processing.stem_session import (
-            cleaned_vocals_path,
-            vocal_gain_for_file,
-        )
+        from korshmer.audio_processing.stem_session import cleaned_vocals_path
 
         vocals = cleaned_vocals_path(session)
         if vocals and hasattr(arranger, "add_audio_clip"):
@@ -199,7 +196,6 @@ class StemsActionsMixin:
                     0.0,
                     name="Vocals",
                     kind="vocals",
-                    gain=vocal_gain_for_file(vocals),
                 )
                 if hasattr(arranger, "align_clip_to_song"):
                     arranger.align_clip_to_song(clip)

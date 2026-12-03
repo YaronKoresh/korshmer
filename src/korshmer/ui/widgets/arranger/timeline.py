@@ -992,7 +992,12 @@ class ArrangerTimeline(QWidget):
         self.piano_roll.sync_model_from_scene()
         self.model.snapshot()
         clip = self.model.add_clip(
-            path, start=start_sec, name=name, kind=kind, gain=gain
+            path,
+            start=start_sec,
+            name=name,
+            kind=kind,
+            gain=gain,
+            balanced=True,
         )
         self.piano_roll.add_clip(clip)
         self._queue_waveform(clip)
@@ -1448,6 +1453,7 @@ class ArrangerTimeline(QWidget):
             name=name,
             kind=kind,
             gain=1.0 if improved else clip.gain,
+            balanced=clip.balanced and not improved,
             **placed,
         )
         part.color = clip.color
@@ -1471,6 +1477,7 @@ class ArrangerTimeline(QWidget):
                 name=f"{clip.name} {number}",
                 kind=kind or clip.kind,
                 gain=1.0 if improved else clip.gain,
+                balanced=clip.balanced and not improved,
                 **placed,
             )
             part.color = clip.color
