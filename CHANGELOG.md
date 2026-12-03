@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Playing the editor starts at once, before the whole song is rendered.
 - Editor playback skips the studio finish, which exports and renders still apply.
 
+### Fixed
+
+- Tuning keeps the intended notes when a singer drifts sharp or flat.
+
 ## [1.3.0] - 2026-11-30
 
 ### Added
