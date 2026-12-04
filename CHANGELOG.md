@@ -9,10 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Smart Mastering heals hollow or thin sound left by stem separation.
+- Music clips list many more instruments and show dynamics analysis.
 
 ### Changed
 
 - Smart Mastering sounds fuller and louder, with more bass and no breathing.
+
+### Fixed
+
+- Music clips show the same correct song length everywhere on screen.
 
 ## [1.4.0] - 2026-12-04
 

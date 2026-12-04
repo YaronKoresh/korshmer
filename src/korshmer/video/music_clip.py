@@ -52,9 +52,32 @@ WAVE_BOX = (20, 590, 900, 646)
 NOW_BOX = (20, 654, 900, 710)
 INFO_BOX = (920, 76, 1260, 710)
 DRUM_LANE_WIDTH = 44
-INSTRUMENT_ROW = 24
-INSTRUMENT_LIST_BOTTOM = 392
+INSTRUMENT_HEADER = 42
+INSTRUMENT_OVERFLOW_ROWS = 40
+SPEC_HEADER = 28
+SPEC_ROW = 18
+SPEC_GAP = 14
+INFO_MARGIN = 8
+INFO_INNER_WIDTH = INFO_BOX[2] - INFO_BOX[0] - 28
 MAX_NOTE_NAMES = 7
+
+
+@dataclass(frozen=True)
+class ListStyle:
+    columns: int
+    row: int
+    font: int
+    name_chars: int
+    show_range: bool
+
+
+LIST_STYLES = (
+    ListStyle(columns=1, row=24, font=17, name_chars=24, show_range=True),
+    ListStyle(columns=1, row=18, font=14, name_chars=26, show_range=True),
+    ListStyle(columns=2, row=18, font=13, name_chars=15, show_range=False),
+    ListStyle(columns=2, row=14, font=11, name_chars=18, show_range=False),
+    ListStyle(columns=3, row=14, font=11, name_chars=11, show_range=False),
+)
 
 _chord_detector = ChordDetector()
 
@@ -109,14 +132,14 @@ class TechSpecs:
     raw_loudness_lufs: float | None = None
     mastered: bool = True
     tracks: list = field(default_factory=list)
+    dynamics: "Dynamics | None" = None
 
     def lines(self):
-        minutes, seconds = divmod(int(round(self.duration)), 60)
         tracks = str(self.track_count)
         if self.listed_tracks < self.track_count:
             tracks += f" ({self.listed_tracks} listed)"
         lines = [
-            ("Duration", f"{minutes}:{seconds:02d}"),
+            ("Duration", clock_text(self.duration)),
             ("Tempo", self.tempo_label),
             ("Time signature", self.time_signature),
             ("Key", self.key),
@@ -140,7 +163,87 @@ class TechSpecs:
             else f"{self.true_peak_dbtp:.1f} dBTP"
         )
         lines.append(("True peak", peak))
+        if self.dynamics is not None:
+            lines.extend(self.dynamics.lines())
         return lines
+
+
+@dataclass
+class Dynamics:
+    loudness_range_lu: float | None
+    peak_to_loudness_db: float | None
+    crest_db: float | None
+    max_short_term_lufs: float | None
+    stereo_correlation: float | None
+
+    def lines(self):
+        return [
+            ("Loudness range", _number(self.loudness_range_lu, "LU")),
+            ("Peak to loudness", _number(self.peak_to_loudness_db, "dB")),
+            ("Crest factor", _number(self.crest_db, "dB")),
+            ("Loudest moment", _lufs_text(self.max_short_term_lufs)),
+            ("Stereo correlation", _number(self.stereo_correlation, "", 2)),
+        ]
+
+
+def _number(value, unit, digits=1):
+    if value is None:
+        return "n/a"
+    return f"{value:.{digits}f} {unit}".rstrip()
+
+
+def _fit(text, chars):
+    return text if len(text) <= chars else text[: chars - 1] + "…"
+
+
+def clock_text(seconds):
+    whole = int(math.floor(max(float(seconds), 0.0) + 1e-6))
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def short_term_loudness(y, sr):
+    from korshmer.audio_processing.metering import (
+        RANGE_HOP,
+        SHORT_TERM_SECONDS,
+        block_loudness,
+    )
+
+    audio = np.asarray(y, dtype=np.float64).T
+    levels = block_loudness(audio, int(sr), SHORT_TERM_SECONDS, RANGE_HOP)
+    return levels, RANGE_HOP, SHORT_TERM_SECONDS
+
+
+def measure_dynamics(y, sr, lufs, true_peak):
+    from korshmer.audio_processing.metering import (
+        SILENCE_LUFS,
+        AudioMetering,
+    )
+
+    y = np.asarray(y, dtype=np.float64)
+    if y.ndim == 1:
+        y = y[:, None]
+    if y.size == 0 or not np.any(y):
+        return Dynamics(None, None, None, None, None)
+    audio = y.T
+    meter = AudioMetering(int(sr))
+    levels, _hop, _size = short_term_loudness(y, sr)
+    heard = levels[levels > SILENCE_LUFS]
+    loudest = float(heard.max()) if heard.size else None
+    loudness_range = meter.loudness_range(audio) if heard.size else None
+    peak = float(np.max(np.abs(y)))
+    rms = float(np.sqrt(np.mean(np.square(y))))
+    crest = 20 * math.log10(peak / rms) if rms > 0 else None
+    plr = None
+    if lufs is not None and true_peak is not None:
+        plr = true_peak - lufs
+    correlation = (
+        meter.stereo_correlation(audio) if audio.shape[0] == 2 else None
+    )
+    return Dynamics(loudness_range, plr, crest, loudest, correlation)
 
 
 def _lufs_text(value):
@@ -236,6 +339,7 @@ def collect_tech_specs(
         info.subtype, 16
     )
     lufs, true_peak = measure_loudness(y, sr)
+    dynamics = measure_dynamics(y, sr, lufs, true_peak)
     raw_lufs = None
     if raw_audio_path:
         raw, raw_sr = sf.read(raw_audio_path, dtype="float32", always_2d=True)
@@ -268,7 +372,7 @@ def collect_tech_specs(
     else:
         pitch_range = "Drums only"
 
-    return TechSpecs(
+    specs = TechSpecs(
         title=title or os.path.splitext(os.path.basename(midi_path))[0],
         duration=len(y) / float(sr),
         tempo=tempo,
@@ -276,7 +380,7 @@ def collect_tech_specs(
         time_signature=time_signature_label(pm),
         key=_midi_key(midi_path) if pitched else "None",
         track_count=len(tracks),
-        listed_tracks=min(len(tracks), listed_track_capacity()),
+        listed_tracks=len(tracks),
         note_count=sum(t.note_count for t in tracks),
         pitch_range=pitch_range,
         max_polyphony=_max_polyphony(pitched),
@@ -287,12 +391,50 @@ def collect_tech_specs(
         raw_loudness_lufs=raw_lufs,
         mastered=mastered,
         tracks=tracks,
+        dynamics=dynamics,
     )
+    layout = instrument_layout(len(tracks), len(specs.lines()))
+    specs.listed_tracks = layout.listed
+    return specs
 
 
-def listed_track_capacity():
-    first_row = INFO_BOX[1] + 42
-    return max((INSTRUMENT_LIST_BOTTOM - first_row) // INSTRUMENT_ROW, 1)
+@dataclass(frozen=True)
+class InstrumentLayout:
+    style: ListStyle
+    top: int
+    bottom: int
+    rows: int
+    listed: int
+    spec_top: int
+
+    def cell(self, index):
+        width = INFO_INNER_WIDTH / self.style.columns
+        column, row = divmod(index, self.rows)
+        return (
+            INFO_BOX[0] + 14 + column * width,
+            self.top + row * self.style.row,
+            width,
+        )
+
+
+def instrument_layout(total, spec_lines):
+    spec_top = INFO_BOX[3] - INFO_MARGIN - SPEC_HEADER - spec_lines * SPEC_ROW
+    top = INFO_BOX[1] + INSTRUMENT_HEADER
+    bottom = spec_top - SPEC_GAP
+    height = max(bottom - top, 0)
+    for style in LIST_STYLES:
+        rows = height // style.row
+        if rows * style.columns >= total:
+            rows = max(min(rows, math.ceil(total / style.columns)), 1)
+            return InstrumentLayout(style, top, bottom, rows, total, spec_top)
+    style = LIST_STYLES[-1]
+    rows = max((height - INSTRUMENT_OVERFLOW_ROWS) // style.row, 1)
+    listed = min(rows * style.columns, total)
+    return InstrumentLayout(style, top, bottom, rows, listed, spec_top)
+
+
+def listed_track_capacity(total, spec_lines):
+    return instrument_layout(total, spec_lines).listed
 
 
 class ClipScene:
@@ -303,6 +445,9 @@ class ClipScene:
         self.height = int(round(BASE_HEIGHT * self.k))
         self.duration = max(len(y) / float(sr), 0.1)
         self.specs = specs
+        self._layout = instrument_layout(len(specs.tracks), len(specs.lines()))
+        self.f_spec = self._font(15)
+        self.f_list = self._font(self._layout.style.font)
         self.f_title = self._font(30)
         self.f_head = self._font(20)
         self.f_text = self._font(17)
@@ -324,6 +469,7 @@ class ClipScene:
         self._beats = beats[beats <= self.duration + 5]
         self._downbeats = downbeats[downbeats <= self.duration + 5]
         self._wave_dim, self._wave_bright = self._build_waveform(y)
+        self._short_term = short_term_loudness(y, sr)
         self._background = self._build_background()
 
     def _s(self, value):
@@ -496,16 +642,15 @@ class ClipScene:
     def _draw_info(self, d):
         s = self._s
         x = s(INFO_BOX[0] + 14)
-        y = s(INFO_BOX[1] + 10)
+        layout = self._layout
         total = len(self.specs.tracks)
         d.text(
-            (x, y),
+            (x, s(INFO_BOX[1] + 10)),
             f"INSTRUMENTS ({total})",
             font=self.f_head,
             fill=ACCENT,
         )
-        self._list_y0 = s(INFO_BOX[1] + 42)
-        self._visible_tracks = self.specs.listed_tracks
+        self._visible_tracks = layout.listed
         self._listed = sorted(
             range(total),
             key=lambda i: self.specs.tracks[i].note_count,
@@ -518,7 +663,7 @@ class ClipScene:
                 for i in range(total)
                 if i not in self._listed
             )
-            ry = self._list_y0 + self._visible_tracks * s(INSTRUMENT_ROW)
+            ry = s(layout.top + layout.rows * layout.style.row + 2)
             d.text(
                 (x, ry),
                 f"+{hidden} more tracks ({hidden_notes} notes)",
@@ -531,18 +676,26 @@ class ClipScene:
                 font=self.f_small,
                 fill=WARNING,
             )
-        spec_y = s(INSTRUMENT_LIST_BOTTOM + 52)
+        spec_y = s(layout.spec_top)
         d.text((x, spec_y), "TECHNICAL SPECS", font=self.f_head, fill=ACCENT)
         for k, (label, value) in enumerate(self.specs.lines()):
-            ry = spec_y + s(28) + k * s(19)
-            d.text((x, ry), label, font=self.f_text, fill=MUTED)
+            ry = spec_y + s(SPEC_HEADER) + k * s(SPEC_ROW)
+            d.text((x, ry), label, font=self.f_spec, fill=MUTED)
             d.text(
                 (s(INFO_BOX[2] - 14), ry),
                 value,
-                font=self.f_text,
+                font=self.f_spec,
                 fill=TEXT,
                 anchor="ra",
             )
+
+    def loudness_at(self, t):
+        levels, hop, size = self._short_term
+        if not len(levels):
+            return None
+        index = int((t - size) / hop) if t > size else 0
+        level = float(levels[min(max(index, 0), len(levels) - 1)])
+        return level if level > -70.0 else None
 
     def _track_active(self, k, t):
         starts, ends = self._track_notes[k]
@@ -644,15 +797,20 @@ class ClipScene:
     def _draw_now(self, d, t, names):
         s = self._s
         box = NOW_BOX
-        clock = (
-            f"{int(t) // 60}:{int(t) % 60:02d} / "
-            f"{int(self.duration) // 60}:{int(self.duration) % 60:02d}"
-        )
+        clock = f"{clock_text(t)} / {clock_text(self.duration)}"
         d.text(
-            (s(box[2] - 14), s(box[1] + 8)),
+            (s(box[2] - 14), s(box[1] + 6)),
             clock,
             font=self.f_head,
             fill=MUTED,
+            anchor="ra",
+        )
+        loudness = self.loudness_at(t)
+        d.text(
+            (s(box[2] - 14), s(box[1] + 32)),
+            "-" if loudness is None else f"{loudness:.1f} LUFS now",
+            font=self.f_text,
+            fill=ACCENT,
             anchor="ra",
         )
         shown = sorted(names)[:MAX_NOTE_NAMES]
@@ -686,28 +844,33 @@ class ClipScene:
 
     def _draw_instruments(self, d, t):
         s = self._s
-        x = s(INFO_BOX[0] + 14)
-        for row, k in enumerate(self._listed):
+        style = self._layout.style
+        dot = style.row * 0.58
+        for index, k in enumerate(self._listed):
             info = self.specs.tracks[k]
-            ry = self._list_y0 + row * s(INSTRUMENT_ROW)
+            cx, cy, width = self._layout.cell(index)
             on = self._track_active(k, t)
+            top = (style.row - dot) / 2
             d.ellipse(
-                (x, ry + s(5), x + s(14), ry + s(19)),
+                (s(cx), s(cy + top), s(cx + dot), s(cy + top + dot)),
                 fill=info.color if on else (60, 60, 90),
             )
             d.text(
-                (x + s(24), ry),
-                info.instrument[:24],
-                font=self.f_text,
+                (s(cx + dot + 8), s(cy + 2)),
+                _fit(info.instrument, style.name_chars),
+                font=self.f_list,
                 fill=TEXT if on else MUTED,
             )
-            d.text(
-                (s(INFO_BOX[2] - 14), ry),
-                "drums" if info.is_drum else f"{info.lowest}-{info.highest}",
-                font=self.f_text,
-                fill=MUTED,
-                anchor="ra",
-            )
+            if style.show_range:
+                d.text(
+                    (s(cx + width), s(cy + 2)),
+                    "drums"
+                    if info.is_drum
+                    else f"{info.lowest}-{info.highest}",
+                    font=self.f_list,
+                    fill=MUTED,
+                    anchor="ra",
+                )
 
 
 def _ffmpeg_path():
@@ -733,7 +896,7 @@ def encode_clip(
     scene, audio_path, save_path, fps, stop_callback, progress_callback
 ):
     ffmpeg = _ffmpeg_path()
-    frame_count = max(int(round(scene.duration * fps)), 1)
+    frame_count = max(int(math.ceil(scene.duration * fps - 1e-9)), 1)
     cmd = [
         ffmpeg,
         "-y",
