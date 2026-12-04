@@ -1,4 +1,5 @@
 import json
+import math
 import shutil
 import subprocess
 
@@ -115,7 +116,12 @@ def test_loudness_matches_a_real_lufs_meter_before_and_after(tmp_path):
     )
     assert specs.raw_loudness_lufs < specs.loudness_lufs
     labels = [label for label, _ in specs.lines()]
-    assert labels[-3:] == ["LUFS before", "LUFS mastered", "True peak"]
+    loudness = labels.index("LUFS before")
+    assert labels[loudness : loudness + 3] == [
+        "LUFS before",
+        "LUFS mastered",
+        "True peak",
+    ]
     assert specs.true_peak_dbtp >= -10.6
 
 
@@ -179,17 +185,40 @@ def test_active_keys_light_up_and_progress_advances(tmp_path):
 
 def test_too_many_tracks_are_announced_in_the_clip(tmp_path):
     midi = tmp_path / "big.mid"
-    pm = _make_midi(midi, extra_tracks=25)
+    pm = _make_midi(midi, extra_tracks=97)
     specs, wav = _specs(tmp_path, pm, midi)
-    capacity = music_clip.listed_track_capacity()
-    assert specs.track_count == 28
+    capacity = music_clip.listed_track_capacity(100, len(specs.lines()))
+    assert specs.track_count == 100
     assert specs.listed_tracks == capacity < specs.track_count
-    assert dict(specs.lines())["Tracks"] == f"28 ({capacity} listed)"
+    assert dict(specs.lines())["Tracks"] == f"100 ({capacity} listed)"
     scene = music_clip.ClipScene(pm, specs, str(wav))
     frame = np.asarray(scene.frame(0.5))
     box = scene._box(music_clip.INFO_BOX)
     region = frame[box[1] : box[3], box[0] : box[2]]
     assert np.any(np.all(region == music_clip.WARNING, axis=2))
+
+
+def test_many_tracks_are_all_listed_in_columns(tmp_path):
+    midi = tmp_path / "big.mid"
+    pm = _make_midi(midi, extra_tracks=30)
+    specs, wav = _specs(tmp_path, pm, midi)
+    assert specs.listed_tracks == specs.track_count == 33
+    assert dict(specs.lines())["Tracks"] == "33"
+    scene = music_clip.ClipScene(pm, specs, str(wav))
+    assert scene._layout.style.columns > 1
+    frame = np.asarray(scene.frame(0.5))
+    box = scene._box(music_clip.INFO_BOX)
+    region = frame[box[1] : box[3], box[0] : box[2]]
+    assert not np.any(np.all(region == music_clip.WARNING, axis=2))
+    cells = [scene._layout.cell(i) for i in range(33)]
+    assert len({(x, y) for x, y, _ in cells}) == 33
+    assert max(y for _, y, _ in cells) < scene._layout.spec_top
+
+
+def test_few_tracks_keep_the_roomy_list():
+    layout = music_clip.instrument_layout(3, 17)
+    assert layout.style == music_clip.LIST_STYLES[0]
+    assert layout.listed == 3
 
 
 def test_few_tracks_show_no_overflow_message(tmp_path):
@@ -470,3 +499,76 @@ def test_audio_clips_alone_can_make_a_clip(tmp_path):
     y, sr = sf.read(str(tmp_path / "clip.wav"))
     assert calls == []
     assert _band_energy(y, sr, 870, 890, 0.2, 1.8) > 0.05
+
+
+def _spy_texts(scene, t):
+    from PIL import ImageDraw
+
+    seen = []
+    real_text = ImageDraw.ImageDraw.text
+
+    def spy(self, xy, text, *args, **kwargs):
+        seen.append(text)
+        return real_text(self, xy, text, *args, **kwargs)
+
+    ImageDraw.ImageDraw.text = spy
+    try:
+        scene.frame(t)
+    finally:
+        ImageDraw.ImageDraw.text = real_text
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [(0.0, "0:00"), (59.99, "0:59"), (60.0, "1:00"), (125.6, "2:05")],
+)
+def test_times_are_shown_as_whole_elapsed_seconds(seconds, text):
+    assert music_clip.clock_text(seconds) == text
+    assert music_clip.clock_text(3725.4) == "1:02:05"
+
+
+def test_every_duration_in_the_clip_shows_the_same_time(tmp_path):
+    midi = tmp_path / "song.mid"
+    pm = _make_midi(midi)
+    wav = tmp_path / "long.wav"
+    sf.write(str(wav), np.full((int(125.6 * SR), 2), 0.1), SR)
+    specs = music_clip.collect_tech_specs(pm, str(midi), str(wav))
+    scene = music_clip.ClipScene(pm, specs, str(wav))
+    assert dict(specs.lines())["Duration"] == "2:05"
+    last_frame = (math.ceil(scene.duration * 24) - 1) / 24
+    assert "2:05 / 2:05" in _spy_texts(scene, last_frame)
+    assert "1:00 / 2:05" in _spy_texts(scene, 60.0)
+
+
+def test_the_specs_describe_the_dynamics(tmp_path):
+    midi = tmp_path / "song.mid"
+    pm = _make_midi(midi)
+    t = np.arange(12 * SR) / SR
+    level = np.where(t < 6, 0.05, 0.5)
+    tone = level * np.sin(2 * np.pi * 220 * t)
+    wav = tmp_path / "steps.wav"
+    sf.write(str(wav), np.stack([tone, tone], axis=1), SR)
+    specs = music_clip.collect_tech_specs(pm, str(midi), str(wav))
+    lines = dict(specs.lines())
+    dynamics = specs.dynamics
+    assert dynamics.loudness_range_lu > 15
+    assert dynamics.peak_to_loudness_db == pytest.approx(
+        specs.true_peak_dbtp - specs.loudness_lufs
+    )
+    assert dynamics.stereo_correlation == pytest.approx(1.0)
+    assert dynamics.crest_db > 3
+    assert lines["Loudness range"].endswith(" LU")
+    assert lines["Stereo correlation"] == "1.00"
+    scene = music_clip.ClipScene(pm, specs, str(wav))
+    assert scene.loudness_at(11.0) > scene.loudness_at(4.0) + 15
+
+
+def test_silent_audio_has_no_dynamics_to_show(tmp_path):
+    midi = tmp_path / "song.mid"
+    pm = _make_midi(midi)
+    wav = tmp_path / "silent.wav"
+    sf.write(str(wav), np.zeros((SR, 2)), SR)
+    specs = music_clip.collect_tech_specs(pm, str(midi), str(wav))
+    assert dict(specs.lines())["Loudness range"] == "n/a"
+    assert music_clip.ClipScene(pm, specs, str(wav)).loudness_at(0.5) is None
