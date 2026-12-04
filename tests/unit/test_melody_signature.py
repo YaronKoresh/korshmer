@@ -22,7 +22,6 @@ MELODY_RANGE = {"Phonk": (45, 96), "other": (48, 96)}
 
 @pytest.fixture
 def planned_lines(monkeypatch):
-    """Measure the planned line, before notes are fitted to the sound."""
     from korshmer.midi_generation import composer
 
     monkeypatch.setattr(composer, "fit_instrument", lambda *a, **k: 0)

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Smart Mastering heals hollow or thin sound left by stem separation.
+
+### Changed
+
+- Smart Mastering sounds fuller and louder, with more bass and no breathing.
+
 ## [1.4.0] - 2026-12-04
 
 ### Added
