@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The MIDI Generator follows the melody sung in vocal audio clips.
 - Audio analysis reports loudness range, stereo width, clipping and spectral tilt.
+- New audio clips play balanced against the notes, with vocals slightly above.
 
 ### Changed
 

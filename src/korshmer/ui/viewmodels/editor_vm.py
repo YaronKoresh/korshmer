@@ -451,6 +451,7 @@ class ClipModel:
         "offset",
         "length",
         "pan",
+        "balanced",
     )
 
     def __init__(
@@ -468,6 +469,7 @@ class ClipModel:
         offset=0.0,
         length=None,
         pan=PAN_CENTRE,
+        balanced=False,
     ):
         self.id = int(clip_id)
         self.path = str(path)
@@ -488,6 +490,7 @@ class ClipModel:
         whole = self.offset + self.duration
         self.length = max(whole, float(length)) if length else whole
         self.pan = clamp_pan(pan)
+        self.balanced = bool(balanced)
 
     @property
     def end(self):
@@ -533,6 +536,7 @@ class ClipModel:
             self.offset,
             self.length,
             self.pan,
+            self.balanced,
         )
         clone.waveform = self.waveform
         clone.source = self.source
@@ -547,6 +551,7 @@ class ClipModel:
             "start": self.start,
             "duration": self.duration,
             "gain": self.gain,
+            "balanced": self.balanced,
             "pan": self.pan,
             "muted": self.muted,
             "solo": self.solo,
@@ -581,6 +586,7 @@ class ClipModel:
             _seconds(data.get("offset")),
             _seconds(data.get("length")) or None,
             data.get("pan", PAN_CENTRE),
+            data.get("balanced") is True,
         )
 
 
@@ -1063,6 +1069,7 @@ class EditorModel:
         gain=1.0,
         duration=None,
         pan=PAN_CENTRE,
+        balanced=False,
     ):
         if duration is None:
             duration = probe_audio_duration(path)
@@ -1075,6 +1082,7 @@ class EditorModel:
             gain,
             kind=kind,
             pan=pan,
+            balanced=balanced,
         )
         self.clips.append(clip)
         return clip

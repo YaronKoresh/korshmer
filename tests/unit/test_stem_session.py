@@ -725,9 +725,7 @@ class TestStemsActionsMixin:
             (ss.cleaned_vocals_path(session), 0.0, "Vocals", "vocals")
         ]
         assert host.arranger.clips[0][0] != session.stems["vocals"]
-        assert host.arranger.gains == [
-            ss.vocal_gain_for_file(host.arranger.clips[0][0])
-        ]
+        assert host.arranger.gains == [1.0]
         assert host.arranger.midis == [(session.midi_files[0], False, 98.0)]
         assert host.spin_bpm.value == 98
         assert host.tabs.index == 0

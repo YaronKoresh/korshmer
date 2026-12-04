@@ -52,6 +52,8 @@ KNOWN_STEM_MODELS = (
     "mdx_extra_q",
 )
 MIX_CHANNELS = 2
+BALANCED_KINDS = ("vocals", "audio", "music")
+BALANCE_CACHE_SIZE = 64
 PAN_SIDE_GAIN = float(np.sqrt(2.0))
 
 
@@ -606,15 +608,35 @@ def cleaned_vocals_path(session):
         return source
 
 
-def vocal_gain_for_file(path):
-    try:
-        from korshmer.audio_processing.vocal_cleanup import vocal_clip_gain
+_balance_gains: dict[tuple, float] = {}
 
-        data, _rate = _read_audio_any(path)
-        return vocal_clip_gain(data)
-    except Exception as exc:
-        logger.warning(f"Could not measure vocals {path}: {exc}")
+
+def _balance_key(path, kind):
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return (os.path.abspath(path), stat.st_mtime_ns, stat.st_size, kind)
+
+
+def balanced_clip_gain(path, kind, data):
+    if kind not in BALANCED_KINDS:
         return 1.0
+    key = _balance_key(str(path), kind)
+    if key in _balance_gains:
+        return _balance_gains[key]
+    from korshmer.audio_processing.vocal_cleanup import (
+        VOCAL_ABOVE_MIDI_DB,
+        vocal_clip_gain,
+    )
+
+    above = VOCAL_ABOVE_MIDI_DB if kind == "vocals" else 0.0
+    gain = vocal_clip_gain(data, above_midi_db=above)
+    if key is not None:
+        if len(_balance_gains) >= BALANCE_CACHE_SIZE:
+            _balance_gains.clear()
+        _balance_gains[key] = gain
+    return gain
 
 
 def _to_stereo(data):
@@ -737,8 +759,10 @@ def clip_layers(clips, sample_rate):
         except Exception as exc:
             logger.warning(f"Clip could not be read, skipped: {path}: {exc}")
             continue
-        data = trimmed_clip_audio(data, clip, sample_rate)
         gain = _clip_gain(clip)
+        if clip.get("balanced") is True:
+            gain *= balanced_clip_gain(path, clip.get("kind"), data)
+        data = trimmed_clip_audio(data, clip, sample_rate)
         if gain != 1.0:
             data = data * np.float32(gain)
         data = panned_stereo(data, _clip_pan(clip))
