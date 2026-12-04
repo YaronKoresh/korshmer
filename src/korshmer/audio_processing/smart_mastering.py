@@ -29,6 +29,7 @@ from scipy.signal import (
 from ..exceptions import InvalidAudioInputError, MasteringCancelledError
 from ..utils.worker_count import KIND_COMPUTE, compute_worker_count
 from .generate_bands import generate_bands
+from .sound_healing import heal
 from .validation import (
     EMPTY_AUDIO_MESSAGE,
     is_empty_audio,
@@ -88,6 +89,7 @@ EXCITER_POWER_FLOOR = 1e-24
 WIDTH_POWER_FLOOR = 1e-24
 EXCITER_MIN_SAMPLES = 1024
 OVERSAMPLING_TAPS_PER_FACTOR = 48
+METER_TAPS_PER_FACTOR = 20
 TRUE_PEAK_GUARD_DB = 0.3
 TRUE_PEAK_PASSES = 4
 EXPANSION_MIN_SAMPLES = 2048
@@ -100,6 +102,7 @@ AUDIO_SHAPE_HINT = (
 AUDIO_DTYPE_HINT = "Convert the audio to a float or integer dtype."
 AUDIO_FINITE_HINT = "Replace NaN and infinite samples before mastering."
 STAGE_PREPARE = "prepare"
+STAGE_HEAL = "heal"
 STAGE_TONE = "tone"
 STAGE_DYNAMICS = "dynamics"
 STAGE_BASS = "bass"
@@ -110,6 +113,7 @@ STAGE_WIDTH = "width"
 STAGE_LOUDNESS = "loudness"
 MASTERING_STAGE_SHARES = {
     STAGE_PREPARE: 0.7,
+    STAGE_HEAL: 2.0,
     STAGE_TONE: 0.8,
     STAGE_DYNAMICS: 3.0,
     STAGE_BASS: 0.5,
@@ -121,6 +125,7 @@ MASTERING_STAGE_SHARES = {
 }
 MASTERING_STAGE_NAMES = {
     STAGE_PREPARE: "Preparing the song",
+    STAGE_HEAL: "Healing hollow and thin sound",
     STAGE_TONE: "Balancing the tone",
     STAGE_DYNAMICS: "Evening out loud and quiet parts",
     STAGE_BASS: "Warming the bass",
@@ -202,20 +207,20 @@ class MultibandParams:
     num_bands: int = 5
     intensity: float = 1.0
 
-    bass_ratio: float = 2.8
+    bass_ratio: float = 2.0
     bass_attack_ms: float = 35.0
-    bass_release_ms: float = 180.0
-    bass_threshold_db: float = -18.0
+    bass_release_ms: float = 250.0
+    bass_threshold_db: float = -6.0
 
-    treb_ratio: float = 1.8
+    treb_ratio: float = 1.6
     treb_attack_ms: float = 15.0
-    treb_release_ms: float = 80.0
-    treb_threshold_db: float = -14.0
+    treb_release_ms: float = 120.0
+    treb_threshold_db: float = -6.0
 
     knee_db: float = 8.0
     relative_threshold: bool = True
     auto_makeup: bool = True
-    enable_upward_detail: bool = True
+    enable_upward_detail: bool = False
 
     def make_bands(
         self, fcs: list[float], freq_min: float, freq_max: float
@@ -302,7 +307,7 @@ class ExciterBandPlan:
 class LimiterParams:
     drive_db: float | None = None
     ceil_db: float = -0.3
-    max_drive_db: float = 10.0
+    max_drive_db: float = 14.0
 
     lookahead_ms: float = 5.0
     release_fast_ms: float = 30.0
@@ -311,6 +316,8 @@ class LimiterParams:
 
     clip_ceiling_db: float = 0.0
     clip_knee: float = 8.0
+    transient_clip_db: float = 3.0
+    transient_knee_db: float = 3.0
 
     os_factor: int = 4
     kaiser_beta: float = 12.0
@@ -342,14 +349,16 @@ class SmartMasteringConfig:
     work_lufs: float = -18.0
     correction_strength: float = 1.0
     max_correction_db: float = 60.0
+    max_treble_boost_db: float = 12.0
+    treble_from_hz: float = 4000.0
 
-    bass_db: float = 2.0
+    bass_db: float = 4.0
     bass_hz: float = 60.0
     bass_octaves: float = 1.5
     warmth_db: float = 2.5
     warmth_hz: float = 180.0
     warmth_octaves: float = 1.3
-    presence_db: float = 6.0
+    presence_db: float = 3.0
     presence_hz: float = 3000.0
     presence_octaves: float = 1.5
     air_db: float = 4.0
@@ -367,7 +376,7 @@ class SmartMasteringConfig:
     high_cut: int | None = 20000
     phase_type: str = "minimal"
 
-    expansion_db: float = 9.0
+    expansion_db: float = 0.0
     expansion_low_hz: float = 300.0
     expansion_high_hz: float = 6000.0
     expansion_bands: int = 4
@@ -378,6 +387,7 @@ class SmartMasteringConfig:
     pre_limiter_rise_lu: float = 1.5
     balance_channels: bool = True
     max_balance_db: float = 3.0
+    heal_strength: float = 1.0
 
 
 @passthrough_empty_audio
@@ -491,6 +501,21 @@ def _true_peaks(x: np.ndarray, factor: int, kernel: np.ndarray) -> np.ndarray:
                 out=peaks[first:last],
             )
     return peaks
+
+
+def _strict_true_peaks(
+    x: np.ndarray, factor: int, kernel: np.ndarray
+) -> np.ndarray:
+    peaks = _true_peaks(x, factor, kernel)
+    if factor <= 1:
+        return peaks
+    standard = signal.firwin(
+        METER_TAPS_PER_FACTOR * factor + 1,
+        1.0 / factor,
+        window=("kaiser", 5.0),
+    )
+    strict: np.ndarray = np.maximum(peaks, _true_peaks(x, factor, standard))
+    return strict
 
 
 def _build_oversampling_kernel(
@@ -1190,6 +1215,8 @@ class SmartMastering:
         self.phase_type = cfg.phase_type or SmartMasteringConfig().phase_type
         self.work_lufs = cfg.work_lufs
         self.max_correction_db = cfg.max_correction_db
+        self.max_treble_boost_db = cfg.max_treble_boost_db
+        self.treble_from_hz = cfg.treble_from_hz
         self.presence_db = cfg.presence_db
         self.presence_hz = cfg.presence_hz
         self.presence_octaves = cfg.presence_octaves
@@ -1225,6 +1252,7 @@ class SmartMastering:
         self.pre_limiter_rise_lu = cfg.pre_limiter_rise_lu
         self.balance_channels = cfg.balance_channels
         self.max_balance_db = cfg.max_balance_db
+        self.heal_strength = cfg.heal_strength
 
         self.update_bands()
         self.nperseg = int(2 ** np.ceil(np.log2(self.sr / 5)))
@@ -1350,6 +1378,10 @@ class SmartMastering:
 
         lim = max(float(self.max_correction_db), 1e-3)
         correction_db = lim * np.tanh(correction_db / lim)
+        treble = f_axis >= self.treble_from_hz
+        correction_db[treble] = np.minimum(
+            correction_db[treble], self.max_treble_boost_db
+        )
         correction_db = correction_db + self._tone_curve(f_axis)
         correction_db = self._smooth_target_curve(
             correction_db, f_axis, 1.0 / 6.0
@@ -1762,6 +1794,12 @@ class SmartMastering:
         else:
             x = bands_os[0] * drive
 
+        if p.transient_clip_db > 0.0:
+            clip_at = lim1 * 10.0 ** (p.transient_clip_db / 20.0)
+            self._soft_clip_inplace(
+                x, clip_at * 10.0 ** (-p.transient_knee_db / 20.0), clip_at
+            )
+
         self._limit_band_inplace(
             x,
             lim1,
@@ -1800,7 +1838,7 @@ class SmartMastering:
         kernel = _build_oversampling_kernel(self.sr, p.os_factor, p.kaiser_beta)
         lookahead = max(1, int(round(p.lookahead_ms * self.sr / 1000.0)))
         for _ in range(TRUE_PEAK_PASSES):
-            peaks = _true_peaks(held, p.os_factor, kernel)
+            peaks = _strict_true_peaks(held, p.os_factor, kernel)
             if peaks.max(initial=0.0) <= limit:
                 break
             gain_db = self._limiter_gain_db(
@@ -1814,7 +1852,7 @@ class SmartMastering:
             )
             held *= 10.0 ** (gain_db / 20.0)
         else:
-            top = _true_peaks(held, p.os_factor, kernel).max(initial=0.0)
+            top = _strict_true_peaks(held, p.os_factor, kernel).max(initial=0.0)
             if top > limit:
                 held *= limit / top
         return held[0] if np.ndim(y) == 1 else held
@@ -2040,6 +2078,10 @@ class SmartMastering:
             skipped.add(STAGE_BASS)
         if self.exciter_mix <= 0.0:
             skipped.update((STAGE_HARMONICS, STAGE_TREBLE_FILL))
+        if self.heal_strength <= 0.0:
+            skipped.add(STAGE_HEAL)
+        if self.expansion_db <= 0.0:
+            skipped.add(STAGE_DETAILS)
         return tuple(
             stage for stage in MASTERING_STAGE_SHARES if stage not in skipped
         )
@@ -2085,6 +2127,17 @@ class SmartMastering:
         work = self._balance_channels(work)
         work = self._apply_lufs(work, self.work_lufs)
 
+        if self.heal_strength > 0.0:
+            progress.begin(STAGE_HEAL)
+            work = self._timed(
+                "healing",
+                heal,
+                work,
+                self.sr,
+                self.heal_strength,
+                progress.advance,
+            )
+
         progress.begin(STAGE_TONE)
         work = self._timed("eq", self._phase, work, self.phase_type)
 
@@ -2115,8 +2168,9 @@ class SmartMastering:
                 progress=progress,
             )
 
-        progress.begin(STAGE_DETAILS)
-        work = self._timed("expansion", self._upward_expand, work, progress)
+        if self.expansion_db > 0.0:
+            progress.begin(STAGE_DETAILS)
+            work = self._timed("expansion", self._upward_expand, work, progress)
 
         progress.begin(STAGE_WIDTH)
         work = self._timed("stereo_widen", self._stereo_widen, stereo(work))
