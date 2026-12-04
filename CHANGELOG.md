@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Music clips list many more instruments and show dynamics analysis.
+
+### Fixed
+
+- Music clips show the same correct song length everywhere on screen.
+
 ## [1.4.0] - 2026-12-04
 
 ### Added
