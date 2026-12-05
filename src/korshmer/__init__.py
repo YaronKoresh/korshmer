@@ -1,6 +1,6 @@
 from korshmer.numba_cache import use_private_cache
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 use_private_cache()
 
