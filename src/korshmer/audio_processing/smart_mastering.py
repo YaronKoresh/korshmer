@@ -21,7 +21,6 @@ from scipy.signal import (
     firwin,
     firwin2,
     lfilter,
-    resample_poly,
     sosfiltfilt,
     welch,
 )
@@ -29,6 +28,7 @@ from scipy.signal import (
 from ..exceptions import InvalidAudioInputError, MasteringCancelledError
 from ..utils.worker_count import KIND_COMPUTE, compute_worker_count
 from .generate_bands import generate_bands
+from .groove import GrooveSettings, apply_groove
 from .sound_healing import heal
 from .validation import (
     EMPTY_AUDIO_MESSAGE,
@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 EXCITER_LOW_HZ = 1400.0
 EXCITER_HIGH_HZ = 22000.0
-EXCITER_BAND_COUNT = 40
+EXCITER_BAND_COUNT = 24
 EXCITER_WORKING_BYTES = 1.5e9
 SATURATION_BLOCK = 1 << 18
 MASTERING_PEAK_COPIES = 15
@@ -90,11 +90,19 @@ WIDTH_POWER_FLOOR = 1e-24
 EXCITER_MIN_SAMPLES = 1024
 OVERSAMPLING_TAPS_PER_FACTOR = 48
 METER_TAPS_PER_FACTOR = 20
+TRUE_PEAK_BLOCK = 1 << 18
 TRUE_PEAK_GUARD_DB = 0.3
 TRUE_PEAK_PASSES = 4
+TRUE_PEAK_TOLERANCE = 10.0 ** (0.02 / 20.0)
 EXPANSION_MIN_SAMPLES = 2048
 SIDE_FILTER_MIN_SAMPLES = 10
 DEFAULT_SMOOTHING_OCTAVES = 1.0 / 3.0
+POWER_FLOOR = 1e-24
+FINAL_MATCH_OCTAVES = 1.0 / 3.0
+FINAL_MATCH_RANGE_DB = 50.0
+FINAL_MATCH_MIN_DB = 0.5
+TREBLE_BEND_OCTAVES = 0.25
+MUD_ROOM_CUT = 0.6
 SAMPLE_RATE_HINT = "Pass a positive whole-number sample rate in Hz."
 AUDIO_SHAPE_HINT = (
     "Pass a numpy array shaped (samples,) or (channels, samples)."
@@ -109,6 +117,7 @@ STAGE_BASS = "bass"
 STAGE_HARMONICS = "harmonics"
 STAGE_TREBLE_FILL = "treble_fill"
 STAGE_DETAILS = "details"
+STAGE_GROOVE = "groove"
 STAGE_WIDTH = "width"
 STAGE_LOUDNESS = "loudness"
 MASTERING_STAGE_SHARES = {
@@ -120,6 +129,7 @@ MASTERING_STAGE_SHARES = {
     STAGE_HARMONICS: 77.0,
     STAGE_TREBLE_FILL: 1.6,
     STAGE_DETAILS: 2.0,
+    STAGE_GROOVE: 1.5,
     STAGE_WIDTH: 1.0,
     STAGE_LOUDNESS: 13.4,
 }
@@ -132,6 +142,7 @@ MASTERING_STAGE_NAMES = {
     STAGE_HARMONICS: "Adding treble harmonics",
     STAGE_TREBLE_FILL: "Filling in the missing treble",
     STAGE_DETAILS: "Bringing out quiet details",
+    STAGE_GROOVE: "Making the beat move",
     STAGE_WIDTH: "Widening the stereo image",
     STAGE_LOUDNESS: "Setting the final loudness",
 }
@@ -141,6 +152,9 @@ HARMONICS_BAND_BASE_COST = 0.25
 HARMONICS_BAND_COST_PER_OVERSAMPLE = 0.375
 LIMITER_PREPARE_SHARE = 0.17
 LIMITER_EXPECTED_PASSES = 3
+LIMITER_START_DRIVE_DB = 2.5
+LIMITER_FIRST_SLOPE = 0.6
+FIRST_LIMIT_SHARE = 0.55
 
 ProgressCallback = Callable[[float, str], None]
 StopCallback = Callable[[], bool]
@@ -187,6 +201,25 @@ class MasteringProgress:
             self._report(self._percent, MASTERING_FINISHED_NAME)
 
 
+class _ProgressPart(MasteringProgress):
+    def __init__(
+        self, parent: MasteringProgress, start: float, end: float
+    ) -> None:
+        super().__init__()
+        self._parent = parent
+        self._start = start
+        self._end = end
+
+    def check_stop(self) -> None:
+        self._parent.check_stop()
+
+    def advance(self, fraction: float, detail: str = "") -> None:
+        share = min(max(fraction, 0.0), 1.0)
+        self._parent.advance(
+            self._start + (self._end - self._start) * share, detail
+        )
+
+
 @dataclass
 class MultibandBand:
     fc: float
@@ -205,7 +238,7 @@ class MultibandBand:
 @dataclass
 class MultibandParams:
     num_bands: int = 5
-    intensity: float = 1.0
+    intensity: float = 0.0
 
     bass_ratio: float = 2.0
     bass_attack_ms: float = 35.0
@@ -323,10 +356,10 @@ class LimiterParams:
     kaiser_beta: float = 12.0
     margin_db: float = 0.3
 
-    split_hz: float | None = 250.0
-    band_ceiling_lo: float = 0.88
+    split_hz: float | None = None
+    band_ceiling_lo: float = 1.0
     bass_clip_db: float = 1.2
-    bass_clip_knee: float = 0.4
+    bass_clip_knee: float = 0.8
     lo_lookahead_ms: float = 5.0
     lo_release_fast_ms: float = 45.0
     lo_release_slow_ms: float = 300.0
@@ -348,27 +381,31 @@ class SmartMasteringConfig:
     target_lufs: float = -8.5
     work_lufs: float = -18.0
     correction_strength: float = 1.0
-    max_correction_db: float = 60.0
+    max_correction_db: float = 18.0
     max_treble_boost_db: float = 12.0
     treble_from_hz: float = 4000.0
 
     bass_db: float = 4.0
-    bass_hz: float = 60.0
+    bass_hz: float = 75.0
     bass_octaves: float = 1.5
     warmth_db: float = 2.5
-    warmth_hz: float = 180.0
+    warmth_hz: float = 120.0
     warmth_octaves: float = 1.3
-    presence_db: float = 3.0
+    presence_db: float = 4.0
     presence_hz: float = 3000.0
     presence_octaves: float = 1.5
-    air_db: float = 4.0
+    mud_db: float = -2.5
+    mud_hz: float = 300.0
+    mud_octaves: float = 1.0
+    air_db: float = 5.5
     air_hz: float = 12000.0
     air_octaves: float = 1.8
 
-    bass_enhance_mix: float = 0.2
+    bass_enhance_mix: float = 0.3
     bass_mono_hz: float | None = 160.0
     exciter_mix: float = 1.0
-    stereo_width: float = 1.15
+    stereo_width: float = 1.3
+    width_from_hz: float = 4000.0
     max_side_ratio: float | None = 0.5
     min_stereo_width: float = 0.6
 
@@ -388,6 +425,17 @@ class SmartMasteringConfig:
     balance_channels: bool = True
     max_balance_db: float = 3.0
     heal_strength: float = 1.0
+    final_match_db: float = 6.0
+    treble_knee_hz: float = 2000.0
+    treble_slope_db: float = 4.0
+    tone_room_db: float = 4.0
+    tone_flavor: float = 0.5
+    presence_flavor: float = 0.75
+    keep_source_loudness: bool = True
+    groove_pump_db: float = 2.5
+    groove_kick_db: float = 5.0
+    groove_bass_duck_db: float = 2.0
+    loudest_lufs: float = -6.0
 
 
 @passthrough_empty_audio
@@ -471,14 +519,40 @@ def _lowered_rate(x: np.ndarray, factor: int, kernel: np.ndarray) -> np.ndarray:
     count = -(-x.shape[-1] // factor)
     reach = 2 * (kernel.shape[0] // factor + 1)
     lowered = np.empty((x.shape[0], count), dtype=np.float64)
+    block = max(1, TRUE_PEAK_BLOCK // factor)
     for index, row in enumerate(x):
-        for first in range(0, count, LIMITER_BLOCK):
-            last = min(count, first + LIMITER_BLOCK)
+        for first in range(0, count, block):
+            last = min(count, first + block)
             before = min(first, reach)
             piece = row[(first - before) * factor : (last + reach) * factor]
-            down = signal.resample_poly(piece, 1, factor, window=kernel)
+            delay = (kernel.shape[0] - 1) // 2
+            smooth = signal.oaconvolve(piece, kernel)
+            down = smooth[delay : delay + piece.shape[-1] : factor]
             lowered[index, first:last] = down[before : before + last - first]
     return lowered
+
+
+def _raised_rate(x: np.ndarray, factor: int, kernel: np.ndarray) -> np.ndarray:
+    count = x.shape[-1]
+    reach = 2 * (kernel.shape[0] // factor + 1)
+    delay = (kernel.shape[0] - 1) // 2
+    taps = kernel * factor
+    raised = np.empty((x.shape[0], count * factor), dtype=np.float32)
+    block = max(1, TRUE_PEAK_BLOCK // factor)
+    for index, row in enumerate(x):
+        for first in range(0, count, block):
+            last = min(count, first + block)
+            before = min(first, reach)
+            piece = row[first - before : min(count, last + reach)]
+            stuffed = np.zeros(piece.shape[-1] * factor)
+            stuffed[::factor] = piece
+            up = signal.oaconvolve(stuffed, taps)[
+                delay : delay + stuffed.shape[-1]
+            ]
+            raised[index, first * factor : last * factor] = up[
+                before * factor : (before + last - first) * factor
+            ]
+    return raised
 
 
 def _true_peaks(x: np.ndarray, factor: int, kernel: np.ndarray) -> np.ndarray:
@@ -503,19 +577,84 @@ def _true_peaks(x: np.ndarray, factor: int, kernel: np.ndarray) -> np.ndarray:
     return peaks
 
 
+def _soft_clipped(x: np.ndarray, knee: float, limit: float) -> np.ndarray:
+    span = limit - knee
+    level = np.abs(x)
+    over = level > knee
+    shaped = x.copy()
+    shaped[over] = np.sign(x[over]) * (
+        knee + span * np.tanh((level[over] - knee) / span)
+    )
+    return shaped
+
+
+def _band_limited_clip_inplace(
+    x: np.ndarray, knee: float, limit: float, kernel: np.ndarray
+) -> None:
+    reach = kernel.shape[0]
+    count = x.shape[-1]
+    taps = kernel[None, :].astype(np.float64)
+    before = np.zeros((x.shape[0], 0))
+    for first in range(0, count, TRUE_PEAK_BLOCK):
+        last = min(count, first + TRUE_PEAK_BLOCK)
+        ahead = x[:, last : min(count, last + reach)].astype(np.float64)
+        middle = x[:, first:last].astype(np.float64)
+        piece = np.concatenate([before, middle, ahead], axis=-1)
+        before = middle[:, max(0, middle.shape[-1] - reach) :]
+        excess = _soft_clipped(piece, knee, limit) - piece
+        if not np.any(excess):
+            continue
+        smooth = signal.oaconvolve(excess, taps, mode="same", axes=-1)
+        start = piece.shape[-1] - ahead.shape[-1] - middle.shape[-1]
+        x[:, first:last] += smooth[:, start : start + last - first].astype(
+            x.dtype
+        )
+
+
+def _polyphase(kernel: np.ndarray, factor: int, length: int) -> np.ndarray:
+    centred = np.zeros(-(-length // factor) * factor)
+    offset = (length - kernel.shape[0]) // 2
+    centred[offset : offset + kernel.shape[0]] = kernel
+    phases: np.ndarray = centred.reshape(-1, factor).T * factor
+    return phases
+
+
 def _strict_true_peaks(
     x: np.ndarray, factor: int, kernel: np.ndarray
 ) -> np.ndarray:
-    peaks = _true_peaks(x, factor, kernel)
     if factor <= 1:
-        return peaks
+        return _true_peaks(x, factor, kernel)
     standard = signal.firwin(
         METER_TAPS_PER_FACTOR * factor + 1,
         1.0 / factor,
         window=("kaiser", 5.0),
     )
-    strict: np.ndarray = np.maximum(peaks, _true_peaks(x, factor, standard))
-    return strict
+    length = max(kernel.shape[0], standard.shape[0])
+    filters = np.concatenate(
+        [
+            _polyphase(kernel, factor, length),
+            _polyphase(standard, factor, length),
+        ]
+    ).astype(np.float32)
+    reach = filters.shape[1]
+    shift = reach // 2
+    count = x.shape[-1]
+    peaks = np.zeros(count)
+    for row in x:
+        for first in range(0, count, TRUE_PEAK_BLOCK):
+            last = min(count, first + TRUE_PEAK_BLOCK)
+            low = max(0, first - reach)
+            piece = row[low : min(count, last + reach)].astype(np.float32)
+            heard = np.abs(
+                signal.oaconvolve(piece[None, :], filters, axes=-1)
+            ).max(axis=0)
+            start = first - low + shift
+            np.maximum(
+                peaks[first:last],
+                heard[start : start + last - first],
+                out=peaks[first:last],
+            )
+    return peaks
 
 
 def _build_oversampling_kernel(
@@ -546,18 +685,22 @@ def _saturate_analog_warmth(
         return result
 
     kernel = _build_oversampling_kernel(sr, oversample, EXCITER_KAISER_BETA)
+    delay = (kernel.shape[0] - 1) // 2
     reach = 2 * (kernel.shape[0] // oversample + 1)
+    raise_kernel = (kernel * oversample).astype(np.float32)
+    lower_kernel = kernel.astype(np.float32)
     saturated = np.empty(band.shape, dtype=np.float64)
     for index, row in enumerate(band):
         for first in range(0, row.shape[-1], SATURATION_BLOCK):
             last = min(row.shape[-1], first + SATURATION_BLOCK)
             before = min(first, reach)
             piece = row[first - before : min(row.shape[-1], last + reach)]
-            up = resample_poly(piece, up=oversample, down=1, window=kernel)
-            distorted = curve(up.astype(np.float32))
-            down = resample_poly(
-                distorted, up=1, down=oversample, window=kernel
-            )
+            stuffed = np.zeros(piece.shape[-1] * oversample, dtype=np.float32)
+            stuffed[::oversample] = piece
+            up = signal.oaconvolve(stuffed, raise_kernel)
+            distorted = curve(up[delay : delay + stuffed.shape[-1]])
+            down = signal.oaconvolve(distorted, lower_kernel)
+            down = down[delay : delay + stuffed.shape[-1] : oversample]
             saturated[index, first:last] = down[before : before + last - first]
     return saturated
 
@@ -695,12 +838,15 @@ def _generate_harmonics(
     edges_hz: np.ndarray,
     settings: ExciterSettings,
     progress: MasteringProgress,
+    feeds: Callable[[tuple[float, float]], bool] = lambda _band: True,
 ) -> np.ndarray:
     n = y.shape[-1]
     pre = min(n - 1, int(sr * EXCITER_EDGE_PAD_MS / 1000.0))
     padded = np.pad(y, ((0, 0), (pre, pre)), mode="reflect")
     harmonics = np.zeros_like(padded)
-    bands = list(pairwise(edges_hz))
+    bands = [band for band in pairwise(edges_hz) if feeds(band)]
+    if not bands:
+        return harmonics[:, pre : pre + n]
     costs = [_band_cost(_plan_band(sr, band_hz, settings)) for band_hz in bands]
     all_costs = sum(costs) or 1.0
     workers = _bands_at_once(len(bands), padded.nbytes)
@@ -809,23 +955,33 @@ def _project_levels_db(
     return result
 
 
+def _find_holes(
+    dry_db: np.ndarray, centers_hz: np.ndarray
+) -> tuple[np.ndarray, np.ndarray] | None:
+    start = int(np.searchsorted(centers_hz, EXCITER_HOLE_MIN_HZ))
+    cutoff = _find_cutoff_index(dry_db)
+    if cutoff is not None:
+        start = min(start, cutoff)
+    if start < 4 or start >= dry_db.shape[0]:
+        return None
+    trend_db = _project_levels_db(dry_db, centers_hz, start)
+    trend_db = trend_db + EXCITER_FILL_BOOST_DB
+    is_hole = (np.arange(dry_db.shape[0]) >= start) & (
+        dry_db < trend_db - EXCITER_HOLE_DEPTH_DB
+    )
+    return is_hole, trend_db
+
+
 def _compute_fill_gains(
     dry_db: np.ndarray,
     harmonics_db: np.ndarray,
     centers_hz: np.ndarray,
     mix: float,
 ) -> np.ndarray:
-    start = int(np.searchsorted(centers_hz, EXCITER_HOLE_MIN_HZ))
-    cutoff = _find_cutoff_index(dry_db)
-    if cutoff is not None:
-        start = min(start, cutoff)
-    if start < 4 or start >= dry_db.shape[0]:
+    found = _find_holes(dry_db, centers_hz)
+    if found is None:
         return np.zeros_like(dry_db)
-    trend_db = _project_levels_db(dry_db, centers_hz, start)
-    trend_db = trend_db + EXCITER_FILL_BOOST_DB
-    is_hole = (np.arange(dry_db.shape[0]) >= start) & (
-        dry_db < trend_db - EXCITER_HOLE_DEPTH_DB
-    )
+    is_hole, trend_db = found
     deficit_power = 10.0 ** (trend_db / 10.0) - 10.0 ** (dry_db / 10.0)
     harmonics_power = 10.0 ** (harmonics_db / 10.0)
     has_harmonics = harmonics_db > 10.0 * np.log10(EXCITER_POWER_FLOOR) + 1.0
@@ -884,6 +1040,24 @@ def _fill_block(
     return result
 
 
+def _holes_anywhere(
+    y: np.ndarray, sr: int, centers_hz: np.ndarray, block: int
+) -> np.ndarray:
+    holes = np.zeros(centers_hz.shape[0], dtype=bool)
+    n = y.shape[-1]
+    starts = range(0, max(n - block, 0) + 1, block // 2) if n > block else [0]
+    for start in starts:
+        found = _find_holes(
+            _measure_band_powers_db(
+                y[:, start : start + block], sr, centers_hz
+            ),
+            centers_hz,
+        )
+        if found is not None:
+            holes |= found[0]
+    return holes
+
+
 @passthrough_empty_audio
 def apply_exciter(
     y: np.ndarray,
@@ -911,14 +1085,28 @@ def apply_exciter(
         drive=drive, oversample=oversample, ceiling_hz=ceiling_hz
     )
     progress.begin(STAGE_HARMONICS)
-    harmonics = _generate_harmonics(y, sr, edges_hz, settings, progress)
-    progress.begin(STAGE_TREBLE_FILL)
     centers_hz = _compute_band_centers_hz(low_hz, ceiling_hz)
     active = centers_hz >= edges_hz[1]
-
     n = y.shape[-1]
     block = int(round(EXCITER_BLOCK_SECONDS * sr))
     block += block % 2
+    holes = _holes_anywhere(y, sr, centers_hz, block) & active
+    if not np.any(holes):
+        progress.begin(STAGE_TREBLE_FILL)
+        return y
+
+    def feeds(band_hz: tuple[float, float]) -> bool:
+        plan = _plan_band(sr, band_hz, settings)
+        if plan is None:
+            return False
+        step = 2.0 ** (1.0 / EXCITER_BANDS_PER_OCTAVE)
+        reach = (centers_hz >= plan.guard_low / step) & (
+            centers_hz <= plan.guard_high * step
+        )
+        return bool(np.any(holes & reach))
+
+    harmonics = _generate_harmonics(y, sr, edges_hz, settings, progress, feeds)
+    progress.begin(STAGE_TREBLE_FILL)
     if n <= block:
         result: np.ndarray = y + _fill_block(
             y, harmonics, sr, centers_hz, active, mix
@@ -1220,8 +1408,12 @@ class SmartMastering:
         self.presence_db = cfg.presence_db
         self.presence_hz = cfg.presence_hz
         self.presence_octaves = cfg.presence_octaves
+        self.mud_db = cfg.mud_db
+        self.mud_hz = cfg.mud_hz
+        self.mud_octaves = cfg.mud_octaves
         self.exciter_mix = cfg.exciter_mix
         self.stereo_width = cfg.stereo_width
+        self.width_from_hz = cfg.width_from_hz
         self.max_side_ratio = cfg.max_side_ratio
         self.min_stereo_width = cfg.min_stereo_width
         self.bass_db, self.bass_hz, self.bass_octaves = (
@@ -1253,6 +1445,22 @@ class SmartMastering:
         self.balance_channels = cfg.balance_channels
         self.max_balance_db = cfg.max_balance_db
         self.heal_strength = cfg.heal_strength
+        self.final_match_db = cfg.final_match_db
+        self.treble_knee_hz = cfg.treble_knee_hz
+        self.treble_slope_db = cfg.treble_slope_db
+        self.tone_room_db = cfg.tone_room_db
+        self.tone_flavor = cfg.tone_flavor
+        self.presence_flavor = cfg.presence_flavor
+        self.keep_source_loudness = cfg.keep_source_loudness
+        self.groove = GrooveSettings(
+            pump_db=cfg.groove_pump_db,
+            kick_db=cfg.groove_kick_db,
+            bass_duck_db=cfg.groove_bass_duck_db,
+        )
+        self.loudest_lufs = cfg.loudest_lufs
+        self._limiter_drive = LIMITER_START_DRIVE_DB
+        self._goal_lufs = self.target_lufs
+        self._final_aim: np.ndarray | None = None
 
         self.update_bands()
         self.nperseg = int(2 ** np.ceil(np.log2(self.sr / 5)))
@@ -1276,12 +1484,57 @@ class SmartMastering:
             noverlap=int(NPERSEG * 0.75),
             window=("kaiser", 18),
             scaling="density",
-            average="median",
+            average="mean",
             detrend="constant",
         )
         psd_db = 10.0 * np.log10(np.maximum(psd, 1e-24))
         psd_db = np.clip(psd_db, FLOOR_DB, CEILING_DB)
         return psd_db, f_axis
+
+    def _heard_spectrum(
+        self, y: np.ndarray, smoothing_fraction: float | None = None
+    ) -> tuple[np.ndarray, np.ndarray]:
+        mono = np.mean(y, axis=0) if y.ndim > 1 else y
+        psd_db, f_axis = self._measure_spectrum(mono)
+        power = self._smooth_target_curve(
+            10.0 ** (psd_db / 10.0), f_axis, smoothing_fraction
+        )
+        level_db: np.ndarray = 10.0 * np.log10(np.maximum(power, POWER_FLOOR))
+        return level_db, f_axis
+
+    def _final_match_db(
+        self, y: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        if self.final_match_db <= 0.0:
+            return None
+        measured_db, f_axis = self._heard_spectrum(y, FINAL_MATCH_OCTAVES)
+        wanted_db = self._final_aim
+        if wanted_db is None or wanted_db.shape != f_axis.shape:
+            wanted_db = self._build_target_spectrum(f_axis) + self._tone_curve(
+                f_axis
+            )
+        lo = float(self.low_cut or 28.0)
+        hi = float(self.high_cut or f_axis[-1])
+        band = (f_axis >= lo) & (f_axis <= hi)
+        band &= measured_db > measured_db[band].max() - FINAL_MATCH_RANGE_DB
+        if np.count_nonzero(band) < 8:
+            return None
+        weights = 1.0 / np.maximum(f_axis[band], 1.0)
+        offset = np.average(
+            measured_db[band] - wanted_db[band], weights=weights
+        )
+        correction_db = np.zeros_like(measured_db)
+        correction_db[band] = np.clip(
+            wanted_db[band] + offset - measured_db[band],
+            -self.final_match_db,
+            self.final_match_db,
+        )
+        correction_db = self._smooth_target_curve(
+            correction_db, f_axis, FINAL_MATCH_OCTAVES
+        )
+        if np.max(np.abs(correction_db[band])) < FINAL_MATCH_MIN_DB:
+            return None
+        return f_axis, correction_db
 
     def _build_target_spectrum(self, f_axis: np.ndarray) -> np.ndarray:
         min_freq = self.low_cut if self.low_cut else 25.0
@@ -1289,6 +1542,51 @@ class SmartMastering:
         f_axis_safe = np.clip(f_axis, min_freq, max_freq)
         octaves = np.log2(f_axis_safe / self.slope_hz)
         result: np.ndarray = -self.slope_db * octaves
+        if self.treble_slope_db:
+            above = np.log2(f_axis_safe / self.treble_knee_hz)
+            bend = TREBLE_BEND_OCTAVES * np.logaddexp(
+                0.0, above / TREBLE_BEND_OCTAVES
+            )
+            result = result - self.treble_slope_db * bend
+        return result
+
+    def _aim_db(self, input_db: np.ndarray, f_axis: np.ndarray) -> np.ndarray:
+        wanted = self._build_target_spectrum(f_axis) + self._tone_curve(f_axis)
+        lo = float(self.low_cut or 28.0)
+        hi = float(self.high_cut or f_axis[-1])
+        band = (f_axis >= lo) & (f_axis <= hi)
+        if not np.any(band):
+            return np.array(input_db, copy=True)
+        weights = 1.0 / np.maximum(f_axis[band], 1.0)
+        wanted = wanted + np.average(
+            input_db[band] - wanted[band], weights=weights
+        )
+        if self.tone_room_db <= 0.0:
+            aim = wanted
+        else:
+            presence = self._presence_curve(f_axis)
+            flavored = (
+                input_db
+                + self.tone_flavor * (self._tone_curve(f_axis) - presence)
+                + self.presence_flavor * presence
+            )
+            off = flavored - wanted
+            below = np.log2(self.bass_hz / np.maximum(f_axis, 1.0))
+            room = self.tone_room_db * (1.0 + np.clip(below, 0.0, 1.0))
+            muddy = np.exp(
+                -0.5
+                * (
+                    np.log2(np.maximum(f_axis, 1.0) / self.mud_hz)
+                    / (max(self.mud_octaves, 0.1) / 2.355)
+                )
+                ** 2
+            )
+            room = np.where(
+                off > 0.0, room * (1.0 - MUD_ROOM_CUT * muddy), room
+            )
+            aim = wanted + off / (1.0 + (off / room) ** 4)
+        aim[~band] = input_db[~band]
+        result: np.ndarray = aim
         return result
 
     def _smooth_target_curve(
@@ -1318,6 +1616,14 @@ class SmartMastering:
         smoothed[0] = smoothed[1]
         return smoothed
 
+    def _presence_curve(self, f_axis: np.ndarray) -> np.ndarray:
+        f = np.maximum(np.asarray(f_axis, dtype=float), 1.0)
+        sigma = max(self.presence_octaves, 0.1) / 2.355
+        curve: np.ndarray = self.presence_db * np.exp(
+            -0.5 * (np.log2(f / self.presence_hz) / sigma) ** 2
+        )
+        return curve
+
     def _tone_curve(self, f_axis: np.ndarray) -> np.ndarray:
         f = np.maximum(np.asarray(f_axis, dtype=float), 1.0)
         total: np.ndarray = np.zeros_like(f)
@@ -1325,6 +1631,7 @@ class SmartMastering:
             (self.bass_db, self.bass_hz, self.bass_octaves),
             (self.warmth_db, self.warmth_hz, self.warmth_octaves),
             (self.presence_db, self.presence_hz, self.presence_octaves),
+            (self.mud_db, self.mud_hz, self.mud_octaves),
         ):
             if db:
                 sigma = max(octaves, 0.1) / 2.355
@@ -1341,39 +1648,15 @@ class SmartMastering:
             result: np.ndarray = self._phase(y.T, tp).T
             return result
 
-        orig_len = y.shape[-1]
         y_mono = np.mean(y, axis=0) if y.ndim > 1 else y
 
-        input_db, f_axis = self._measure_spectrum(y_mono)
-        target_db = self._build_target_spectrum(f_axis)
-
-        if not np.all(np.isfinite(target_db)):
-            target_db = np.nan_to_num(
-                target_db, nan=0.0, posinf=0.0, neginf=0.0
-            )
-
-        input_db = self._smooth_target_curve(
-            input_db, f_axis, self.smoothing_fraction
-        )
-
-        min_len = min(len(target_db), len(input_db))
-        f_axis = f_axis[:min_len]
-        target_db = target_db[:min_len]
-        input_db = input_db[:min_len]
-
+        input_db, f_axis = self._heard_spectrum(y_mono, self.smoothing_fraction)
         lo = float(self.low_cut or 28.0)
         hi = float(self.high_cut or f_axis[-1])
         band = (f_axis >= lo) & (f_axis <= hi)
 
-        if np.any(band):
-            w = 1.0 / np.maximum(f_axis[band], 1.0)
-            mean_target = np.average(target_db[band], weights=w)
-            mean_input = np.average(input_db[band], weights=w)
-        else:
-            mean_target = mean_input = 0.0
-
-        target_db = target_db - mean_target + mean_input
-        correction_db = (target_db - input_db) * self.correction_strength
+        aim_db = self._aim_db(input_db, f_axis)
+        correction_db = (aim_db - input_db) * self.correction_strength
         correction_db[~band] = 0.0
 
         lim = max(float(self.max_correction_db), 1e-3)
@@ -1382,10 +1665,11 @@ class SmartMastering:
         correction_db[treble] = np.minimum(
             correction_db[treble], self.max_treble_boost_db
         )
-        correction_db = correction_db + self._tone_curve(f_axis)
         correction_db = self._smooth_target_curve(
             correction_db, f_axis, 1.0 / 6.0
         )
+        source_db, source_f = self._heard_spectrum(y_mono, FINAL_MATCH_OCTAVES)
+        self._final_aim = self._aim_db(source_db, source_f)
 
         audible_band = (f_axis >= 80.0) & (f_axis <= 8000.0)
         center_gain = (
@@ -1393,8 +1677,13 @@ class SmartMastering:
             if np.any(audible_band)
             else 0.0
         )
-        correction_db_norm = correction_db - center_gain
-        H_lin = 10.0 ** (correction_db_norm / 20.0)
+        return self._apply_curve(y, correction_db - center_gain, tp)
+
+    def _apply_curve(
+        self, y: np.ndarray, correction_db: np.ndarray, tp: str
+    ) -> np.ndarray:
+        orig_len = y.shape[-1]
+        H_lin = 10.0 ** (correction_db / 20.0)
 
         if tp == "minimal":
             log_mag = np.log(np.maximum(H_lin, 1e-12))
@@ -1623,14 +1912,17 @@ class SmartMastering:
         if self.max_side_ratio is None:
             return width
         mid_power = float(np.mean(mid**2))
+        rest = side - side_presence
         high_power = float(np.mean(side_presence**2))
-        low_power = float(np.mean((side - side_presence) ** 2))
+        low_power = float(np.mean(rest**2))
+        shared = float(np.mean(rest * side_presence))
         if high_power <= WIDTH_POWER_FLOOR:
             return width
         room = self.max_side_ratio * mid_power - low_power
-        if room <= 0.0:
+        reach = shared * shared + high_power * room
+        if room <= 0.0 or reach <= 0.0:
             return self.min_stereo_width
-        safe = float(np.sqrt(room / high_power))
+        safe = (np.sqrt(reach) - shared) / high_power
         return float(np.clip(safe, self.min_stereo_width, width))
 
     def _stereo_widen(
@@ -1654,7 +1946,10 @@ class SmartMastering:
             side = signal.sosfiltfilt(sos, side)
 
         sos_w = signal.butter(
-            2, 350.0 / (self.sr / 2.0), btype="high", output="sos"
+            2,
+            min(self.width_from_hz / (self.sr / 2.0), 0.95),
+            btype="high",
+            output="sos",
         )
         side_presence = signal.sosfiltfilt(sos_w, side)
         if automatic:
@@ -1700,15 +1995,7 @@ class SmartMastering:
         kernel = _build_oversampling_kernel(self.sr, p.os_factor, p.kaiser_beta)
 
         def up(a):
-            raised = None
-            for index, row in enumerate(a):
-                high = signal.resample_poly(row, p.os_factor, 1, window=kernel)
-                if raised is None:
-                    raised = np.empty(
-                        (len(a), high.shape[-1]), dtype=np.float32
-                    )
-                raised[index] = high
-            return raised
+            return _raised_rate(a, p.os_factor, kernel)
 
         if not p.split_hz or y2.shape[-1] < 512:
             return [up(y2)]
@@ -1796,8 +2083,11 @@ class SmartMastering:
 
         if p.transient_clip_db > 0.0:
             clip_at = lim1 * 10.0 ** (p.transient_clip_db / 20.0)
-            self._soft_clip_inplace(
-                x, clip_at * 10.0 ** (-p.transient_knee_db / 20.0), clip_at
+            _band_limited_clip_inplace(
+                x,
+                clip_at * 10.0 ** (-p.transient_knee_db / 20.0),
+                clip_at,
+                _build_oversampling_kernel(self.sr, os_factor, p.kaiser_beta),
             )
 
         self._limit_band_inplace(
@@ -1839,7 +2129,7 @@ class SmartMastering:
         lookahead = max(1, int(round(p.lookahead_ms * self.sr / 1000.0)))
         for _ in range(TRUE_PEAK_PASSES):
             peaks = _strict_true_peaks(held, p.os_factor, kernel)
-            if peaks.max(initial=0.0) <= limit:
+            if peaks.max(initial=0.0) <= limit * TRUE_PEAK_TOLERANCE:
                 break
             gain_db = self._limiter_gain_db(
                 peaks,
@@ -1853,7 +2143,7 @@ class SmartMastering:
             held *= 10.0 ** (gain_db / 20.0)
         else:
             top = _strict_true_peaks(held, p.os_factor, kernel).max(initial=0.0)
-            if top > limit:
+            if top > limit * TRUE_PEAK_TOLERANCE:
                 held *= limit / top
         return held[0] if np.ndim(y) == 1 else held
 
@@ -1906,7 +2196,7 @@ class SmartMastering:
         norm = 10.0 ** ((target_lufs - current) / 20.0)
         for band_os in x_os:
             band_os *= norm
-        drive = 2.5
+        drive = float(np.clip(self._limiter_drive, 0.0, p.max_drive_db))
         history: list[tuple[float, float]] = []
         best: np.ndarray | None = None
         best_err = np.inf
@@ -1919,9 +2209,13 @@ class SmartMastering:
                 / max(LIMITER_EXPECTED_PASSES, _it + 1),
                 f"pass {_it + 1}",
             )
-            out = self._limit_oversampled(x_os, drive, p.ceil_db, p)[
-                ..., :orig_len
-            ]
+            out = self._hold_true_peak(
+                self._limit_oversampled(x_os, drive, p.ceil_db, p)[
+                    ..., :orig_len
+                ],
+                p.ceil_db,
+                p,
+            )
             measured = self._measure_lufs(out)
             if measured is None:
                 best = out
@@ -1930,6 +2224,7 @@ class SmartMastering:
 
             if abs(err) < best_err:
                 best_err, best = abs(err), out
+                self._limiter_drive = drive
 
             if abs(err) <= p.loudness_tol_lu:
                 break
@@ -1946,7 +2241,7 @@ class SmartMastering:
                     break
                 s = float(np.clip(s, 0.25, 1.2))
             else:
-                s = 0.6
+                s = LIMITER_FIRST_SLOPE
 
             new_drive = float(np.clip(drive + err / s, 0.0, p.max_drive_db))
             if abs(new_drive - drive) < 0.02:
@@ -1955,7 +2250,87 @@ class SmartMastering:
 
         if best is None:
             raise RuntimeError("Limiter produced no output")
-        return self._hold_true_peak(best, p.ceil_db, p)
+        return best
+
+    def _limit(
+        self, work: np.ndarray, progress: MasteringProgress
+    ) -> np.ndarray:
+        lp = self.limiter_defaults
+        if lp.drive_db is None:
+            result: np.ndarray = self._timed(
+                "limiter",
+                self._limit_to_target,
+                work,
+                self._goal_lufs,
+                lp,
+                progress,
+            )
+            return result
+        result = self._timed(
+            "limiter",
+            self._apply_limiter,
+            work,
+            lp.drive_db,
+            lp.ceil_db,
+            progress,
+        )
+        return result
+
+    def _preview_limit(self, work: np.ndarray) -> np.ndarray:
+        p = self.limiter_defaults
+        drive = LIMITER_START_DRIVE_DB if p.drive_db is None else p.drive_db
+        y2 = np.atleast_2d(np.asarray(work, dtype=np.float64))
+        current = self._measure_lufs(y2)
+        if p.drive_db is None and current is not None:
+            y2 = y2 * 10.0 ** ((self._goal_lufs - current) / 20.0)
+        x_os = self._limiter_prepare(y2, p)
+        preview: np.ndarray = self._hold_true_peak(
+            self._limit_oversampled(x_os, drive, p.ceil_db, p)[
+                ..., : y2.shape[-1]
+            ],
+            p.ceil_db,
+            p,
+        )
+        reached = self._measure_lufs(preview)
+        if p.drive_db is None and reached is not None:
+            self._limiter_drive = float(
+                np.clip(
+                    drive + (self._goal_lufs - reached) / LIMITER_FIRST_SLOPE,
+                    0.0,
+                    p.max_drive_db,
+                )
+            )
+        return preview
+
+    def _loudness_goal(self, source_lufs: float | None) -> float:
+        if not self.keep_source_loudness or source_lufs is None:
+            return float(self.target_lufs)
+        louder = min(float(source_lufs), float(self.loudest_lufs))
+        return float(max(self.target_lufs, louder))
+
+    def _finish_loudness(
+        self, work: np.ndarray, progress: MasteringProgress
+    ) -> np.ndarray:
+        self._limiter_drive = LIMITER_START_DRIVE_DB
+        if self.final_match_db <= 0.0:
+            return self._limit(work, progress)
+        match = self._final_match_db(self._preview_limit(work))
+        progress.advance(FIRST_LIMIT_SHARE, "matching the tone")
+        if match is None:
+            return self._limit(
+                work, _ProgressPart(progress, FIRST_LIMIT_SHARE, 1.0)
+            )
+        _f_axis, correction_db = match
+        matched = self._timed(
+            "final_match", self._apply_curve, work, correction_db, "minimal"
+        )
+        before = self._measure_lufs(work)
+        after = self._measure_lufs(matched)
+        if before is not None and after is not None:
+            matched *= 10.0 ** ((before - after) / 20.0)
+        return self._limit(
+            matched, _ProgressPart(progress, FIRST_LIMIT_SHARE, 1.0)
+        )
 
     @staticmethod
     def _k_weighting_coeffs(sr: float):
@@ -2072,6 +2447,10 @@ class SmartMastering:
                 recovery_hint=AUDIO_FINITE_HINT,
             )
 
+    def _grooves(self) -> bool:
+        g = self.groove
+        return max(g.pump_db, g.kick_db, g.bass_duck_db) > 0.0
+
     def _enabled_stages(self) -> tuple[str, ...]:
         skipped = set()
         if self.bass_enhance_mix <= 0.0:
@@ -2082,6 +2461,10 @@ class SmartMastering:
             skipped.add(STAGE_HEAL)
         if self.expansion_db <= 0.0:
             skipped.add(STAGE_DETAILS)
+        if not self._grooves():
+            skipped.add(STAGE_GROOVE)
+        if self.multiband_params.intensity <= 0.0:
+            skipped.add(STAGE_DYNAMICS)
         return tuple(
             stage for stage in MASTERING_STAGE_SHARES if stage not in skipped
         )
@@ -2125,6 +2508,7 @@ class SmartMastering:
         work = freq_cut(work, self.sr, low_cut=self.low_cut, high_cut=None)
 
         work = self._balance_channels(work)
+        self._goal_lufs = self._loudness_goal(self._measure_lufs(work))
         work = self._apply_lufs(work, self.work_lufs)
 
         if self.heal_strength > 0.0:
@@ -2141,10 +2525,11 @@ class SmartMastering:
         progress.begin(STAGE_TONE)
         work = self._timed("eq", self._phase, work, self.phase_type)
 
-        progress.begin(STAGE_DYNAMICS)
-        work = self._timed(
-            "multiband", self._multiband_compress, work, progress
-        )
+        if self.multiband_params.intensity > 0.0:
+            progress.begin(STAGE_DYNAMICS)
+            work = self._timed(
+                "multiband", self._multiband_compress, work, progress
+            )
 
         if self.bass_enhance_mix > 0.0:
             progress.begin(STAGE_BASS)
@@ -2172,6 +2557,12 @@ class SmartMastering:
             progress.begin(STAGE_DETAILS)
             work = self._timed("expansion", self._upward_expand, work, progress)
 
+        if self._grooves():
+            progress.begin(STAGE_GROOVE)
+            work = self._timed(
+                "groove", apply_groove, stereo(work), self.sr, self.groove
+            )
+
         progress.begin(STAGE_WIDTH)
         work = self._timed("stereo_widen", self._stereo_widen, stereo(work))
 
@@ -2191,25 +2582,7 @@ class SmartMastering:
             work = work * 10.0 ** ((rise_cap - pre_lufs) / 20.0)
 
         progress.begin(STAGE_LOUDNESS)
-        lp = self.limiter_defaults
-        if lp.drive_db is None:
-            y_lim = self._timed(
-                "limiter",
-                self._limit_to_target,
-                work,
-                self.target_lufs,
-                lp,
-                progress,
-            )
-        else:
-            y_lim = self._timed(
-                "limiter",
-                self._apply_limiter,
-                work,
-                lp.drive_db,
-                lp.ceil_db,
-                progress,
-            )
+        y_lim = self._finish_loudness(work, progress)
         del work
 
         if y_lim.shape[-1] != expected_len:
