@@ -35,7 +35,7 @@ def test_explicit_zero_smoothing_is_not_replaced_by_the_default():
 def test_benchmark_reports_every_timed_stage():
     stats = benchmark(SmartMastering(), duration_sec=0.5)
 
-    assert {"eq", "multiband", "stereo_widen", "limiter"} <= set(stats)
+    assert {"eq", "stereo_widen", "limiter"} <= set(stats)
 
 
 @pytest.mark.parametrize("samples", [1, 2, 9, 10, 64])

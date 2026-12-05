@@ -26,7 +26,15 @@ def test_slope_db_zero_is_flat(seed):
     rng = np.random.default_rng(seed)
     noise = rng.standard_normal((2, FLATNESS_SECONDS * sr)).astype(np.float32)
     cfg = SmartMasteringConfig(
-        sample_rate=sr, slope_db=0.0, correction_strength=1.0
+        sample_rate=sr,
+        slope_db=0.0,
+        treble_slope_db=0.0,
+        correction_strength=1.0,
+        bass_db=0.0,
+        warmth_db=0.0,
+        presence_db=0.0,
+        mud_db=0.0,
+        air_db=0.0,
     )
     m = SmartMastering(cfg)
     f_axis, _, out_db = validation_report(m, noise, sr)
@@ -83,8 +91,8 @@ def test_limiter_never_exceeds_ceiling():
 def test_profile_records_sections():
     m = SmartMastering()
     stats = benchmark(m, duration_sec=0.01)
-    assert "multiband" in stats
-    assert stats["multiband"] > 0
+    assert "multiband" not in stats
+    assert stats["limiter"] > 0
 
 
 def test_spectral_slope_negative():
@@ -105,7 +113,7 @@ def test_validation_report_shape():
 def test_stereo_widen_effect():
     m = SmartMastering()
     t = np.arange(m.sr) / m.sr
-    left = np.sin(2 * np.pi * 1000.0 * t)
+    left = np.sin(2 * np.pi * 8000.0 * t)
     right = np.zeros_like(left)
     stereo = np.stack([left, right])
     widened = m._stereo_widen(stereo, width=2.0)

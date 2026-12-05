@@ -9,15 +9,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Smart Mastering heals hollow or thin sound left by stem separation.
+- Smart Mastering adds gentle beat pumping, a harder kick and closer presence.
 - Music clips list many more instruments and show dynamics analysis.
 
 ### Changed
 
 - Smart Mastering sounds fuller and louder, with more bass and no breathing.
+- Smart Mastering gives punchier bass, cleaner low mids and brighter, closer sound.
+- Smart Mastering finishes much faster.
+- Smart Mastering keeps the tone of songs that already sound right.
 
 ### Fixed
 
 - Music clips show the same correct song length everywhere on screen.
+- Smart Mastering no longer over-boosts deep bass in songs with punchy kicks.
+- Smart Mastering reaches its loudness target after the true-peak guard.
+- Smart Mastering no longer makes loud songs quieter or harshly bright.
 
 ## [1.4.0] - 2026-12-04
 

@@ -5,7 +5,9 @@ from scipy.signal import butter, sosfilt, sosfiltfilt
 
 from korshmer.audio_processing.smart_mastering import (
     MASTERING_STAGE_NAMES,
+    STAGE_DYNAMICS,
     STAGE_HEAL,
+    MultibandParams,
     SmartMastering,
     SmartMasteringConfig,
 )
@@ -44,12 +46,6 @@ def _song(seconds=10):
     mix = _beat(time) + snare + hats + chords + voice
     mix = np.stack([mix, mix + 0.1 * np.roll(hats, 400)])
     return 0.5 * mix / np.abs(mix).max()
-
-
-def _kick_under_a_steady_tone(seconds=8):
-    time = np.arange(int(seconds * RATE)) / RATE
-    mix = _beat(time) + 0.05 * np.sin(2 * np.pi * STEADY_HZ * time)
-    return np.stack([mix, mix])
 
 
 def _ducking_db(audio):
@@ -92,9 +88,29 @@ def test_the_bass_is_not_thinned_below_the_presence(mastered):
     assert bass - presence >= -3.0
 
 
-def test_a_steady_tone_does_not_breathe_with_the_kick():
-    out, _ = SmartMastering().process(_kick_under_a_steady_tone(), sr=RATE)
-    assert _ducking_db(out) < 0.3
+def _with_a_steady_tone(song):
+    time = np.arange(song.shape[-1]) / RATE
+    level = 0.25 * np.sqrt(np.mean(song**2))
+    return song + level * np.sin(2 * np.pi * STEADY_HZ * time)
+
+
+def test_a_steady_tone_breathes_less_without_band_compression():
+    song = _with_a_steady_tone(_song(12))
+    plain, _ = SmartMastering().process(song, sr=RATE)
+    squeezed, _ = SmartMastering(
+        SmartMasteringConfig(multiband=MultibandParams(intensity=1.0))
+    ).process(song, sr=RATE)
+    assert _ducking_db(plain) < _ducking_db(squeezed) - 1.0
+
+
+def test_band_compression_is_off_unless_asked_for():
+    stages = []
+    SmartMastering().process(
+        _song(3),
+        sr=RATE,
+        progress_callback=lambda _p, name: stages.append(name),
+    )
+    assert MASTERING_STAGE_NAMES[STAGE_DYNAMICS] not in stages
 
 
 def test_healing_is_a_mastering_stage_that_can_be_turned_off():

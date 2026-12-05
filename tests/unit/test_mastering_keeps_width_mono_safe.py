@@ -55,8 +55,9 @@ def test_a_mostly_out_of_phase_mix_is_narrowed_as_far_as_allowed():
     m = SmartMastering()
     mix = _mix(4.0)
     out = m._stereo_widen(mix)
-    expected = _side_ratio(mix) * m.min_stereo_width**2
-    assert _side_ratio(out) == pytest.approx(expected, rel=0.1)
+    narrowest = m._stereo_widen(mix, width=m.min_stereo_width)
+    assert _side_ratio(out) < _side_ratio(mix)
+    assert _side_ratio(out) == pytest.approx(_side_ratio(narrowest), rel=0.01)
 
 
 def test_mono_safety_can_be_switched_off_and_explicit_width_is_kept():

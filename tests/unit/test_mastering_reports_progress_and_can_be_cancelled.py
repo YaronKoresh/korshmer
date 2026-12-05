@@ -8,11 +8,13 @@ import pretty_midi
 import pytest
 import soundfile as sf
 from PySide6.QtWidgets import QApplication, QMessageBox
+from scipy.signal import butter, sosfiltfilt
 
 if not QApplication.instance():
     QApplication(sys.argv)
 
 from korshmer import audio_processors
+from korshmer.audio_processing import smart_mastering
 from korshmer.audio_processing.smart_mastering import (
     SmartMastering,
     SmartMasteringConfig,
@@ -26,7 +28,7 @@ from korshmer.mixins.actions.audio import AudioActionsMixin
 from korshmer.video import music_clip
 
 RATE = 44100
-BAND_COUNT = 40
+DULL_HZ = 7000
 
 
 def _song(seconds=2.0, rate=RATE):
@@ -37,7 +39,10 @@ def _song(seconds=2.0, rate=RATE):
         np.sin(2 * np.pi * pitch * time_axis + index)
         for index, pitch in enumerate((220, 330, 440, 1760, 3520))
     )
-    hats = 0.04 * rng.normal(0, 1, time_axis.shape)
+    hats = 0.04 * sosfiltfilt(
+        butter(8, DULL_HZ, fs=rate, output="sos"),
+        rng.normal(0, 1, time_axis.shape),
+    )
     left = bass + chord + hats
     right = bass + 0.8 * chord + np.roll(hats, 100)
     return np.stack([left, right])
@@ -68,7 +73,7 @@ def test_progress_only_moves_forward_and_ends_at_one_hundred(reported):
     _song_in, _result, reports = reported
     percents = [percent for percent, _name in reports]
 
-    assert len(percents) > BAND_COUNT
+    assert len(percents) > len(_band_reports(reports))
     assert percents[0] < 5.0
     assert percents == sorted(percents)
     assert all(0.0 <= percent <= 100.0 for percent in percents)
@@ -84,23 +89,32 @@ def test_every_report_names_the_current_step_in_plain_words(reported):
         "Preparing the song",
         "Healing hollow and thin sound",
         "Balancing the tone",
-        "Evening out loud and quiet parts",
         "Warming the bass",
         "Adding treble harmonics",
         "Filling in the missing treble",
+        "Making the beat move",
         "Widening the stereo image",
         "Setting the final loudness",
         "Mastering finished",
     ]
 
 
-def test_the_treble_harmonics_step_reports_each_of_its_forty_bands(reported):
-    _song_in, _result, reports = reported
-    bands = [name for _percent, name in reports if "band " in name]
+def _band_reports(reports):
+    return [name for _percent, name in reports if "band " in name]
 
-    assert bands == [
-        f"Adding treble harmonics (band {number} of {BAND_COUNT})"
-        for number in range(1, BAND_COUNT + 1)
+
+def _band_total(reports):
+    return int(_band_reports(reports)[0].split(" of ")[1].rstrip(")"))
+
+
+def test_the_treble_harmonics_step_reports_each_band_it_works_on(reported):
+    _song_in, _result, reports = reported
+    total = _band_total(reports)
+
+    assert 3 < total <= smart_mastering.EXCITER_BAND_COUNT
+    assert _band_reports(reports) == [
+        f"Adding treble harmonics (band {number} of {total})"
+        for number in range(1, total + 1)
     ]
 
 
@@ -108,7 +122,7 @@ def test_the_treble_harmonics_step_moves_the_bar_while_it_works(reported):
     _song_in, _result, reports = reported
     during = [percent for percent, name in reports if "band " in name]
 
-    assert len(set(during)) >= BAND_COUNT // 2
+    assert len(set(during)) >= _band_total(reports) // 2
     assert during[-1] - during[0] > 30.0
 
 
@@ -174,7 +188,7 @@ def test_stopping_during_treble_harmonics_ends_before_the_later_steps():
             stop_callback=stop_after_third_band,
         )
 
-    assert reports[-1] == f"Adding treble harmonics (band 3 of {BAND_COUNT})"
+    assert reports[-1].startswith("Adding treble harmonics (band 3 of ")
     assert not any("final loudness" in name for name in reports)
 
 
