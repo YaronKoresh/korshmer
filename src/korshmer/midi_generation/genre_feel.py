@@ -65,6 +65,7 @@ class GenreFeel:
     hook_holds: bool = False
     chops: tuple = ()
     chop_programs: tuple = ()
+    colours: tuple = ("triad",)
 
 
 FEELS = {
@@ -164,6 +165,7 @@ FEELS = {
         ),
         arp_rates=("1/8", "1/16"),
         seventh=0.15,
+        colours=("triad", "triad", "add9", "sus4", "sus2", "seventh"),
         fills=("snare", "push", "roll"),
         fill="snare",
         crash=True,
@@ -246,6 +248,7 @@ FEELS = {
         ),
         arp_rates=("1/8", "1/8"),
         seventh=0.0,
+        colours=("triad", "triad", "sus4", "add9", "sus2"),
         power_chords=True,
         drum_vel=1.08,
         fills=("toms", "toms_down"),
@@ -343,6 +346,7 @@ FEELS = {
         ),
         arp_rates=("1/8", "1/16"),
         seventh=0.4,
+        colours=("seventh", "seventh", "ninth", "add9", "triad"),
         ghosts={SNARE: [7, 15]},
         fills=("hats", "snare", "triplets", "push"),
         fill="hats",
@@ -434,6 +438,7 @@ FEELS = {
         ),
         arp_rates=("1/8 Triplet", "1/8"),
         seventh=0.85,
+        colours=("seventh", "ninth", "ninth", "thirteenth", "add9"),
         drum_vel=0.85,
         ghosts={SIDE_STICK: [7, 15]},
         fills=("none", "rim"),
@@ -537,6 +542,7 @@ FEELS = {
         ),
         arp_rates=("1/8 Triplet", "1/8 Triplet"),
         seventh=1.0,
+        colours=("ninth", "ninth", "thirteenth", "seventh"),
         drum_vel=0.8,
         ghosts={SNARE: [7, 10, 15]},
         fills=("none", "rim"),
@@ -656,6 +662,7 @@ FEELS = {
         ),
         arp_rates=("1/16", "1/16"),
         seventh=0.2,
+        colours=("add9", "sus2", "triad", "triad", "sus4", "ninth"),
         drum_vel=1.05,
         fills=("roll", "snare", "push"),
         fill="roll",
@@ -943,6 +950,7 @@ FEELS = {
         ),
         arp_rates=("1/8", "1/8"),
         seventh=0.0,
+        colours=("triad", "seventh", "add9"),
         power_chords=True,
         drum_vel=1.12,
         fills=("hats", "triplets"),

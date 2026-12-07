@@ -75,6 +75,7 @@ def test_standalone_schema_keeps_plain_names_and_no_roles():
 
 
 @pytest.mark.parametrize("seed", range(4))
+@pytest.mark.usefixtures("usual_auto_style")
 def test_busy_sections_have_more_texture_than_quiet_ones(seed):
     density = _density_by_section(_song(batches=3, seed=seed))
     assert density["Chorus"] > density["Break"]
@@ -82,6 +83,7 @@ def test_busy_sections_have_more_texture_than_quiet_ones(seed):
     assert density["Chorus"] >= 2 * density["Break"] or density["Break"] <= 4
 
 
+@pytest.mark.usefixtures("usual_auto_style")
 def test_ninety_tracks_do_not_flood_the_quiet_sections():
     density = _density_by_section(_song(batches=MAX_TEXTURE_BATCHES))
     assert density["Chorus"] >= 2 * max(density["Break"], density["Outro"])

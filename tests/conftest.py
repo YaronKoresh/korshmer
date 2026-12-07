@@ -45,6 +45,17 @@ def reset_env():
 
 
 @pytest.fixture
+def usual_auto_style(monkeypatch):
+    from korshmer.midi_generation import composer
+
+    monkeypatch.setattr(
+        composer,
+        "draw_lead_style",
+        lambda rng, bpm, scale: composer._tempo_style(bpm, scale),
+    )
+
+
+@pytest.fixture
 def mock_qt_app():
     from PySide6.QtWidgets import QApplication
 

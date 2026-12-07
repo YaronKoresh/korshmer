@@ -725,6 +725,70 @@ def generate_bass(
     return inst
 
 
+TRIAD_STEPS = (0, 2, 4)
+SEVENTH_STEPS = (0, 2, 4, 6)
+COLOUR_STEPS = {
+    "triad": TRIAD_STEPS,
+    "seventh": SEVENTH_STEPS,
+    "add9": (0, 2, 4, 8),
+    "ninth": (0, 2, 4, 6, 8),
+    "sus2": (0, 1, 4),
+    "sus4": (0, 3, 4),
+    "thirteenth": (0, 2, 6, 12),
+}
+COLOUR_NEEDS = {
+    "add9": {8: 14},
+    "ninth": {8: 14},
+    "sus2": {1: 2},
+    "sus4": {3: 5},
+    "thirteenth": {12: 21},
+}
+MAX_CHORD_TONES = 4
+OPEN_ROOF = 88
+CHORD_ACCENT = 6
+CHORD_OFFBEAT = 4
+
+
+def colour_steps(ctx, degree, colour, seventh=False):
+    plain = SEVENTH_STEPS if seventh else TRIAD_STEPS
+    steps = COLOUR_STEPS.get(colour, plain)
+    if len(ctx.intervals) != _DIATONIC:
+        return plain
+    root = ctx.degree_pitch(degree)
+    for step, semitones in COLOUR_NEEDS.get(colour, {}).items():
+        if ctx.degree_pitch(degree + step) - root != semitones:
+            return plain
+    if seventh and 6 not in steps and 1 not in steps and 3 not in steps:
+        steps = tuple(sorted({*steps, 6}))
+    if len(steps) > MAX_CHORD_TONES:
+        steps = tuple(step for step in steps if step != 4)
+    return steps
+
+
+def colour_for(key, degree, colours):
+    return random.Random(f"{key}:{degree}").choice(colours)
+
+
+def _voice_led(chord, previous, octave):
+    if previous is None:
+        return chord
+    roof = 72 + 12 * (octave - 4)
+    best, best_cost = chord, None
+    for inv in range(len(chord)):
+        cand = sorted(p + 12 if i < inv else p for i, p in enumerate(chord))
+        cand = sorted(p - 12 if p > roof else p for p in cand)
+        cost = sum(min(abs(p - q) for q in previous) for p in cand)
+        cost += abs(cand[-1] - previous[-1])
+        if best_cost is None or cost < best_cost:
+            best, best_cost = cand, cost
+    return best
+
+
+def _coloured_voicing(ctx, degree, octave, steps, previous):
+    chord = [ctx.degree_pitch(degree + step, octave) for step in steps]
+    return _voice_led(chord, previous, octave)
+
+
 def _close_voicing(ctx, degree, octave, seventh, previous):
     chord = ctx.triad(degree, octave)
     if seventh:
@@ -776,9 +840,11 @@ def _shell_voicing(ctx, degree, octave, previous):
     )
 
 
-def _stack_voicing(ctx, degree, octave, seventh):
+def _stack_voicing(ctx, degree, octave, seventh, steps=None):
     floor = 12 * (octave + 1) - _STACK_DROP
-    steps = (0, 2, 6) if seventh else (0, 2, 4)
+    if steps is None:
+        steps = (0, 2, 6) if seventh else (0, 2, 4)
+    steps = sorted({step - 7 if step >= 7 else step for step in steps})
     chord = _rooted(ctx, degree, octave, steps, floor)
     chord.append(chord[0] + 12)
     return sorted(chord)
@@ -795,6 +861,7 @@ def generate_chords(
     seventh=False,
     power=False,
     octave=4,
+    colour_key=None,
 ):
     rng = _rng(seed)
     program = _STYLES.get(genres.primary(style), _STYLES["Pop"])[3][0]
@@ -805,28 +872,49 @@ def generate_chords(
     for b in range(bars):
         t0 = (start_bar + b) * bar
         degree = ctx.chord_at(start_bar + b)
+        steps = None
+        if colour_key is not None:
+            steps = colour_steps(
+                ctx,
+                degree,
+                colour_for(colour_key, degree, feel.colours),
+                seventh,
+            )
         if power:
             low = _fold(ctx.degree_pitch(degree, octave), _POWER_FLOOR)
             chord = [low, low + 7, low + 12]
-        elif feel.voicing == "open":
-            chord = _open_voicing(ctx, degree, octave, seventh)
         elif feel.voicing == "shell":
             chord = _shell_voicing(ctx, degree, octave, prev)
+        elif feel.voicing == "open" and steps is not None:
+            close = [ctx.degree_pitch(degree + st, octave) for st in steps]
+            chord = sorted([close[0], *close[2:], close[1] + 12])
+            roof = OPEN_ROOF + 12 * (octave - 4)
+            if chord[-1] > roof and chord[0] - 12 >= _POWER_FLOOR:
+                chord = [p - 12 for p in chord]
+        elif feel.voicing == "open":
+            chord = _open_voicing(ctx, degree, octave, seventh)
         elif feel.voicing == "stack":
-            chord = _stack_voicing(ctx, degree, octave, seventh)
+            chord = _stack_voicing(ctx, degree, octave, seventh, steps)
+        elif steps is not None:
+            chord = _coloured_voicing(ctx, degree, octave, steps, prev)
         else:
             chord = _close_voicing(ctx, degree, octave, seventh, prev)
         prev = chord
         bar_hits = hits or ([0.0, 0.5] if energy >= 0.7 else [0.0])
         edges = [*bar_hits[1:], 1.0]
         for h, edge in zip(bar_hits, edges, strict=True):
+            accent = 0
+            if colour_key is not None:
+                accent = (
+                    CHORD_ACCENT if h == 0 else -CHORD_OFFBEAT * (h % 0.5 > 0)
+                )
             for p in chord:
                 _note(
                     inst,
                     p,
                     t0 + h * bar,
                     t0 + (h + (edge - h) * feel.chord_gate) * bar,
-                    78 + rng.randint(-5, 5),
+                    78 + accent + rng.randint(-5, 5),
                 )
     return inst
 
@@ -834,7 +922,16 @@ def generate_chords(
 _PAD_HOLD = 1.02
 
 
-def _pad_tones(ctx, degree, octave, shape):
+def _pad_tones(ctx, degree, octave, shape, steps=None):
+    if steps is not None and tuple(steps) != TRIAD_STEPS:
+        tones = [ctx.degree_pitch(degree + step, octave) for step in steps]
+        if shape == "open":
+            return sorted([tones[0], *tones[2:], tones[1] + 12])
+        if shape == "octave":
+            return [*tones, tones[0] + 12]
+        if shape == "low":
+            return [tones[0] - 12, *tones]
+        return tones
     root, third, fifth = ctx.triad(degree, octave)
     if shape == "open":
         return [root, fifth, third + 12]
@@ -853,6 +950,8 @@ def generate_pad(
     energy=1.0,
     octave=3,
     shape="triad",
+    colours=None,
+    colour_key=None,
 ):
     rng = _rng(seed)
     inst = _new_inst("Pad", 89)
@@ -860,7 +959,12 @@ def generate_pad(
     strikes = (0.0, 0.5) if shape == "pulse" else (0.0,)
     for b in range(bars):
         t0 = (start_bar + b) * bar
-        tones = _pad_tones(ctx, ctx.chord_at(start_bar + b), octave, shape)
+        degree = ctx.chord_at(start_bar + b)
+        steps = None
+        if colours and colour_key is not None:
+            colour = colour_for(colour_key, degree, colours)
+            steps = colour_steps(ctx, degree, colour)
+        tones = _pad_tones(ctx, degree, octave, shape, steps)
         for at, edge in zip(strikes, [*strikes[1:], _PAD_HOLD], strict=True):
             for p in tones:
                 _note(
@@ -1096,6 +1200,9 @@ def generate_melody(
         chord = ctx.chord_at(start_bar + b)
         steps = [s for _, _, s in plan if s is not None]
         degrees = settled.get(role)
+        if degrees is None and role == "answer" and "hook" in settled:
+            base = settled["hook"][0] - hook.notes[0][2]
+            degrees = settled[role] = [lead.clamp(base + s) for s in steps]
         if degrees is None:
             fixed = role in hooks.FIXED_ROLES
             degrees = lead.place(
@@ -1198,6 +1305,7 @@ def build_song(
         "counter": "Counter-melody",
     }
     hook = hooks.make_hook(random.Random(base), style, mood)
+    verse_hook = hooks.make_hook(random.Random(base + 1), style, mood, hook)
     cursor = 0
     for si, (name, energy) in enumerate(sections):
         bars = int(bars_per_section)
@@ -1231,11 +1339,12 @@ def build_song(
             elif key == "chords":
                 inst = generate_chords(ctx, style, **kw)
             elif key == "melody":
+                kind = _SECTION_KINDS.get(name, "chorus")
                 inst = generate_melody(
                     ctx,
                     mood=mood,
-                    hook=hook,
-                    kind=_SECTION_KINDS.get(name, "chorus"),
+                    hook=verse_hook if kind == "verse" else hook,
+                    kind=kind,
                     style=style,
                     final=si == len(sections) - 1,
                     **kw,

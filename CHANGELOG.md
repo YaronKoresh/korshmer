@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Generated melodies answer their hook, and verses get their own tune.
+- Generated chords and pads use genre colours like sevenths, ninths and suspensions.
+- The MIDI Generator's Auto style picks a different fitting style per seed.
+
+### Fixed
+
+- Audio to MIDI joins split held notes and drops leaked stem notes.
+- Audio to MIDI keeps octave doublings in chords, so parts sound fuller.
+- Smart Mastering keeps quiet and loud sections instead of flattening them.
+- Smart Mastering eases loudness when limiting would squash a dynamic song.
+- Smart Mastering leaves true-peak headroom so encoded copies avoid clipping.
+
 ## [1.5.0] - 2026-12-05
 
 ### Added

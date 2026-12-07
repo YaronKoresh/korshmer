@@ -38,6 +38,7 @@ from korshmer.audio_processing.timbre import (
 )
 from korshmer.audio_processing.transcription_prep import (
     ModelOptions,
+    attack_profile,
     onset_times as audio_onset_times,
     prepare_for_transcription,
     variants_for_stem,
@@ -68,17 +69,23 @@ from korshmer.midi.tempo_follow import (
     write_midi,
 )
 from korshmer.midi.transcription_cleanup import (
+    BASS_FRAGMENT_ATTACK_RATIO,
+    FRAGMENT_ATTACK_RATIO,
     adopt_heard_notes,
     clean_transcription,
     drop_notes_outside_regions,
+    drop_stem_bleed,
     extend_ringing_notes,
+    join_unstruck_fragments,
     level_flux,
     merge_cross_track_handoffs,
     merge_note_variants,
     merge_sustained_splits,
     merge_unattacked_splits,
+    model_note_activation,
     options_for_cleanup,
     pitch_band_level,
+    restore_octave_doublings,
     split_notes_at_onsets,
 )
 from korshmer.midi_algorithms import (
@@ -469,6 +476,7 @@ def process_track(
 
                 follow_audio_dynamics = False
                 extra_passes = []
+                model_output = None
                 if is_drum_stem:
                     progress(
                         trans_prog + 0.02,
@@ -552,10 +560,12 @@ def process_track(
                     model_kwargs = (
                         model_options or ModelOptions.for_stem(stem_name)
                     ).as_kwargs()
-                    results = [
-                        predict(path, midi_tempo=tempo, **model_kwargs)[1]
+                    outputs = [
+                        predict(path, midi_tempo=tempo, **model_kwargs)
                         for path in variant_paths
                     ]
+                    model_output = outputs[0][0]
+                    results = [output[1] for output in outputs]
                     m_dat = (
                         results[0]
                         if len(results) == 1
@@ -624,6 +634,31 @@ def process_track(
                             )
                             if not is_vocal_stem:
                                 extend_ringing_notes(inst, level, level_fps)
+                    attacks = (
+                        attack_profile(variant_paths[0])
+                        if variant_paths and not is_vocal_stem
+                        else None
+                    )
+                    if attacks is not None:
+                        ratio = (
+                            BASS_FRAGMENT_ATTACK_RATIO
+                            if "bass" in stem_name.lower()
+                            else FRAGMENT_ATTACK_RATIO
+                        )
+                        for inst in m_dat.instruments:
+                            join_unstruck_fragments(
+                                inst, *attacks, stem_onsets, ratio=ratio
+                            )
+                    if "bass" not in stem_name.lower():
+                        try:
+                            activation = model_note_activation(model_output)
+                            if activation is not None:
+                                restore_octave_doublings(m_dat, *activation)
+                        except Exception as exc:
+                            print(
+                                f"Octave restore skipped: {exc}",
+                                file=sys.stderr,
+                            )
                 if (
                     not drum_check
                     and scale_type != "Auto (Detect)"
@@ -707,12 +742,21 @@ def process_track(
                 executor.submit(process_stem_worker, i, stem)
                 for i, stem in enumerate(stem_files)
             ]
+            stem_parts = []
             for future in concurrent.futures.as_completed(futures):
                 res = future.result()
                 if res:
                     tmp_midis.extend(res)
+                    stem_parts.append(
+                        [inst for _, m, _, _ in res for inst in m.instruments]
+                    )
 
         progress(0.95, desc="Merging & Exporting...")
+        bleed = drop_stem_bleed(stem_parts)
+        if bleed:
+            progress(
+                0.95, desc=f"Dropped {bleed} notes leaking from other stems"
+            )
         handoffs = merge_cross_track_handoffs(
             [inst for _, m, _, _ in tmp_midis for inst in m.instruments]
         )

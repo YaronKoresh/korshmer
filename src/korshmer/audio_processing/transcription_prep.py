@@ -87,6 +87,25 @@ def onset_times(path, delta=ONSET_DELTA):
         return np.array([])
 
 
+ATTACK_HOP = 256
+
+
+def attack_profile(path):
+    try:
+        y, sr = librosa.load(path, sr=TARGET_RATE, mono=True)
+        strength = librosa.onset.onset_strength(
+            y=y, sr=sr, hop_length=ATTACK_HOP
+        )
+    except Exception:
+        return None
+    sounding = strength[strength > 0]
+    if sounding.size == 0:
+        return None
+    typical = float(np.median(strength)) or float(np.median(sounding))
+    times = librosa.times_like(strength, sr=sr, hop_length=ATTACK_HOP)
+    return times, strength / typical
+
+
 def to_mono(y):
     y = np.asarray(y, dtype=np.float64)
     if y.ndim == 1:

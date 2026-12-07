@@ -209,7 +209,17 @@ def test_answers_differ_in_length_when_the_head_allows():
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_phrase_templates_are_four_bars_and_use_known_roles(kind):
-    known = {"hook", "vary", "lift", "inv", "skeleton", "aug", "half", "close"}
+    known = {
+        "hook",
+        "answer",
+        "vary",
+        "lift",
+        "inv",
+        "skeleton",
+        "aug",
+        "half",
+        "close",
+    }
     for phrase in hooks.PHRASES[kind]:
         assert len(phrase) == hooks.PHRASE_BARS
         assert set(phrase) <= known
@@ -233,16 +243,90 @@ def test_final_bar_of_the_song_closes(kind):
     )
 
 
-def test_chorus_states_the_hook_twice_before_varying_it():
+def test_chorus_calls_with_the_hook_and_answers_it():
     roles = hooks.bar_roles("chorus", 8)
-    assert roles[:2] == ["hook", "hook"]
-    assert roles[4:6] == ["hook", "hook"]
+    assert roles[:3] == ["hook", "answer", "vary"]
+    assert roles[4:6] == ["hook", "answer"]
     assert roles[3] == "half"
     assert roles[7] == "close"
 
 
-def test_verse_is_a_lighter_form_of_the_hook():
-    assert hooks.bar_roles("verse", 4)[:2] == ["skeleton", "skeleton"]
+def test_verse_answers_its_own_hook():
+    assert hooks.bar_roles("verse", 4)[:2] == ["hook", "answer"]
+
+
+@pytest.mark.parametrize("kind", ["chorus", "verse"])
+def test_every_phrase_choice_answers_the_hook(kind):
+    for plan in hooks.PHRASE_CHOICES[kind]:
+        assert any("answer" in phrase for phrase in plan)
+
+
+@pytest.mark.parametrize("style", SONG_STYLES)
+def test_an_answer_quotes_the_head_and_turns_the_tail(style):
+    answered = 0
+    for seed in SEEDS:
+        hook = _hook(style, seed)
+        if not hook.answer:
+            continue
+        answered += 1
+        head = [n for n in hook.notes if n[0] < hooks.HEAD_END]
+        assert [n[0] for n in hook.answer[: len(head)]] == [n[0] for n in head]
+        assert [n[2] for n in hook.answer[: len(head)]] == [n[2] for n in head]
+        assert hook.answer != hook.notes
+        assert hook.answer[-1][2] in hooks.ANSWER_ENDS
+        assert _fits(list(hook.answer))
+    assert answered >= 0.8 * len(SEEDS)
+
+
+def test_answer_role_plays_the_answer():
+    hook = _hook("Pop", 2)
+    assert hooks.plan_bar(hook, "answer", random.Random(0)) == list(hook.answer)
+
+
+def test_without_an_answer_the_answer_role_varies_the_hook():
+    plan = hooks.plan_bar(_fixed_hook(), "answer", random.Random(0))
+    assert plan[0][0] == 0
+    assert _fits(plan)
+
+
+@pytest.mark.parametrize("style", SONG_STYLES)
+def test_invented_rhythms_join_a_head_and_a_tail_from_the_style(style):
+    spec = genre_feel.feel_for(style).hook
+    heads = {
+        tuple(
+            (o, min(n, hooks.HEAD_END - o)) for o, n in r if o < hooks.HEAD_END
+        )
+        for r in spec.rhythms
+    }
+    tails = {
+        tuple(n for n in r if n[0] >= hooks.HEAD_END) for r in spec.rhythms
+    }
+    for seed in SEEDS:
+        rhythm = hooks.invent_rhythm(random.Random(seed), spec)
+        assert hooks.MIN_NOTES <= len(rhythm) <= hooks.MAX_NOTES
+        if rhythm in spec.rhythms:
+            continue
+        head = tuple(n for n in rhythm if n[0] < hooks.HEAD_END)
+        tail = tuple(n for n in rhythm if n[0] >= hooks.HEAD_END)
+        assert head in heads
+        assert tail in tails
+
+
+def test_hooks_invent_new_rhythms_beyond_the_palette():
+    spec = genre_feel.feel_for("Pop").hook
+    invented = {
+        tuple((o, n) for o, n, _ in _hook("Pop", seed).notes)
+        for seed in range(48)
+    } - set(spec.rhythms)
+    assert len(invented) >= 10
+
+
+def test_a_hook_can_avoid_another_hooks_rhythm():
+    chorus = _hook("Pop", 5)
+    rhythm = [n[:2] for n in chorus.notes]
+    for seed in SEEDS:
+        verse = hooks.make_hook(random.Random(seed), "Pop", "Uplifting", chorus)
+        assert [n[:2] for n in verse.notes] != rhythm
 
 
 def test_unknown_kind_is_treated_as_a_chorus():

@@ -25,6 +25,7 @@ from scipy.signal import (
     welch,
 )
 
+from ..constants import EXPORT_TRUE_PEAK_CEILING_DB
 from ..exceptions import InvalidAudioInputError, MasteringCancelledError
 from ..utils.worker_count import KIND_COMPUTE, compute_worker_count
 from .generate_bands import generate_bands
@@ -103,6 +104,18 @@ FINAL_MATCH_RANGE_DB = 50.0
 FINAL_MATCH_MIN_DB = 0.5
 TREBLE_BEND_OCTAVES = 0.25
 MUD_ROOM_CUT = 0.6
+CONTOUR_WINDOW_S = 3.0
+CONTOUR_HOP_S = 0.5
+CONTOUR_SMOOTH_S = 1.5
+CONTOUR_GATE_LU = 20.0
+CONTOUR_SILENCE_LUFS = -70.0
+MAX_RIDE_DB = 6.0
+KEEP_RANGE_SHARE = 0.75
+MAX_GOAL_DROP_LU = 4.0
+RANGE_STEPS = 3
+RANGE_TOLERANCE_LU = 0.2
+RANGE_LOW_PERCENTILE = 10.0
+RANGE_HIGH_PERCENTILE = 95.0
 SAMPLE_RATE_HINT = "Pass a positive whole-number sample rate in Hz."
 AUDIO_SHAPE_HINT = (
     "Pass a numpy array shaped (samples,) or (channels, samples)."
@@ -339,7 +352,7 @@ class ExciterBandPlan:
 @dataclass
 class LimiterParams:
     drive_db: float | None = None
-    ceil_db: float = -0.3
+    ceil_db: float = EXPORT_TRUE_PEAK_CEILING_DB
     max_drive_db: float = 14.0
 
     lookahead_ms: float = 5.0
@@ -436,6 +449,7 @@ class SmartMasteringConfig:
     groove_kick_db: float = 5.0
     groove_bass_duck_db: float = 2.0
     loudest_lufs: float = -6.0
+    keep_dynamics: float = 1.0
 
 
 @passthrough_empty_audio
@@ -1458,8 +1472,10 @@ class SmartMastering:
             bass_duck_db=cfg.groove_bass_duck_db,
         )
         self.loudest_lufs = cfg.loudest_lufs
+        self.keep_dynamics = cfg.keep_dynamics
         self._limiter_drive = LIMITER_START_DRIVE_DB
         self._goal_lufs = self.target_lufs
+        self._source_range: float | None = None
         self._final_aim: np.ndarray | None = None
 
         self.update_bands()
@@ -2312,6 +2328,7 @@ class SmartMastering:
         self, work: np.ndarray, progress: MasteringProgress
     ) -> np.ndarray:
         self._limiter_drive = LIMITER_START_DRIVE_DB
+        self._goal_lufs = self._goal_for_range(work)
         if self.final_match_db <= 0.0:
             return self._limit(work, progress)
         match = self._final_match_db(self._preview_limit(work))
@@ -2388,6 +2405,117 @@ class SmartMastering:
         ms_final = ms_gated[ms_gated > gamma_rel]
         loudness_ms = np.mean(ms_final) if len(ms_final) else np.mean(ms_gated)
         return float(-0.691 + 10.0 * np.log10(max(loudness_ms, 1e-12)))
+
+    def _loudness_contour(self, y: np.ndarray) -> np.ndarray:
+        y2 = np.atleast_2d(np.asarray(y, dtype=np.float64))
+        b1, a1, b2, a2 = self._k_weighting_coeffs(self.sr)
+        power = np.zeros(y2.shape[-1])
+        for channel in y2:
+            weighted = signal.lfilter(b2, a2, signal.lfilter(b1, a1, channel))
+            power += weighted * weighted
+        win = max(1, int(self.sr * CONTOUR_WINDOW_S))
+        hop = max(1, int(self.sr * CONTOUR_HOP_S))
+        cs = np.concatenate([[0.0], np.cumsum(power)])
+        centres = np.arange(0, len(power), hop)
+        lo = np.clip(centres - win // 2, 0, len(power))
+        hi = np.clip(centres + win // 2, 0, len(power))
+        mean = (cs[hi] - cs[lo]) / np.maximum(hi - lo, 1)
+        contour: np.ndarray = -0.691 + 10.0 * np.log10(np.maximum(mean, 1e-12))
+        return contour
+
+    @staticmethod
+    def _loudness_range(contour_db: np.ndarray) -> float | None:
+        heard = contour_db[contour_db > CONTOUR_SILENCE_LUFS]
+        if len(heard) < 2:
+            return None
+        level = 10.0 * np.log10(np.mean(10.0 ** (heard / 10.0)))
+        heard = heard[heard > level - CONTOUR_GATE_LU]
+        if len(heard) < 2:
+            return None
+        low, high = np.percentile(
+            heard, (RANGE_LOW_PERCENTILE, RANGE_HIGH_PERCENTILE)
+        )
+        return float(high - low)
+
+    def _limited_at_goal(self, work: np.ndarray) -> np.ndarray:
+        p = replace(self.limiter_defaults, os_factor=1)
+        y2 = np.atleast_2d(np.asarray(work, dtype=np.float64))
+        current = self._measure_lufs(y2)
+        if current is not None:
+            y2 = y2 * 10.0 ** ((self._goal_lufs - current) / 20.0)
+        bands = self._limiter_prepare(y2, p)
+        drive = LIMITER_START_DRIVE_DB if p.drive_db is None else p.drive_db
+        limited: np.ndarray = self._limit_oversampled(
+            bands, drive, p.ceil_db, p
+        )
+        reached = self._measure_lufs(limited)
+        if p.drive_db is None and reached is not None:
+            drive = float(
+                np.clip(
+                    drive + (self._goal_lufs - reached) / LIMITER_FIRST_SLOPE,
+                    0.0,
+                    p.max_drive_db,
+                )
+            )
+            limited = self._limit_oversampled(bands, drive, p.ceil_db, p)
+        return limited
+
+    def _goal_for_range(self, work: np.ndarray) -> float:
+        goal = self._goal_lufs
+        if self.keep_dynamics <= 0.0 or not self._source_range:
+            return goal
+        floor = KEEP_RANGE_SHARE * self.keep_dynamics * self._source_range
+        lowest = goal - MAX_GOAL_DROP_LU
+        for _ in range(RANGE_STEPS):
+            reached = self._loudness_range(
+                self._loudness_contour(self._limited_at_goal(work))
+            )
+            if reached is None or reached >= floor - RANGE_TOLERANCE_LU:
+                break
+            if self._goal_lufs <= lowest:
+                break
+            self._goal_lufs = max(lowest, self._goal_lufs - (floor - reached))
+        self._limiter_drive = LIMITER_START_DRIVE_DB
+        return self._goal_lufs
+
+    def _keep_contour(
+        self, y: np.ndarray, wanted_db: np.ndarray | None
+    ) -> np.ndarray:
+        if wanted_db is None or self.keep_dynamics <= 0.0:
+            return y
+        heard_db = self._loudness_contour(y)
+        if heard_db.shape != wanted_db.shape:
+            return y
+        active = (wanted_db > CONTOUR_SILENCE_LUFS) & (
+            heard_db > CONTOUR_SILENCE_LUFS
+        )
+        if np.count_nonzero(active) < 2:
+            return y
+        active &= wanted_db > wanted_db[active].max() - CONTOUR_GATE_LU
+        if np.count_nonzero(active) < 2:
+            return y
+
+        def level(db):
+            return 10.0 * np.log10(np.mean(10.0 ** (db[active] / 10.0)))
+
+        ride = (wanted_db - level(wanted_db)) - (heard_db - level(heard_db))
+        ride = np.where(active, ride, 0.0)
+        ride = self.keep_dynamics * np.clip(ride, -MAX_RIDE_DB, MAX_RIDE_DB)
+        ride = gaussian_filter1d(
+            ride, CONTOUR_SMOOTH_S / CONTOUR_HOP_S, mode="nearest"
+        )
+        if np.max(np.abs(ride)) < FINAL_MATCH_MIN_DB:
+            return y
+        hop = max(1, int(self.sr * CONTOUR_HOP_S))
+        at = np.arange(len(ride)) * hop
+        gain = 10.0 ** (np.interp(np.arange(y.shape[-1]), at, ride) / 20.0)
+        before = self._measure_lufs(y)
+        kept = y * gain
+        after = self._measure_lufs(kept)
+        if before is not None and after is not None:
+            kept *= 10.0 ** ((before - after) / 20.0)
+        result: np.ndarray = kept
+        return result
 
     def _balance_channels(self, y: np.ndarray) -> np.ndarray:
         if not self.balance_channels or y.ndim < 2 or y.shape[0] != 2:
@@ -2510,6 +2638,12 @@ class SmartMastering:
         work = self._balance_channels(work)
         self._goal_lufs = self._loudness_goal(self._measure_lufs(work))
         work = self._apply_lufs(work, self.work_lufs)
+        contour = (
+            self._loudness_contour(work) if self.keep_dynamics > 0.0 else None
+        )
+        self._source_range = (
+            None if contour is None else self._loudness_range(contour)
+        )
 
         if self.heal_strength > 0.0:
             progress.begin(STAGE_HEAL)
@@ -2570,6 +2704,8 @@ class SmartMastering:
         work = freq_cut(
             work, self.sr, low_cut=self.low_cut, high_cut=self.high_cut
         )
+        work = self._timed("dynamics", self._keep_contour, work, contour)
+        del contour
 
         pre_lufs = self._measure_lufs(work)
         rise_cap = self.work_lufs + self.pre_limiter_rise_lu

@@ -13,6 +13,8 @@ MINOR_STEPS = (0, 2, 3, 5, 7, 8, 10)
 HARMONIC_OFFSETS = (12, 19, 24)
 ONSET_WINDOW = 0.08
 OVERLAP_SHARE = 0.6
+BLEED_SHARE = 0.5
+BLEED_RATIO = 0.9
 
 PITCH_RANGES = {
     "bass": (24, 72),
@@ -617,6 +619,43 @@ def _copy_instrument(inst):
     return out
 
 
+def drop_stem_bleed(stems, share=BLEED_SHARE, ratio=BLEED_RATIO):
+    entries = sorted(
+        (
+            (note, index, inst)
+            for index, instruments in enumerate(stems)
+            for inst in instruments
+            if not inst.is_drum
+            for note in inst.notes
+        ),
+        key=lambda e: (e[0].pitch, e[0].start),
+    )
+    quiet = set()
+    for i, (note, stem, _) in enumerate(entries):
+        for other, other_stem, _ in entries[i + 1 :]:
+            if other.pitch != note.pitch or other.start >= note.end:
+                break
+            if other_stem == stem:
+                continue
+            loud, soft = sorted(
+                (note, other),
+                key=lambda n: (n.velocity, n.end - n.start),
+                reverse=True,
+            )
+            overlap = min(note.end, other.end) - other.start
+            if (
+                overlap >= share * (soft.end - soft.start)
+                and soft.velocity <= ratio * loud.velocity
+            ):
+                quiet.add(id(soft))
+    if not quiet:
+        return 0
+    for _, _, inst in entries:
+        if any(id(n) in quiet for n in inst.notes):
+            inst.notes = [n for n in inst.notes if id(n) not in quiet]
+    return len(quiet)
+
+
 def merge_cross_track_handoffs(instruments, gap=0.04, max_piece=0.6):
     melodic = [inst for inst in instruments if not inst.is_drum]
     by_pitch = {}
@@ -678,6 +717,17 @@ RING_DROP_DB = 9.0
 RING_MAX_EXTRA_S = 2.0
 RING_MIN_EXTRA_S = 0.05
 RING_GAP_S = 0.02
+MODEL_LOWEST_PITCH = 21
+FRAGMENT_GAP_S = 0.05
+FRAGMENT_ATTACK_WINDOW_S = 0.035
+FRAGMENT_ONSET_WINDOW_S = 0.05
+FRAGMENT_ATTACK_RATIO = 3.0
+BASS_FRAGMENT_ATTACK_RATIO = 4.0
+OCTAVE_RESTORE_ACTIVATION = 0.25
+OCTAVE_RESTORE_CHORD_S = 0.05
+OCTAVE_RESTORE_TRIM_S = 0.05
+OCTAVE_RESTORE_SHARE = 0.5
+OCTAVE_RESTORE_VELOCITY = 0.85
 
 
 def pitch_band_level(audio, sample_rate):
@@ -740,6 +790,125 @@ def adopt_heard_notes(midi, variants, level, frames_per_second):
     pitched[0].notes.extend(adopted)
     pitched[0].notes.sort(key=lambda n: (n.start, n.pitch))
     return len(adopted)
+
+
+def _struck_at(seconds, attack_times, attack_strength, onsets, ratio):
+    lo = np.searchsorted(attack_times, seconds - FRAGMENT_ATTACK_WINDOW_S)
+    hi = np.searchsorted(
+        attack_times, seconds + FRAGMENT_ATTACK_WINDOW_S, side="right"
+    )
+    if hi > lo and float(attack_strength[lo:hi].max()) >= ratio:
+        return True
+    index = np.searchsorted(onsets, seconds - FRAGMENT_ONSET_WINDOW_S)
+    return bool(
+        index < len(onsets)
+        and onsets[index] <= seconds + FRAGMENT_ONSET_WINDOW_S
+    )
+
+
+def join_unstruck_fragments(
+    inst,
+    attack_times,
+    attack_strength,
+    onsets=(),
+    ratio=FRAGMENT_ATTACK_RATIO,
+    gap=FRAGMENT_GAP_S,
+):
+    if inst.is_drum or len(inst.notes) < 2:
+        return 0
+    attack_times = np.asarray(attack_times, dtype=float)
+    attack_strength = np.asarray(attack_strength, dtype=float)
+    onsets = np.sort(np.asarray(onsets, dtype=float))
+    notes = sorted(inst.notes, key=lambda n: (n.pitch, n.start))
+    kept = [notes[0]]
+    joins = 0
+    for note in notes[1:]:
+        last = kept[-1]
+        if (
+            note.pitch == last.pitch
+            and -gap <= note.start - last.end <= gap
+            and not _struck_at(
+                note.start, attack_times, attack_strength, onsets, ratio
+            )
+        ):
+            last.end = max(last.end, note.end)
+            last.velocity = max(last.velocity, note.velocity)
+            joins += 1
+            continue
+        kept.append(note)
+    inst.notes = sorted(kept, key=lambda n: (n.start, n.pitch))
+    return joins
+
+
+def model_note_activation(model_output):
+    if not isinstance(model_output, dict) or model_output.get("note") is None:
+        return None
+    activation = np.asarray(model_output["note"], dtype=float)
+    if activation.ndim != 2 or activation.shape[0] == 0:
+        return None
+    from basic_pitch.note_creation import model_frames_to_time
+
+    return activation, np.asarray(model_frames_to_time(activation.shape[0]))
+
+
+def _struck_with_others(note, starts, ordered):
+    lo = np.searchsorted(starts, note.start - OCTAVE_RESTORE_CHORD_S, "left")
+    hi = np.searchsorted(starts, note.start + OCTAVE_RESTORE_CHORD_S, "right")
+    return any(
+        other is not note and other.pitch != note.pitch
+        for other in ordered[lo:hi]
+    )
+
+
+def _shares_time(note, other):
+    shared = min(note.end, other.end) - max(note.start, other.start)
+    return shared > OCTAVE_RESTORE_SHARE * (note.end - note.start)
+
+
+def _median_activation(note, row, activation, frame_times):
+    first = int(
+        np.searchsorted(frame_times, note.start + OCTAVE_RESTORE_TRIM_S)
+    )
+    last = int(np.searchsorted(frame_times, note.end - OCTAVE_RESTORE_TRIM_S))
+    span = activation[first : max(first + 1, last), row]
+    return float(np.median(span)) if span.size else 0.0
+
+
+def restore_octave_doublings(
+    midi, activation, frame_times, threshold=OCTAVE_RESTORE_ACTIVATION
+):
+    restored = 0
+    for inst in midi.instruments:
+        if inst.is_drum or not inst.notes:
+            continue
+        ordered = sorted(inst.notes, key=lambda n: n.start)
+        starts = np.array([n.start for n in ordered])
+        by_pitch = _by_pitch(ordered)
+        added = []
+        for note in ordered:
+            upper = note.pitch + 12
+            row = upper - MODEL_LOWEST_PITCH
+            if not 0 <= row < activation.shape[1]:
+                continue
+            if any(_shares_time(note, o) for o in by_pitch.get(upper, ())):
+                continue
+            if not _struck_with_others(note, starts, ordered):
+                continue
+            if (
+                _median_activation(note, row, activation, frame_times)
+                < threshold
+            ):
+                continue
+            velocity = round(note.velocity * OCTAVE_RESTORE_VELOCITY)
+            copy = pretty_midi.Note(
+                max(1, velocity), upper, note.start, note.end
+            )
+            added.append(copy)
+            by_pitch.setdefault(upper, []).append(copy)
+        inst.notes.extend(added)
+        inst.notes.sort(key=lambda n: (n.start, n.pitch))
+        restored += len(added)
+    return restored
 
 
 def _ring_end(note, row, limit, frames_per_second):

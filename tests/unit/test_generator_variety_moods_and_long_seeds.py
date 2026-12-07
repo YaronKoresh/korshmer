@@ -307,6 +307,7 @@ def test_every_style_draws_on_many_chord_progressions_and_grooves(style):
 def test_a_song_of_any_seed_is_still_built_from_a_repeated_hook(style):
     repeated = 0
     varied = 0
+    tops = []
     for seed in VARIETY_SEEDS:
         song = _song(style, seed)
         rhythms = Counter(
@@ -314,10 +315,12 @@ def test_a_song_of_any_seed_is_still_built_from_a_repeated_hook(style):
         )
         top = rhythms.most_common(1)[0][1] / sum(rhythms.values())
         assert len(rhythms) >= 2
-        repeated += top >= 0.25
+        repeated += top >= 0.15
         varied += len(rhythms) >= 3
+        tops.append(top)
     assert repeated >= 0.9 * len(VARIETY_SEEDS)
     assert varied >= 0.9 * len(VARIETY_SEEDS)
+    assert statistics.median(tops) <= 0.4
 
 
 @pytest.mark.parametrize("style", ["Pop", "Rock", "Hip-Hop"])
@@ -495,7 +498,8 @@ def test_auto_mood_plays_a_major_key_brighter_and_louder_than_a_minor_key():
             for seed in MOOD_SEEDS
         )
 
-    assert loudness("Major") >= loudness("Minor") + 6
+    margin = MOOD_MARGINS["lead loudness"]
+    assert loudness("Major") >= loudness("Minor") + margin
 
 
 @pytest.mark.parametrize("style", SONG_STYLES)
