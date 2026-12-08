@@ -5,12 +5,14 @@ from pathlib import Path
 
 from korshmer.constants import PRESETS_FILE
 
-DEFAULT_SEPARATION = "Balanced"
+DEFAULT_SEPARATION = "Best"
+DEFAULT_SKIP_NON_MUSIC = False
+DEFAULT_WAV32 = True
 DEFAULT_PRESET = {
     "octave": "Original",
     "root": "Auto",
     "scale": "Auto (Detect)",
-    "grid": "1/8",
+    "grid": "1/16",
     "quantize": 100,
     "swing": 0,
     "vel_mode": "Original",
@@ -19,7 +21,7 @@ DEFAULT_PRESET = {
     "export": "Separate",
     "cc": True,
     "gm": True,
-    "wav32": False,
+    "wav32": DEFAULT_WAV32,
 }
 
 

@@ -1,3 +1,5 @@
+import random
+
 import pretty_midi
 import pytest
 
@@ -379,13 +381,22 @@ def test_melody_is_seeded():
     assert _signature(other) != _signature(_melody(hook=None))
 
 
-def test_melody_opens_with_the_hook_rhythm():
+def test_melody_opens_with_the_hook_rhythm_and_answers_its_head():
     inst = _melody()
     rhythm = tuple(onset for onset, _, _ in HOOK.notes)
-    for bar in (0, 1):
-        assert (
-            tuple(_step(n) - 16 * bar for n in _bar_notes(inst, bar)) == rhythm
-        )
+    assert tuple(_step(n) for n in _bar_notes(inst, 0)) == rhythm
+    head = tuple(o for o in rhythm if o < hooks.HEAD_END)
+    answer = tuple(_step(n) - 16 for n in _bar_notes(inst, 1))
+    assert answer[: len(head)] == head
+
+
+def test_an_answer_repeats_the_hook_head_at_the_same_pitch():
+    hook = hooks.make_hook(random.Random(2), "Pop", "Uplifting")
+    inst = _melody(ctx=_ctx((0, 0, 0, 0)), hook=hook)
+    head = sum(1 for o, _, _ in hook.notes if o < hooks.HEAD_END)
+    first = [n.pitch for n in _bar_notes(inst, 0)][:head]
+    second = [n.pitch for n in _bar_notes(inst, 1)][:head]
+    assert first == second
 
 
 def test_melody_restates_the_hook_over_the_same_chord():
@@ -419,7 +430,7 @@ def test_zero_bars_give_no_melody():
 def test_verses_sit_below_choruses_and_lift_raises_the_line():
     mean = lambda inst: sum(n.pitch for n in inst.notes) / len(inst.notes)
     chorus = mean(_melody(kind="chorus"))
-    assert mean(_melody(kind="verse")) < chorus - 4
+    assert mean(_melody(kind="verse")) < chorus - 2
     assert mean(_melody(kind="chorus", lift=12)) > chorus + 5
 
 

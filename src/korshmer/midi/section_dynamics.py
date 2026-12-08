@@ -139,8 +139,10 @@ def apply_section_dynamics(
     min_velocity=1,
     reference_db=None,
     max_stem_drop_db=MAX_STEM_DROP_DB,
+    floor_velocity=0,
 ):
     validate_effect_number(amount, "Dynamics amount", 0, 2)
+    validate_effect_number(floor_velocity, "Audible velocity", 0, 127)
     validate_effect_number(max_stem_drop_db, "Stem drop", 0, 60)
     validate_effect_number(max_drop_db, "Dynamics range", 0, 60)
     if reference_db is not None:
@@ -166,7 +168,9 @@ def apply_section_dynamics(
     changed = 0
     for note, offset in zip(notes, offsets, strict=True):
         offset = min(0.0, offset + lift) * amount
-        velocity = note.velocity * 10 ** (offset / DB_PER_VELOCITY_DECADE)
+        gain = 10 ** (offset / DB_PER_VELOCITY_DECADE)
+        floor = min(float(floor_velocity), float(note.velocity))
+        velocity = floor + (note.velocity - floor) * gain
         velocity = int(np.clip(round(velocity), min_velocity, 127))
         if velocity != note.velocity:
             note.velocity = velocity

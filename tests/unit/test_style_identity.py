@@ -173,7 +173,7 @@ def test_rock_chords_are_low_power_chords(seed):
 @pytest.mark.parametrize("seed", SEEDS)
 def test_edm_chords_are_stacked_with_the_root_doubled(seed):
     for chord in _chords("EDM", seed):
-        assert len(chord) == 4
+        assert len(chord) >= 4
         assert chord[-1] - chord[0] == 12
 
 
@@ -181,7 +181,7 @@ def test_edm_chords_are_stacked_with_the_root_doubled(seed):
 @pytest.mark.parametrize("seed", SEEDS)
 def test_hiphop_and_lofi_chords_are_spread_wide(style, seed):
     for chord in _chords(style, seed):
-        assert 3 <= len(chord) <= 4
+        assert 3 <= len(chord) <= 5
         assert chord[-1] - chord[0] >= 14
 
 

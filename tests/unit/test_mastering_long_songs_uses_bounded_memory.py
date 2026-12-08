@@ -6,6 +6,7 @@ from scipy.signal import butter, sosfiltfilt
 
 from korshmer.audio_processing import smart_mastering
 from korshmer.audio_processing.smart_mastering import (
+    LimiterParams,
     SmartMastering,
     SmartMasteringConfig,
 )
@@ -35,6 +36,7 @@ ORIGINAL_RIGHT = (
 )
 ORIGINAL_LOUDNESS = 0.26200384870662435
 ORIGINAL_PEAK = 0.932660737567974
+ORIGINAL_CEILING_DB = -0.3
 
 
 def _song(seconds=24):
@@ -64,7 +66,10 @@ def _song(seconds=24):
 def mastered():
     song = _song()
     tracemalloc.start()
-    result, rate = SmartMastering(SmartMasteringConfig()).process(song, RATE)
+    config = SmartMasteringConfig(
+        limiter=LimiterParams(ceil_db=ORIGINAL_CEILING_DB)
+    )
+    result, rate = SmartMastering(config).process(song, RATE)
     _current, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     return song, result, rate, peak

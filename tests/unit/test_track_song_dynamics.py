@@ -23,6 +23,11 @@ STEMS = {
 SOFT_STEM = 10 ** (-MAX_STEM_DROP_DB / DB_PER_VELOCITY_DECADE)
 
 
+def _softer(velocity):
+    floor = track_processor.AUDIBLE_VELOCITY
+    return floor + (velocity - floor) * SOFT_STEM
+
+
 def _tone(level_db, frequency):
     t = np.arange(int(SECONDS * SR)) / SR
     wave = np.sin(2 * np.pi * frequency * t) * 10 ** (level_db / 20)
@@ -96,7 +101,8 @@ def test_backing_stem_is_exported_softer_than_the_dominant_stem(
 ):
     means = _convert(tmp_path, monkeypatch)
     assert means["bass"] > 75
-    assert means["other"] == pytest.approx(means["bass"] * SOFT_STEM, rel=0.15)
+    assert means["other"] == pytest.approx(_softer(means["bass"]), rel=0.05)
+    assert means["other"] < means["bass"] - 5
 
 
 def test_fixed_velocity_mode_still_exports_one_level(tmp_path, monkeypatch):
@@ -137,7 +143,8 @@ def test_vocals_use_the_vocal_voice_and_follow_the_song_level(
         track_processor, "DATA_DIR", str(tmp_path / "data"), raising=True
     )
     means = _convert(tmp_path, monkeypatch)
-    assert means["vocals"] == pytest.approx(means["bass"] * SOFT_STEM, rel=0.15)
+    assert means["vocals"] == pytest.approx(_softer(means["bass"]), rel=0.05)
+    assert means["vocals"] < means["bass"] - 5
     folder = next((tmp_path / "data" / "song").iterdir()) / "MIDI"
     voice = pretty_midi.PrettyMIDI(str(folder / "vocals.mid")).instruments
     assert [(i.name, i.program) for i in voice] == [

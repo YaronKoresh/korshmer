@@ -19,18 +19,22 @@ VARIATIONS = ("tail_up", "tail_down", "split", "push", "gap")
 SHAPE_WEIGHT = 1.5
 BROKEN_HOOK = 100.0
 PEDAL_SHARE = 0.5
+INVENT_SHARE = 0.5
+ANSWER_ENDS = (0, 2, -3)
+ANSWER_END_WEIGHT = 2.0
+ANSWER_TURN_WEIGHT = 0.8
 
 PHRASES = {
     "chorus": (
-        ("hook", "hook", "vary", "half"),
-        ("hook", "hook", "lift", "close"),
+        ("hook", "answer", "vary", "half"),
+        ("hook", "answer", "lift", "close"),
     ),
     "verse": (
-        ("skeleton", "skeleton", "vary", "half"),
-        ("skeleton", "skeleton", "hook", "half"),
+        ("hook", "answer", "vary", "half"),
+        ("hook", "answer", "skeleton", "half"),
     ),
     "intro": (
-        ("hook", "hook", "skeleton", "half"),
+        ("hook", "answer", "skeleton", "half"),
         ("hook", "hook", "vary", "half"),
     ),
     "outro": (
@@ -47,31 +51,31 @@ PHRASE_CHOICES = {
     "chorus": (
         PHRASES["chorus"],
         (
-            ("hook", "hook", "lift", "half"),
-            ("hook", "hook", "vary", "close"),
+            ("hook", "answer", "lift", "half"),
+            ("hook", "answer", "hook", "close"),
         ),
         (
-            ("hook", "hook", "lift", "half"),
-            ("hook", "hook", "inv", "close"),
+            ("hook", "hook", "answer", "half"),
+            ("hook", "hook", "lift", "close"),
         ),
         (
-            ("hook", "hook", "vary", "half"),
-            ("hook", "hook", "inv", "close"),
+            ("hook", "answer", "vary", "half"),
+            ("hook", "answer", "inv", "close"),
         ),
     ),
     "verse": (
         PHRASES["verse"],
         (
-            ("skeleton", "skeleton", "hook", "half"),
-            ("skeleton", "skeleton", "vary", "half"),
+            ("hook", "answer", "skeleton", "half"),
+            ("hook", "answer", "vary", "half"),
         ),
         (
-            ("skeleton", "hook", "skeleton", "half"),
-            ("skeleton", "hook", "vary", "half"),
+            ("hook", "hook", "answer", "half"),
+            ("hook", "answer", "skeleton", "half"),
         ),
         (
-            ("skeleton", "skeleton", "hook", "half"),
-            ("skeleton", "skeleton", "hook", "half"),
+            ("skeleton", "answer", "hook", "half"),
+            ("hook", "answer", "vary", "half"),
         ),
     ),
     "intro": (
@@ -105,7 +109,7 @@ PHRASE_CHOICES = {
     ),
 }
 PHRASE_BARS = 4
-FIXED_ROLES = ("hook", "lift", "inv", "skeleton", "aug")
+FIXED_ROLES = ("hook", "answer", "lift", "inv", "skeleton", "aug")
 TAIL_TURNS = ("invert", "step")
 TAIL_TURN_COUNT = 1
 TAIL_TRIES = 24
@@ -117,6 +121,7 @@ class Hook:
     notes: tuple
     gate: float
     register: int
+    answer: tuple = ()
 
 
 def strong(onset, length):
@@ -191,13 +196,38 @@ def fit_density(rng, rhythm, density, spec, sustain=True):
     return tuple(tuple(note) for note in notes)
 
 
-def _draw(rng, rhythm, spec, mood=None):
+def invent_rhythm(rng, spec):
+    first, second = rng.choice(spec.rhythms), rng.choice(spec.rhythms)
+    head = [
+        (onset, min(length, HEAD_END - onset))
+        for onset, length in first
+        if onset < HEAD_END
+    ]
+    tail = [note for note in second if note[0] >= HEAD_END]
+    joined = tuple(head + tail)
+    if not head or not MIN_NOTES <= len(joined) <= MAX_NOTES:
+        return first
+    return joined
+
+
+def _pick_rhythm(rng, spec, avoid=()):
+    for _ in range(len(spec.rhythms) + 1):
+        if rng.random() < INVENT_SHARE:
+            rhythm = invent_rhythm(rng, spec)
+        else:
+            rhythm = rng.choice(spec.rhythms)
+        if rhythm not in avoid:
+            return rhythm
+    return rhythm
+
+
+def _draw(rng, rhythm, spec, mood=None, start=None):
     mood = mood or moods.mood_for(None)
     repeat = max(0.0, min(0.6, spec.repeat + mood.repeat))
     steps = []
-    current = 0
+    current = 0 if start is None else start
     for index, (onset, length) in enumerate(rhythm):
-        if index == 0:
+        if index == 0 and start is None:
             current = rng.choice((0, 0, 2, 4))
         else:
             roll = rng.random()
@@ -295,15 +325,18 @@ def score_hook(rhythm, steps, spec, mood):
     return score
 
 
-def make_hook(rng, style="Pop", mood="Uplifting"):
+def make_hook(rng, style="Pop", mood="Uplifting", avoid=None):
     spec = genre_feel.feel_for(style).hook
     mood = mood if mood in MOOD_NOTES else moods.DEFAULT_MOOD
     feel = moods.mood_for(mood)
     shape = rng.choice(feel.shapes)
+    taken = () if avoid is None else (tuple((o, l) for o, l, _ in avoid.notes),)
     best, best_score = None, None
     for _ in range(CANDIDATES):
-        rhythm = _shift_rhythm(rng, rng.choice(spec.rhythms), spec.shift)
+        rhythm = _shift_rhythm(rng, _pick_rhythm(rng, spec), spec.shift)
         rhythm = fit_density(rng, rhythm, feel.density, spec, feel.sustain)
+        if rhythm in taken:
+            continue
         steps = _draw(rng, rhythm, spec, feel)
         score = score_hook(rhythm, steps, spec, mood) + rng.random() * 0.4
         score += SHAPE_WEIGHT * shape_fit(shape, steps)
@@ -316,7 +349,57 @@ def make_hook(rng, style="Pop", mood="Uplifting"):
         (onset, length, step)
         for (onset, length), step in zip(rhythm, steps, strict=True)
     )
-    return Hook(notes, spec.gate, spec.register)
+    answer = make_answer(rng, notes, spec, mood)
+    return Hook(notes, spec.gate, spec.register, answer)
+
+
+def _answer_tail(rng, notes, spec):
+    head = [(o, l) for o, l, _ in notes if o < HEAD_END]
+    own = tuple((o, l) for o, l, _ in notes if o >= HEAD_END)
+    tails = [
+        tail
+        for rhythm in spec.rhythms
+        for tail in [tuple(n for n in rhythm if n[0] >= HEAD_END)]
+        if tail and tail != own and MIN_NOTES <= len(head) + len(tail)
+    ]
+    return head, (rng.choice(tails) if tails else own)
+
+
+def make_answer(rng, notes, spec, mood):
+    if len(notes) < 2:
+        return ()
+    feel = moods.mood_for(mood)
+    head, _ = _answer_tail(rng, notes, spec)
+    if not head:
+        return ()
+    hook_end = notes[-1][2]
+    best, best_score = None, None
+    for _ in range(CANDIDATES // 2):
+        _, tail = _answer_tail(rng, notes, spec)
+        tail = list(tail)
+        kept = [list(n) for n in notes if n[0] < HEAD_END]
+        last = kept[-1]
+        last[1] = min(last[1], tail[0][0] - last[0])
+        steps = _draw(rng, tail, spec, feel, start=kept[-1][2])
+        steps[-1] = min(ANSWER_ENDS, key=lambda c: (abs(c - steps[-1]), c))
+        whole = [n[2] for n in kept] + steps
+        score = score_hook(
+            [(o, l) for o, l, _ in kept] + tail, whole, spec, mood
+        )
+        score += ANSWER_END_WEIGHT * (steps[-1] == ANSWER_ENDS[0])
+        if (steps[-1] - kept[-1][2]) * (hook_end - kept[-1][2]) < 0:
+            score += ANSWER_TURN_WEIGHT
+        score += rng.random() * 0.4
+        if not sticks(whole, spec):
+            score -= BROKEN_HOOK
+        if best_score is None or score > best_score:
+            best = [tuple(n) for n in kept] + [
+                (o, l, step) for (o, l), step in zip(tail, steps, strict=True)
+            ]
+            best_score = score
+    if best is None or best == list(notes):
+        return ()
+    return tuple(best)
 
 
 def _tail_start(notes):
@@ -353,8 +436,12 @@ def vary_hook(rng, hook, style="Pop"):
                 note[2] = min(CHORD_STEPS, key=lambda c: abs(c - note[2]))
         steps = [note[2] for note in notes]
         if notes != original and sticks(steps, spec):
+            turned = tuple(tuple(note) for note in notes)
             return Hook(
-                tuple(tuple(note) for note in notes), hook.gate, hook.register
+                turned,
+                hook.gate,
+                hook.register,
+                make_answer(rng, turned, spec, moods.DEFAULT_MOOD),
             )
     return hook
 
@@ -426,6 +513,8 @@ def plan_bar(hook, role, rng):
     notes = list(hook.notes)
     if role == "hook":
         return notes
+    if role == "answer":
+        return list(hook.answer) or _vary(rng, notes)
     if role == "vary":
         return _vary(rng, notes)
     if role == "lift":

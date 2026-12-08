@@ -144,10 +144,12 @@ AUTO_STYLE_CENTRES = {
 AUTO_MINOR_STYLES = frozenset({"Lo-Fi", "Hip-Hop", "Phonk"})
 AUTO_MAJOR_STYLES = frozenset({"Jazz", "Pop", "Rock"})
 AUTO_SYNTH_STYLES = frozenset({"EDM", "Phonk"})
+AUTO_BORROWING_STYLES = frozenset({"Rock", "Phonk"})
 AUTO_TEMPO_WIDTH = 24.0
 AUTO_MODE_MISMATCH = 0.5
 AUTO_BLEND_KEEP = 0.45
 AUTO_BLEND_PARTNERS = 2
+AUTO_USUAL_WEIGHT = 2.0
 AUTO_MOOD_SLOW = 90.0
 AUTO_MOOD_FAST = 124.0
 AUTO_MOODS = {
@@ -224,6 +226,7 @@ HARMONY_DRAWS = 2
 FEEL_DRAWS = 2
 SONG_FILLS = 2
 ANCHOR_KINDS = ("verse", "chorus")
+OWN_HOOK_KINDS = {"verse": "verse", "bridge": "bridge", "break": "bridge"}
 LAYER_QUIET_SECTIONS = ("Intro", "Outro")
 LAYER_COLOUR_ROLES = ("arp", "pluck", "counter")
 LAYER_MOOD_SHARE = 0.5
@@ -500,11 +503,30 @@ def blend_partners(lead, bpm, scale, existing=None):
     ]
 
 
-def resolve_style(style, bpm, scale, existing=None):
+def draw_lead_style(rng, bpm, scale):
+    usual = _tempo_style(bpm, scale)
+    clash = AUTO_MAJOR_STYLES if _is_minor_like(scale) else AUTO_MINOR_STYLES
+    clash = clash | AUTO_BORROWING_STYLES
+    fits = {s: style_fit(s, bpm, scale) for s in AUTO_STYLE_CENTRES}
+    best = max(fits.values())
+    ranked = sorted(
+        s
+        for s in fits
+        if s == usual or (s not in clash and fits[s] >= AUTO_BLEND_KEEP * best)
+    )
+    weights = [
+        fits[s] * (AUTO_USUAL_WEIGHT if s == usual else 1.0) for s in ranked
+    ]
+    return rng.choices(ranked, weights=weights)[0]
+
+
+def resolve_style(style, bpm, scale, existing=None, rng=None):
     if style != AUTO_STYLE:
         return style
     if existing is not None:
         lead = song_style(existing, bpm, scale)
+    elif rng is not None:
+        lead = draw_lead_style(rng, bpm, scale)
     else:
         lead = _tempo_style(bpm, scale)
     return genres.blend_name(
@@ -1347,13 +1369,17 @@ def compose(options, existing=None):
     root_idx = validate_options(options)
     bpm = validate_bpm(options.bpm)
     layering = options.mode == "Layer over editor"
-    style = resolve_style(
-        options.style, bpm, options.scale, existing if layering else None
-    )
-    song_gains = None
     seed = seeds.seed_number(options.seed)
     if seed is None:
         seed = seeds.fresh_seed()
+    style = resolve_style(
+        options.style,
+        bpm,
+        options.scale,
+        existing if layering else None,
+        rng=random.Random(f"style:{seed}"),
+    )
+    song_gains = None
     rng = random.Random(seed)
     song = random.Random(rng.getrandbits(64))
     style = genres.flavored(style, random.Random(f"flavor:{seed}"))
@@ -1479,6 +1505,7 @@ def compose(options, existing=None):
         random.Random(rng.randrange(1 << 30)), style, base_mood
     )
     act_hooks = {0: hook}
+    own_hooks = {}
     bass_rhythm = {}
     used_bass = []
     used_hits = []
@@ -1559,6 +1586,23 @@ def compose(options, existing=None):
                 random.Random(f"hook:{seed}:{act}"), hook, style
             )
         act_hook = act_hooks[act]
+        melodic_kind = "chorus" if section.name == "Loop" else kind
+        own = OWN_HOOK_KINDS.get(melodic_kind)
+        if own and (own, act) not in own_hooks:
+            if (own, 0) not in own_hooks:
+                own_hooks[(own, 0)] = hooks.make_hook(
+                    random.Random(f"{own}:{seed}"), style, base_mood, hook
+                )
+            own_hooks[(own, act)] = (
+                hooks.vary_hook(
+                    random.Random(f"{own}:{seed}:{act}"),
+                    own_hooks[(own, 0)],
+                    style,
+                )
+                if act
+                else own_hooks[(own, 0)]
+            )
+        lead_hook = own_hooks[(own, act)] if own else act_hook
         colours = (
             {}
             if layering or texture_on
@@ -1676,8 +1720,8 @@ def compose(options, existing=None):
             "turn": register_turn,
             "register_mood": base_mood,
             "phrases": phrases,
-            "hook": act_hook,
-            "kind": "chorus" if section.name == "Loop" else kind,
+            "hook": lead_hook,
+            "kind": melodic_kind,
             "final": closing,
             "style": style,
             "seed": melody_seed[(kind, act)] + retold,
@@ -1791,6 +1835,7 @@ def compose(options, existing=None):
                         ),
                         seventh=state["seventh"] and kind != "break",
                         power=feel.power_chords,
+                        colour_key=f"{seed}:{act}",
                         octave=ACT_CHORD_OCTAVES[
                             (act + variant + chord_spin)
                             % len(ACT_CHORD_OCTAVES)
@@ -1808,6 +1853,8 @@ def compose(options, existing=None):
                         ]
                         if layering
                         else state["pads"][occurrence % SONG_FILLS],
+                        colours=feel.colours,
+                        colour_key=f"{seed}:{act}",
                         **kw,
                     )
                 elif role == "arp":

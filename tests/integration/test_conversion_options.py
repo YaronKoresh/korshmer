@@ -63,13 +63,13 @@ def _convert(window, monkeypatch):
     return _FakeWorker.created[0].params
 
 
-def test_the_conversion_defaults_skip_non_music_and_use_balanced(
+def test_the_conversion_defaults_keep_everything_and_use_best(
     window, monkeypatch
 ):
     params = _convert(window, monkeypatch)
 
-    assert params["music_options"].enabled is True
-    assert params["separation_options"].quality == "balanced"
+    assert params["music_options"].enabled is False
+    assert params["separation_options"].quality == "best"
     assert [
         window.combo_separation.itemText(i)
         for i in range(window.combo_separation.count())
@@ -79,12 +79,12 @@ def test_the_conversion_defaults_skip_non_music_and_use_balanced(
 def test_the_conversion_follows_the_music_and_separation_widgets(
     window, monkeypatch
 ):
-    window.chk_music_only.setChecked(False)
+    window.chk_music_only.setChecked(True)
     window.combo_separation.setCurrentText("Balanced")
 
     params = _convert(window, monkeypatch)
 
-    assert params["music_options"].enabled is False
+    assert params["music_options"].enabled is True
     assert params["separation_options"].quality == "balanced"
 
 

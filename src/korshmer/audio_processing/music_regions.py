@@ -976,14 +976,27 @@ def _cut_spans(timeline, rate, total):
     return spans
 
 
+def closed_timeline(regions):
+    cursor = 0.0
+    timeline = []
+    for begin, end in regions:
+        timeline.append((float(begin), float(end), cursor))
+        cursor += float(end) - float(begin)
+    return timeline
+
+
 def cut_outside_regions(
-    src: str, dst: str, timeline, fade_s: float = 0.05
+    src: str,
+    dst: str,
+    timeline,
+    fade_s: float = 0.05,
+    subtype: str = "FLOAT",
 ) -> str:
     validate_effect_number(fade_s, "Fade length", 0, 5)
     try:
         reader = sf.SoundFile(src)
     except RuntimeError:
-        return _cut_decoded(src, dst, timeline, fade_s)
+        return _cut_decoded(src, dst, timeline, fade_s, subtype)
     with reader:
         rate = reader.samplerate
         fade = round(fade_s * rate)
@@ -993,7 +1006,7 @@ def cut_outside_regions(
             "w",
             samplerate=rate,
             channels=reader.channels,
-            subtype="FLOAT",
+            subtype=subtype,
             format="WAV",
         ) as writer:
             written = 0
@@ -1023,7 +1036,7 @@ def cut_outside_regions(
     return dst
 
 
-def _cut_decoded(src, dst: str, timeline, fade_s) -> str:
+def _cut_decoded(src, dst: str, timeline, fade_s, subtype="FLOAT") -> str:
     import librosa
 
     data, rate = librosa.load(src, sr=None, mono=False)
@@ -1043,5 +1056,5 @@ def _cut_decoded(src, dst: str, timeline, fade_s) -> str:
         written += len(part)
     if not pieces:
         pieces = [np.zeros((0, block.shape[1]), np.float32)]
-    sf.write(dst, np.concatenate(pieces), rate, subtype="FLOAT", format="WAV")
+    sf.write(dst, np.concatenate(pieces), rate, subtype=subtype, format="WAV")
     return dst

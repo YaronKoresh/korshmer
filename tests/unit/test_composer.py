@@ -161,6 +161,7 @@ def test_same_seed_gives_the_same_song():
     ]
 
 
+@pytest.mark.usefixtures("usual_auto_style")
 def test_sections_get_their_own_character():
     quiet_breaks = 0
     for seed in range(1, 41):
@@ -537,6 +538,7 @@ def test_tracks_hold_one_track_per_instrument(batches):
     assert len(c.tracks) <= len({_instrument_key(i) for i in c.instruments})
 
 
+@pytest.mark.usefixtures("usual_auto_style")
 def test_a_full_texture_collapses_into_a_handful_of_tracks():
     c = compose(_opts(texture_batches=MAX_TEXTURE_BATCHES, minutes=3))
     assert len(c.instruments) >= MAX_TEXTURE_BATCHES * TRACKS_PER_ACTIVATION
@@ -585,6 +587,26 @@ def test_the_generated_parts_are_not_touched_by_the_layout():
     assert all(t.notes for t in c.tracks)
 
 
+def test_verses_and_bridges_sing_their_own_tune(monkeypatch):
+    from korshmer.midi_generation import engine
+
+    told = {}
+    real = engine.generate_melody
+
+    def spy(ctx, *args, **kwargs):
+        told.setdefault(kwargs.get("kind"), kwargs.get("hook"))
+        return real(ctx, *args, **kwargs)
+
+    monkeypatch.setattr(engine, "generate_melody", spy)
+    c = compose(
+        _opts(minutes=4, seed=4, style="Pop", structure="Verse / Chorus")
+    )
+    rhythm = lambda hook: [note[:2] for note in hook.notes]
+    assert told["chorus"] == c.hook
+    assert rhythm(told["verse"]) != rhythm(c.hook)
+    assert told["verse"].answer
+
+
 def test_each_act_tells_its_own_turn_of_the_one_hook(monkeypatch):
     from korshmer.midi_generation import composer, engine
 
@@ -592,7 +614,8 @@ def test_each_act_tells_its_own_turn_of_the_one_hook(monkeypatch):
     real = engine.generate_melody
 
     def spy(ctx, *args, **kwargs):
-        told.append(kwargs.get("hook"))
+        if kwargs.get("kind") == "chorus":
+            told.append(kwargs.get("hook"))
         return real(ctx, *args, **kwargs)
 
     monkeypatch.setattr(engine, "generate_melody", spy)

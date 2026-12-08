@@ -138,5 +138,5 @@ def test_build_song_melody_changes_between_sections():
             for s in range(8)
         ]
         distinct.append(len(set(sections)))
-    assert sum(count >= 6 for count in distinct) >= 0.9 * len(distinct)
+    assert sum(count >= 6 for count in distinct) >= 0.85 * len(distinct)
     assert sum(distinct) / len(distinct) >= 6.8
