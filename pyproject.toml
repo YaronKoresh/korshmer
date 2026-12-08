@@ -94,6 +94,7 @@ test = [
 lint = [
     "ruff",
     "mypy>=1.0",
+    "numpy==2.2.6",
     "vulture>=2.10",
     "poethepoet",
     "pre-commit"
