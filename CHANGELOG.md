@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Dependencies allow newer releases and require librosa 0.10 or later.
 - Audio to MIDI keeps every part, separates at Best and saves 32-bit stems by default.
 - Audio to MIDI folds songs to mono before separation for cleaner notes.
 - Audio to MIDI quantizes to sixteenth notes by default.
