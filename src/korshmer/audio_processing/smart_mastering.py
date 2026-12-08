@@ -2533,7 +2533,8 @@ class SmartMastering:
             np.clip(left - right, -self.max_balance_db, self.max_balance_db)
         )
         gains = 10.0 ** (np.array([-diff, diff]) / 40.0)
-        return y * gains[:, None]
+        balanced: np.ndarray = y * gains[:, None]
+        return balanced
 
     def _apply_lufs(self, y: np.ndarray, target_lufs: float) -> np.ndarray:
         current = self._measure_lufs(y)

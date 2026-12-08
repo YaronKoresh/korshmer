@@ -80,7 +80,8 @@ class CrossfadeMixer:
         power = w0 * w0 * (1.0 - p)
         if is_target:
             power = power + p
-        return np.sqrt(power)
+        gain: np.ndarray = np.sqrt(power)
+        return gain
 
     def _current_gains(self) -> dict[str, float]:
         if not self.transitioning:

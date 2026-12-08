@@ -24,7 +24,8 @@ class Distortion:
     ) -> np.ndarray:
         validate_effect_number(drive_db, "Drive", -60.0, 60.0)
         drive_linear = 10 ** (drive_db / 20.0)
-        return np.tanh(audio_data * drive_linear)
+        result: np.ndarray = np.tanh(audio_data * drive_linear)
+        return result
 
     @passthrough_empty_audio
     def hard_clip(
@@ -44,7 +45,8 @@ class Distortion:
             shaped = 2 / (1 + np.exp(-5 * audio_data)) - 1
             return np.asarray(np.clip(shaped, -1.0, 1.0))
         elif curve == "cubic":
-            return audio_data - (audio_data**3) / 3
+            cubic: np.ndarray = audio_data - (audio_data**3) / 3
+            return cubic
         else:
             return audio_data
 
@@ -114,7 +116,8 @@ class Saturation:
     ) -> np.ndarray:
         validate_effect_number(drive, "Drive", 0.0, 20.0)
         x = audio_data * drive
-        return 2 / (1 + np.exp(-2 * x)) - 1
+        result: np.ndarray = 2 / (1 + np.exp(-2 * x)) - 1
+        return result
 
     @passthrough_empty_audio
     def harmonic_exciter(
