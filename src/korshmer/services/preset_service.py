@@ -12,7 +12,7 @@ DEFAULT_PRESET = {
     "octave": "Original",
     "root": "Auto",
     "scale": "Auto (Detect)",
-    "grid": "1/8",
+    "grid": "1/16",
     "quantize": 100,
     "swing": 0,
     "vel_mode": "Original",

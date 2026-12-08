@@ -23,7 +23,7 @@ class PresetsMixin:
         self.combo_octave.setCurrentText(p.get("octave", "Original"))
         self.combo_root.setCurrentText(p.get("root", "Auto"))
         self.combo_scale.setCurrentText(p.get("scale", "Auto (Detect)"))
-        self.combo_grid.setCurrentText(p.get("grid", "1/8"))
+        self.combo_grid.setCurrentText(p.get("grid", "1/16"))
         self.slider_quantize.setValue(p.get("quantize", 100))
         self.slider_swing.setValue(p.get("swing", 0))
         vm = PresetService.normalize_velocity_mode(
@@ -106,7 +106,7 @@ class PresetsMixin:
         self.combo_octave.setCurrentText(p.get("octave", "Original"))
         self.combo_root.setCurrentText(p.get("root", "Auto"))
         self.combo_scale.setCurrentText(p.get("scale", "Auto (Detect)"))
-        self.combo_grid.setCurrentText(p.get("grid", "1/8"))
+        self.combo_grid.setCurrentText(p.get("grid", "1/16"))
         self.slider_quantize.setValue(p.get("quantize", 100))
         self.slider_swing.setValue(p.get("swing", 0))
         vm = PresetService.normalize_velocity_mode(

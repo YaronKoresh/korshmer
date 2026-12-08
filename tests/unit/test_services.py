@@ -156,7 +156,7 @@ class TestPresetService:
         )
         presets = PresetService.load_all()
         assert "Default" in presets
-        assert presets["Default"]["grid"] == "1/8"
+        assert presets["Default"]["grid"] == "1/16"
 
     def test_save_and_load(self, tmp_path, monkeypatch):
         preset_file = tmp_path / "presets.json"
@@ -173,7 +173,7 @@ class TestPresetService:
         d = PresetService.get_default()
         assert d == DEFAULT_PRESET
         d["grid"] = "changed"
-        assert DEFAULT_PRESET["grid"] == "1/8"
+        assert DEFAULT_PRESET["grid"] == "1/16"
 
     def test_normalize_velocity_mode(self):
         assert PresetService.normalize_velocity_mode("Original") == "Original"

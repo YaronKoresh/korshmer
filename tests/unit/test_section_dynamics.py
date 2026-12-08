@@ -206,3 +206,28 @@ def test_vocals_use_a_fast_attack_voice_and_dynamics_are_on_by_default():
     assert track_processor.VOCAL_PROGRAM == 53
     assert PresetService.normalize_velocity_mode("Original") == "Original"
     assert PresetService.normalize_velocity_mode(None) == "Original"
+
+
+def test_an_audible_floor_keeps_quiet_sections_heard():
+    audio = _song([-60, 0])
+    pm = _midi(10.0, 2, velocity=90)
+    apply_section_dynamics(pm, audio, SR, max_drop_db=18.0, floor_velocity=48)
+    velocities = [n.velocity for n in pm.instruments[0].notes]
+    quiet = min(velocities)
+    assert quiet == round(48 + 42 * 10 ** (-18 / 40))
+    assert max(velocities) == 90
+    assert quiet > 48
+
+
+def test_notes_already_under_the_floor_are_not_raised_or_lowered():
+    audio = _song([-60, 0])
+    pm = _midi(10.0, 2, velocity=30)
+    apply_section_dynamics(pm, audio, SR, floor_velocity=48)
+    assert {n.velocity for n in pm.instruments[0].notes} == {30}
+
+
+def test_the_audible_floor_must_be_a_velocity():
+    with pytest.raises(ValueError):
+        apply_section_dynamics(
+            _midi(1.0, 1), _song([0]), SR, floor_velocity=200
+        )

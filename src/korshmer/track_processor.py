@@ -127,6 +127,10 @@ NO_NOTES_TEXT = "Done! No notes were found to export."
 
 TEMPO_PROFILE_MATCH = 0.01
 KEY_MIN_NOTES = 16
+NOTE_LOW_VELOCITY = 60
+NOTE_HIGH_VELOCITY = 118
+DRUM_LOW_VELOCITY = 58
+AUDIBLE_VELOCITY = 48
 
 
 def song_grid_offset(midis, tempo):
@@ -746,11 +750,15 @@ def process_track(
                     m_dat = (
                         normalize_note_velocities(
                             m_dat,
-                            low=DRUM_MIN_VELOCITY,
+                            low=max(DRUM_MIN_VELOCITY, DRUM_LOW_VELOCITY),
                             high=DRUM_MAX_VELOCITY,
                         )
                         if drum_check
-                        else normalize_note_velocities(m_dat)
+                        else normalize_note_velocities(
+                            m_dat,
+                            low=NOTE_LOW_VELOCITY,
+                            high=NOTE_HIGH_VELOCITY,
+                        )
                     )
                 m_dat = process_velocity(m_dat, velocity_mode, velocity_value)
 
@@ -761,7 +769,10 @@ def process_track(
                 ):
                     try:
                         apply_section_dynamics_from_file(
-                            m_dat, s_path, reference_db=song_loud_db
+                            m_dat,
+                            s_path,
+                            reference_db=song_loud_db,
+                            floor_velocity=AUDIBLE_VELOCITY,
                         )
                     except Exception as exc:
                         print(
