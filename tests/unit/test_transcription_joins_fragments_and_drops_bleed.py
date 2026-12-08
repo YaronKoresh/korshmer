@@ -187,7 +187,6 @@ def test_a_stem_without_levels_falls_back_to_velocity():
 
 @pytest.fixture
 def convert(monkeypatch, tmp_path):
-    pytest.importorskip("basic_pitch")
     import os
 
     from korshmer import track_processor as tp

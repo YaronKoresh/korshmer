@@ -7,6 +7,7 @@ import soundfile as sf
 
 from korshmer.midi.transcription_cleanup import (
     MODEL_LOWEST_PITCH,
+    model_frame_times,
     model_note_activation,
     restore_octave_doublings,
 )
@@ -112,7 +113,6 @@ def test_missing_model_output_gives_no_activation(output):
 
 
 def test_model_activation_comes_with_frame_times():
-    pytest.importorskip("basic_pitch")
     act, times = model_note_activation({"note": np.zeros((500, 88))})
 
     assert act.shape == (500, 88)
@@ -120,9 +120,17 @@ def test_model_activation_comes_with_frame_times():
     assert np.all(np.diff(times) > 0)
 
 
+def test_frame_times_match_the_model_when_it_can_be_loaded():
+    try:
+        from basic_pitch.note_creation import model_frames_to_time
+    except Exception as exc:
+        pytest.skip(f"basic-pitch not available: {exc}")
+
+    assert np.allclose(model_frame_times(1000), model_frames_to_time(1000))
+
+
 @pytest.fixture
 def convert(monkeypatch, tmp_path):
-    pytest.importorskip("basic_pitch")
     from korshmer import track_processor as tp
 
     def run(stem, notes, lit):

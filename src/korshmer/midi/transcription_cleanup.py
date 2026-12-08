@@ -16,6 +16,11 @@ OVERLAP_SHARE = 0.6
 BLEED_SHARE = 0.5
 BLEED_RATIO = 0.9
 BLEED_DB = 15.0
+MODEL_RATE = 22050
+MODEL_HOP = 256
+MODEL_WINDOW_FRAMES = (MODEL_RATE // MODEL_HOP) * 2
+MODEL_WINDOW_SAMPLES = MODEL_RATE * 2 - MODEL_HOP
+MODEL_ALIGNMENT_S = 0.0018
 
 PITCH_RANGES = {
     "bass": (24, 72),
@@ -911,9 +916,20 @@ def model_note_activation(model_output):
     activation = np.asarray(model_output["note"], dtype=float)
     if activation.ndim != 2 or activation.shape[0] == 0:
         return None
-    from basic_pitch.note_creation import model_frames_to_time
+    return activation, model_frame_times(activation.shape[0])
 
-    return activation, np.asarray(model_frames_to_time(activation.shape[0]))
+
+def model_frame_times(frame_count):
+    frames = np.arange(frame_count)
+    seconds_per_frame = MODEL_HOP / MODEL_RATE
+    window_shift = (
+        seconds_per_frame
+        * (MODEL_WINDOW_FRAMES - MODEL_WINDOW_SAMPLES / MODEL_HOP)
+        + MODEL_ALIGNMENT_S
+    )
+    return frames * seconds_per_frame - window_shift * np.floor(
+        frames / MODEL_WINDOW_FRAMES
+    )
 
 
 def _struck_with_others(note, starts, ordered):
