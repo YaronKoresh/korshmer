@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Generated melodies answer their hook, and verses get their own tune.
 - Generated chords and pads use genre colours like sevenths, ninths and suspensions.
 - The MIDI Generator's Auto style picks a different fitting style per seed.
+- Every generator style now comes in four or more sub-styles.
+- Generated hooks sometimes echo their first half, and Phonk answers its hook.
 
 ### Fixed
 

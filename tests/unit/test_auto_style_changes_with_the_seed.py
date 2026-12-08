@@ -96,6 +96,6 @@ def test_the_same_seed_gives_the_same_style():
 
 def test_auto_style_blends_still_hold_known_styles():
     for seed in range(1, 9):
-        parts = genres.parts(_style(seed))
+        parts = [genres.primary(part) for part in genres.parts(_style(seed))]
         assert set(parts) <= set(composer.AUTO_STYLE_CENTRES)
         assert len(set(parts)) == len(parts)
