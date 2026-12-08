@@ -74,6 +74,7 @@ QUALITY_RANGES: dict[str, tuple[float, float]] = {
     "mp3": (0, 9),
 }
 AAC_FORMATS = ("m4a", "aac")
+SURROUND_FOLD_GAIN = 0.7071
 PCM_FORMATS = ("wav", "flac", "aiff")
 PCM_SUBTYPE_BITS = {"PCM_16": 16, "PCM_24": 24}
 SOURCE_PCM_BITS = {"PCM_S8": 8, "PCM_U8": 8, "PCM_16": 16, "PCM_24": 24}
@@ -154,6 +155,18 @@ def validate_preset_finishing(config: dict[str, Any]) -> None:
             f"Invalid 'dither_seed': must be a whole number of 0 or more, "
             f"got {seed!r}"
         )
+
+
+def fold_to_stereo(audio_data: np.ndarray) -> np.ndarray:
+    if audio_data.ndim < 2 or audio_data.shape[1] <= 2:
+        return audio_data
+    extra = audio_data[:, 2:].sum(axis=1, keepdims=True) * SURROUND_FOLD_GAIN
+    folded = audio_data[:, :2] + extra
+    before = float(np.max(np.abs(audio_data))) if audio_data.size else 0.0
+    after = float(np.max(np.abs(folded))) if folded.size else 0.0
+    if after > before > 0:
+        folded = folded * (before / after)
+    return np.ascontiguousarray(folded)
 
 
 def true_peak(audio_data: np.ndarray) -> float:
@@ -494,6 +507,9 @@ class ExportManager:
             with logged_file_op("Read export source", source):
                 audio_data, source_sr = sf.read(str(source))
                 source_bits = SOURCE_PCM_BITS.get(sf.info(str(source)).subtype)
+            if audio_data.ndim == 2 and audio_data.shape[1] > 2:
+                audio_data = fold_to_stereo(audio_data)
+                source_bits = None
 
             target_sr = preset_config.get("sample_rate", source_sr)
             if target_sr != source_sr:

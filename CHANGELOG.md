@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Smart Mastering keeps quiet and loud sections instead of flattening them.
 - Smart Mastering eases loudness when limiting would squash a dynamic song.
 - Smart Mastering leaves true-peak headroom so encoded copies avoid clipping.
+- Exports fold surround files to stereo; Windows scripts report failures.
 
 ## [1.5.0] - 2026-12-05
 
