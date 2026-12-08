@@ -281,6 +281,15 @@ def find_key(notes, scales=DETECTABLE_SCALES):
     return root, name
 
 
+def key_for_choice(notes, root=None, scale=None):
+    scales = (scale,) if scale in DETECTABLE_SCALES else DETECTABLE_SCALES
+    ranked = find_keys(notes, 12 * len(scales), scales)
+    for found_root, name, _score in ranked:
+        if root is None or found_root == root % 12:
+            return found_root, name
+    return ranked[0][0], ranked[0][1]
+
+
 def midi_notes(midi):
     return [
         n for inst in midi.instruments if not inst.is_drum for n in inst.notes

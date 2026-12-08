@@ -69,7 +69,7 @@ class ModelOptions:
         lower = stem_name.lower()
         if "bass" in lower:
             return cls(**BASS_MODEL_SETTINGS)
-        if "other" in lower:
+        if "other" in lower or "guitar" in lower:
             return cls(**OTHER_MODEL_SETTINGS)
         return cls()
 

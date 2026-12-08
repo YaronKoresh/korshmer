@@ -221,9 +221,16 @@ def test_bass_stems_get_softer_model_thresholds(name):
     assert bass.minimum_frequency <= 41
 
 
-@pytest.mark.parametrize("name", ["vocals.wav", "guitar.wav", "piano.wav"])
+@pytest.mark.parametrize("name", ["vocals.wav", "piano.wav"])
 def test_other_stems_keep_the_general_model_thresholds(name):
     assert ModelOptions.for_stem(name) == ModelOptions()
+
+
+def test_guitar_stems_hear_softer_notes_like_the_other_stem():
+    guitar = ModelOptions.for_stem("guitar.wav")
+
+    assert guitar == ModelOptions.for_stem("other.wav")
+    assert guitar.frame_threshold < ModelOptions().frame_threshold
 
 
 def test_prepare_tag_keeps_variant_files_apart(tmp_path):

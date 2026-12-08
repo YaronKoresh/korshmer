@@ -15,7 +15,10 @@ from korshmer.audio_processing.music_regions import (
 )
 from korshmer.audio_processing.separation_engine import SeparationOptions
 from korshmer.audio_processing.stem_session import MANIFEST_NAME
-from korshmer.midi.transcription_cleanup import drop_notes_outside_regions
+from korshmer.midi.transcription_cleanup import (
+    drop_notes_outside_regions,
+    remove_cut_gaps,
+)
 
 SR = 22050
 SECONDS = 3
@@ -142,10 +145,11 @@ def test_process_track_cuts_non_music_and_gates_stem_notes(
 
     generated, _ = _process(song, music_options=MusicRegionOptions())
 
-    assert os.path.basename(heard["source"]) == "music_only.wav"
+    assert os.path.basename(heard["source"]) == "music_in_place.wav"
     audio = np.abs(heard["audio"])
-    assert len(audio) == round((REGION[1] - REGION[0]) * SR)
-    assert audio[int(0.2 * SR) : int(0.6 * SR)].max() > 0.1
+    assert len(audio) == round(REGION[1] * SR)
+    assert audio[: int(0.9 * SR)].max() < 0.05
+    assert audio[int(1.2 * SR) : int(1.6 * SR)].max() > 0.1
     midi_path = next(p for p in generated if p.endswith("other.mid"))
     starts = [
         n.start
@@ -153,7 +157,7 @@ def test_process_track_cuts_non_music_and_gates_stem_notes(
         for n in inst.notes
     ]
     assert starts
-    assert all(0.0 <= start <= 1.05 for start in starts)
+    assert all(0.0 <= start <= 0.85 for start in starts)
     manifest = _manifest(midi_path)
     assert manifest["music_regions"] == [list(REGION)]
     assert manifest["music_cut"] == {
@@ -163,10 +167,18 @@ def test_process_track_cuts_non_music_and_gates_stem_notes(
     cut_copy = os.path.join(
         os.path.dirname(os.path.dirname(midi_path)), "music_only.wav"
     )
-    assert os.path.isfile(cut_copy)
+    assert sf.info(cut_copy).duration == pytest.approx(
+        REGION[1] - REGION[0], abs=0.01
+    )
+    stem = os.path.join(
+        os.path.dirname(os.path.dirname(midi_path)), "Stems", "other.wav"
+    )
+    assert sf.info(stem).duration == pytest.approx(
+        REGION[1] - REGION[0], abs=0.01
+    )
 
 
-def test_a_cut_in_the_middle_closes_the_gap_in_audio_and_notes(
+def test_a_cut_in_the_middle_leaves_no_gap_in_audio_or_notes(
     tmp_path, monkeypatch
 ):
     heard, song = _setup(tmp_path, monkeypatch)
@@ -180,18 +192,26 @@ def test_a_cut_in_the_middle_closes_the_gap_in_audio_and_notes(
 
     generated, _ = _process(song, music_options=MusicRegionOptions())
 
-    assert len(heard["audio"]) == 2 * SR
+    assert len(heard["audio"]) == SECONDS * SR
+    assert np.abs(heard["audio"][int(1.2 * SR) : int(1.8 * SR)]).max() < 0.05
     midi_path = next(p for p in generated if p.endswith("other.mid"))
     starts = sorted(
         round(n.start, 2)
         for inst in pretty_midi.PrettyMIDI(midi_path).instruments
         for n in inst.notes
     )
-    assert starts == [0.2, 0.7, 1.2, 1.7]
+    assert starts == [0.2, 0.7, 1.4]
     assert _manifest(midi_path)["music_cut"]["timeline"] == [
         [0.0, 1.0, 0.0],
         [2.0, 3.0, 1.0],
     ]
+    cut_copy = os.path.join(
+        os.path.dirname(os.path.dirname(midi_path)), "music_only.wav"
+    )
+    closed, _ = sf.read(cut_copy)
+    assert len(closed) == pytest.approx(2 * SR, abs=2)
+    middle = np.abs(closed[int(0.8 * SR) : int(1.2 * SR)])
+    assert middle.max() > 0.1
 
 
 def test_a_failed_cut_keeps_the_whole_file_instead_of_failing(
@@ -206,7 +226,7 @@ def test_a_failed_cut_keeps_the_whole_file_instead_of_failing(
 
     generated, progress = _process(song, music_options=MusicRegionOptions())
 
-    assert os.path.basename(heard["source"]) == "temp_trimmed.wav"
+    assert os.path.basename(heard["source"]) == "Tune.wav"
     midi_path = next(p for p in generated if p.endswith("other.mid"))
     manifest = _manifest(midi_path)
     assert manifest["music_regions"] == []
@@ -318,3 +338,23 @@ def test_a_stop_after_the_cut_leaves_no_temporary_audio(tmp_path, monkeypatch):
         )
 
     assert not (tmp_path / "data" / "_temp_work" / "Tune").exists()
+
+
+def test_removing_cut_gaps_moves_notes_and_keeps_them_inside_their_part():
+    midi = _midi([0.2, 2.1, 5.5])
+    midi.instruments[0].notes[1].end = 4.0
+    timeline = [(0.0, 1.0, 0.0), (2.0, 3.0, 1.0), (5.0, 6.0, 2.0)]
+
+    remove_cut_gaps(midi, timeline)
+
+    notes = midi.instruments[0].notes
+    assert [round(n.start, 2) for n in notes] == [0.2, 1.1, 2.5]
+    assert round(notes[1].end, 2) == 2.0
+
+
+def test_removing_cut_gaps_pulls_margin_notes_to_the_part_start():
+    midi = _midi([1.9])
+
+    remove_cut_gaps(midi, [(0.0, 1.0, 0.0), (2.0, 3.0, 1.0)])
+
+    assert midi.instruments[0].notes[0].start == 1.0

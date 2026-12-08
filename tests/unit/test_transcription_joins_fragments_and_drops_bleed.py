@@ -5,6 +5,8 @@ import soundfile as sf
 
 from korshmer.audio_processing.transcription_prep import attack_profile
 from korshmer.midi.transcription_cleanup import (
+    PITCH_FLUX_BINS,
+    PITCH_FLUX_LOWEST,
     drop_stem_bleed,
     join_unstruck_fragments,
 )
@@ -150,6 +152,39 @@ def test_drum_hits_are_not_bleed():
     assert drop_stem_bleed([[drums], [piano]]) == 0
 
 
+def _heard(levels_by_pitch, seconds=3.0, fps=100.0):
+    level = np.full((PITCH_FLUX_BINS, int(seconds * fps)), -80.0)
+    for pitch, db in levels_by_pitch.items():
+        level[pitch - PITCH_FLUX_LOWEST] = db
+    return level, fps
+
+
+def test_a_copy_far_quieter_in_its_own_audio_is_dropped():
+    piano = inst_of([(60, 1.0, 2.0, 60)])
+    guitar = inst_of([(60, 1.0, 2.0, 110)])
+    levels = [_heard({60: -10.0}), _heard({60: -40.0})]
+
+    assert drop_stem_bleed([[piano], [guitar]], levels=levels) == 1
+    assert spans(piano) == [(60, 1.0, 2.0)]
+    assert guitar.notes == []
+
+
+def test_a_real_doubling_heard_in_both_stems_is_kept():
+    piano = inst_of([(60, 1.0, 2.0, 100)])
+    guitar = inst_of([(60, 1.05, 1.9, 50)])
+    levels = [_heard({60: -12.0}), _heard({60: -18.0})]
+
+    assert drop_stem_bleed([[piano], [guitar]], levels=levels) == 0
+    assert len(guitar.notes) == 1
+
+
+def test_a_stem_without_levels_falls_back_to_velocity():
+    piano = inst_of([(60, 1.0, 2.0, 100)])
+    guitar = inst_of([(60, 1.05, 1.9, 60)])
+
+    assert drop_stem_bleed([[piano], [guitar]], levels=[None, None]) == 1
+
+
 @pytest.fixture
 def convert(monkeypatch, tmp_path):
     pytest.importorskip("basic_pitch")
@@ -157,8 +192,9 @@ def convert(monkeypatch, tmp_path):
 
     from korshmer import track_processor as tp
 
-    def run(stem_notes, sounding):
+    def run(stem_notes, sounding, stem_sounding=None):
         audio = render(sounding, 4.0)
+        stem_sounding = stem_sounding or {}
         source = str(tmp_path / "song.wav")
         sf.write(source, audio, SAMPLE_RATE)
 
@@ -166,8 +202,11 @@ def convert(monkeypatch, tmp_path):
             folder = os.path.join(job_dir, "htdemucs_6s", "song")
             os.makedirs(folder)
             for stem in stem_notes:
+                own = stem_sounding.get(stem)
                 sf.write(
-                    os.path.join(folder, f"{stem}.wav"), audio, SAMPLE_RATE
+                    os.path.join(folder, f"{stem}.wav"),
+                    audio if own is None else render(own, 4.0),
+                    SAMPLE_RATE,
                 )
 
         def predict(path, midi_tempo=120.0, **settings):
@@ -246,6 +285,21 @@ def test_conversion_drops_a_note_leaking_into_another_stem(convert):
         "guitar": [(60, 1.0, 2.0, 40), (67, 1.0, 2.0, 90)],
     }
 
-    notes = convert(stems, [(60, 1.0, 2.0), (67, 1.0, 2.0)])
+    notes = convert(
+        stems,
+        [(60, 1.0, 2.0), (67, 1.0, 2.0)],
+        {"piano": [(60, 1.0, 2.0)], "guitar": [(67, 1.0, 2.0)]},
+    )
 
     assert sorted(n[0] for n in notes) == [60, 67]
+
+
+def test_conversion_keeps_a_part_both_stems_really_play(convert):
+    stems = {
+        "piano": [(60, 1.0, 2.0, 110)],
+        "guitar": [(60, 1.0, 2.0, 40)],
+    }
+
+    notes = convert(stems, [(60, 1.0, 2.0)])
+
+    assert sorted(n[0] for n in notes) == [60, 60]

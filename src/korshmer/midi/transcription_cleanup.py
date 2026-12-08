@@ -15,6 +15,7 @@ ONSET_WINDOW = 0.08
 OVERLAP_SHARE = 0.6
 BLEED_SHARE = 0.5
 BLEED_RATIO = 0.9
+BLEED_DB = 15.0
 
 PITCH_RANGES = {
     "bass": (24, 72),
@@ -311,6 +312,40 @@ def drop_notes_outside_regions(midi, regions, margin=0.25):
             kept.append(n)
         inst.notes = kept
     return removed
+
+
+def _closing_entry(timeline, time):
+    return min(
+        timeline,
+        key=lambda entry: max(entry[0] - time, time - entry[1], 0.0),
+    )
+
+
+def _closed_time(entry, time):
+    begin, end, position = entry
+    return min(max(time, begin), end) - begin + position
+
+
+def remove_cut_gaps(midi, timeline, min_length=0.01):
+    timeline = [tuple(float(edge) for edge in entry) for entry in timeline]
+    if not timeline:
+        return midi
+    for inst in midi.instruments:
+        kept = []
+        for note in inst.notes:
+            entry = _closing_entry(timeline, note.start)
+            note.start = _closed_time(entry, note.start)
+            note.end = max(
+                _closed_time(entry, note.end), note.start + min_length
+            )
+            kept.append(note)
+        inst.notes = sorted(kept, key=lambda n: n.start)
+        for events in (inst.control_changes, inst.pitch_bends):
+            for event in events:
+                event.time = _closed_time(
+                    _closing_entry(timeline, event.time), event.time
+                )
+    return midi
 
 
 def clamp_pitch_range(inst, low, high):
@@ -619,7 +654,40 @@ def _copy_instrument(inst):
     return out
 
 
-def drop_stem_bleed(stems, share=BLEED_SHARE, ratio=BLEED_RATIO):
+def _heard_db(heard, pitch, start, end):
+    if heard is None:
+        return None
+    level, frames_per_second = heard
+    row = pitch - PITCH_FLUX_LOWEST
+    if not 0 <= row < level.shape[0]:
+        return None
+    first = max(0, int(start * frames_per_second))
+    last = max(first + 1, int(end * frames_per_second))
+    part = level[row, first:last]
+    return float(part.mean()) if part.size else None
+
+
+def _bleed_pair(note, other, levels, stem, other_stem, ratio, gap_db):
+    start, end = other.start, min(note.end, other.end)
+    if levels is not None:
+        mine = _heard_db(levels[stem], note.pitch, start, end)
+        theirs = _heard_db(levels[other_stem], other.pitch, start, end)
+        if mine is not None and theirs is not None:
+            soft, loud_db, soft_db = (
+                (note, theirs, mine) if mine < theirs else (other, mine, theirs)
+            )
+            return soft if soft_db <= loud_db - gap_db else None
+    loud, soft = sorted(
+        (note, other),
+        key=lambda n: (n.velocity, n.end - n.start),
+        reverse=True,
+    )
+    return soft if soft.velocity <= ratio * loud.velocity else None
+
+
+def drop_stem_bleed(
+    stems, share=BLEED_SHARE, ratio=BLEED_RATIO, levels=None, gap_db=BLEED_DB
+):
     entries = sorted(
         (
             (note, index, inst)
@@ -637,16 +705,13 @@ def drop_stem_bleed(stems, share=BLEED_SHARE, ratio=BLEED_RATIO):
                 break
             if other_stem == stem:
                 continue
-            loud, soft = sorted(
-                (note, other),
-                key=lambda n: (n.velocity, n.end - n.start),
-                reverse=True,
+            soft = _bleed_pair(
+                note, other, levels, stem, other_stem, ratio, gap_db
             )
+            if soft is None:
+                continue
             overlap = min(note.end, other.end) - other.start
-            if (
-                overlap >= share * (soft.end - soft.start)
-                and soft.velocity <= ratio * loud.velocity
-            ):
+            if overlap >= share * (soft.end - soft.start):
                 quiet.add(id(soft))
     if not quiet:
         return 0
@@ -730,7 +795,7 @@ OCTAVE_RESTORE_SHARE = 0.5
 OCTAVE_RESTORE_VELOCITY = 0.85
 
 
-def pitch_band_level(audio, sample_rate):
+def pitch_band_level(audio, sample_rate, ref=np.max):
     import librosa
 
     y = np.asarray(audio, dtype=np.float32)
@@ -746,7 +811,7 @@ def pitch_band_level(audio, sample_rate):
             bins_per_octave=12,
         )
     )
-    level = librosa.amplitude_to_db(spectrum, ref=np.max)
+    level = librosa.amplitude_to_db(spectrum, ref=ref)
     return level, sample_rate / PITCH_FLUX_HOP
 
 

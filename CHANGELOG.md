@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Audio to MIDI snaps to the key found in its notes, not a guess.
+- Audio to MIDI hears more guitar notes and keeps parts two stems share.
 - Audio to MIDI joins split held notes and drops leaked stem notes.
 - Audio to MIDI keeps octave doublings in chords, so parts sound fuller.
 - Smart Mastering keeps quiet and loud sections instead of flattening them.

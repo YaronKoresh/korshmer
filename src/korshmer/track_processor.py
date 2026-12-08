@@ -22,6 +22,7 @@ from korshmer.audio_processing.drum_transcription import (
     transcribe_drums,
 )
 from korshmer.audio_processing.music_regions import (
+    closed_timeline,
     cut_outside_regions,
     find_music_regions_in_file,
 )
@@ -50,6 +51,7 @@ from korshmer.constants import (
     STEM_FILTER_PROGRESS,
     STEM_TYPE_PATTERNS,
 )
+from korshmer.key_finding import key_for_choice, midi_notes
 from korshmer.lazy_imports import _get_basic_pitch_predict
 from korshmer.midi.adaptive_snap import (
     finest_for,
@@ -85,6 +87,7 @@ from korshmer.midi.transcription_cleanup import (
     model_note_activation,
     options_for_cleanup,
     pitch_band_level,
+    remove_cut_gaps,
     restore_octave_doublings,
     split_notes_at_onsets,
 )
@@ -114,10 +117,12 @@ VOCAL_PROGRAM = 53
 VOCAL_TRACK_NAME = "Vocals"
 KEPT_TRACK_NAMES = frozenset({VOCAL_TRACK_NAME})
 MUSIC_ONLY_NAME = "music_only.wav"
+IN_PLACE_NAME = "music_in_place.wav"
 NO_NOTES_TEXT = "Done! No notes were found to export."
 
 
 TEMPO_PROFILE_MATCH = 0.01
+KEY_MIN_NOTES = 16
 
 
 def song_grid_offset(midis, tempo):
@@ -150,6 +155,36 @@ def sweep_stale_job_dirs(temp_work_dir, max_age_s=STALE_JOB_DIR_SECONDS):
             continue
         if stale:
             shutil.rmtree(entry.path, ignore_errors=True)
+
+
+def _close_stem_gaps(stems, timeline, fade_s, subtype):
+    closed = {}
+    for name, path in stems.items():
+        target = f"{path}.closing.wav"
+        try:
+            cut_outside_regions(path, target, timeline, fade_s, subtype)
+            os.replace(target, path)
+        except Exception as exc:
+            print(f"Closing gaps in {name} failed: {exc}", file=sys.stderr)
+            if os.path.exists(target):
+                os.remove(target)
+        closed[name] = path
+    return closed
+
+
+def _key_of_notes(tmp_midis, root_name, scale_type, root_idx, mode):
+    notes = [
+        note
+        for _, midi, drum, _ in tmp_midis
+        if not drum
+        for note in midi_notes(midi)
+    ]
+    if len(notes) < KEY_MIN_NOTES:
+        return root_idx, mode
+    fixed_root = None if root_name == "Auto" else root_idx
+    chosen = None if scale_type == "Auto (Detect)" else scale_type
+    found_root, found_mode = key_for_choice(notes, fixed_root, chosen)
+    return found_root, chosen or found_mode
 
 
 def process_track(
@@ -197,6 +232,7 @@ def process_track(
     sweep_stale_job_dirs(temp_work_dir)
     job_dir = None
     music_file = None
+    cut_file = None
     music_regions = []
     kept_regions = []
     music_cut = None
@@ -215,19 +251,25 @@ def process_track(
             progress(0.2, desc=f"Music detection: {music.reason}")
             if music.applied:
                 try:
-                    timeline = music.cut_timeline()
-                    music_file = cut_outside_regions(
+                    regions = [list(region) for region in music.regions]
+                    closed = closed_timeline(regions)
+                    in_place = cut_outside_regions(
                         audio_file,
-                        os.path.join(job_dir, MUSIC_ONLY_NAME),
-                        timeline,
+                        os.path.join(job_dir, IN_PLACE_NAME),
+                        [(begin, end, begin) for begin, end in regions],
                         music_options.fade_s,
                     )
-                    music_regions = [
-                        [new, new + end - begin] for begin, end, new in timeline
-                    ]
-                    kept_regions = [list(region) for region in music.regions]
+                    cut_file = cut_outside_regions(
+                        audio_file,
+                        os.path.join(job_dir, MUSIC_ONLY_NAME),
+                        closed,
+                        music_options.fade_s,
+                    )
+                    music_file = in_place
+                    music_regions = regions
+                    kept_regions = [list(region) for region in regions]
                     music_cut = {
-                        "timeline": [list(entry) for entry in timeline],
+                        "timeline": [list(entry) for entry in closed],
                         "source": MUSIC_ONLY_NAME,
                     }
                 except Exception as exc:
@@ -236,9 +278,7 @@ def process_track(
                         0.2, desc="Music detection skipped: kept the whole file"
                     )
             check_stop()
-        trimmed_audio_file = trim_audio_silence(
-            music_file or audio_file, job_dir
-        )
+        trimmed_audio_file = trim_audio_silence(cut_file or audio_file, job_dir)
     except BaseException:
         if job_dir is not None:
             shutil.rmtree(job_dir, ignore_errors=True)
@@ -271,9 +311,7 @@ def process_track(
         progress(0.25, desc="Demucs Separation...")
         separation_label = "htdemucs_6s"
         engine_stems_path = None
-        separation_source = music_file or (
-            audio_file if separation_options is not None else trimmed_audio_file
-        )
+        separation_source = music_file or audio_file
         try:
             _apply_demucs_patches()
             _apply_torchaudio_patches()
@@ -339,11 +377,18 @@ def process_track(
             raise RuntimeError(
                 "No stems found after separation. Check Demucs output."
             )
+        if music_cut is not None:
+            exported_stems = _close_stem_gaps(
+                exported_stems,
+                music_cut["timeline"],
+                music_options.fade_s,
+                "FLOAT" if export_wav_32bit else "PCM_24",
+            )
         generated_files.extend(exported_stems.values())
         if music_cut is not None:
             try:
                 shutil.copy2(
-                    music_file,
+                    cut_file,
                     os.path.join(output_root_folder, MUSIC_ONLY_NAME),
                 )
             except OSError as exc:
@@ -445,6 +490,8 @@ def process_track(
             ),
             default=None,
         )
+
+        heard_levels = {}
 
         def process_stem_worker(idx, stem_name):
             try:
@@ -588,9 +635,11 @@ def process_track(
                         stem_audio, stem_rate = librosa.load(
                             s_path, sr=22050, mono=True
                         )
-                        level, level_fps = pitch_band_level(
-                            stem_audio, stem_rate
+                        heard, level_fps = pitch_band_level(
+                            stem_audio, stem_rate, ref=1.0
                         )
+                        heard_levels[s_path] = (heard, level_fps)
+                        level = heard - heard.max()
                         pitch_level = (level, level_fps, level_flux(level))
                         adopt_heard_notes(m_dat, extra_passes, level, level_fps)
                     except Exception as exc:
@@ -659,14 +708,6 @@ def process_track(
                                 f"Octave restore skipped: {exc}",
                                 file=sys.stderr,
                             )
-                if (
-                    not drum_check
-                    and scale_type != "Auto (Detect)"
-                    and final_scale_mode != "Chromatic"
-                ):
-                    m_dat = apply_scale_filter(
-                        m_dat, final_root_idx, final_scale_mode
-                    )
                 if target_octave != "Original" and not drum_check:
                     m_dat = apply_octave_transpose(m_dat, int(target_octave))
                 if velocity_mode == "Original":
@@ -743,6 +784,7 @@ def process_track(
                 for i, stem in enumerate(stem_files)
             ]
             stem_parts = []
+            part_levels = []
             for future in concurrent.futures.as_completed(futures):
                 res = future.result()
                 if res:
@@ -750,9 +792,11 @@ def process_track(
                     stem_parts.append(
                         [inst for _, m, _, _ in res for inst in m.instruments]
                     )
+                    part_levels.append(heard_levels.get(res[0][3]))
 
         progress(0.95, desc="Merging & Exporting...")
-        bleed = drop_stem_bleed(stem_parts)
+        bleed = drop_stem_bleed(stem_parts, levels=part_levels)
+        heard_levels.clear()
         if bleed:
             progress(
                 0.95, desc=f"Dropped {bleed} notes leaking from other stems"
@@ -765,11 +809,29 @@ def process_track(
                 0.95, desc=f"Joined {handoffs} notes split between instruments"
             )
 
+        final_root_idx, final_scale_mode = _key_of_notes(
+            tmp_midis,
+            root_note_name,
+            scale_type,
+            final_root_idx,
+            final_scale_mode,
+        )
+        if scale_type != "Auto (Detect)" and final_scale_mode != "Chromatic":
+            for _, m, drum, _ in tmp_midis:
+                if not drum:
+                    apply_scale_filter(m, final_root_idx, final_scale_mode)
+
+        joins = []
+        if music_cut is not None:
+            for _, m, _, _ in tmp_midis:
+                remove_cut_gaps(m, music_cut["timeline"])
+            joins = [entry[2] for entry in music_cut["timeline"][1:]]
+
         follower = follow_song_tempo(
             tempo_profile,
             [m for _, m, _, _ in tmp_midis],
             tempo,
-            breaks=[region[0] for region in music_regions[1:]],
+            breaks=joins,
         )
         if follower is not None:
             progress(0.95, desc=follower.summary())
