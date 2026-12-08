@@ -43,11 +43,11 @@ def test_working_files_never_show_in_my_music(tmp_path):
         assert not FileManagementService.is_working_file(name), name
 
 
-def test_stems_default_to_normal_wav_and_balanced_separation():
-    assert DEFAULT_PRESET["wav32"] is False
-    assert PresetService.get_default()["wav32"] is False
-    assert DEFAULT_SEPARATION == "Balanced"
-    assert pages_main.DEFAULT_SEPARATION == "Balanced"
+def test_stems_default_to_float_wav_and_best_separation():
+    assert DEFAULT_PRESET["wav32"] is True
+    assert PresetService.get_default()["wav32"] is True
+    assert DEFAULT_SEPARATION == "Best"
+    assert pages_main.DEFAULT_SEPARATION == "Best"
 
 
 class _Box:
@@ -73,19 +73,21 @@ class _Host(PresetsMixin):
             "btn_other btn_vocals btn_harmonic"
         ).split():
             setattr(self, name, _Box())
-        self.chk_wav32 = _Box(True)
-        self.combo_separation = _Box("Best")
+        self.chk_wav32 = _Box(False)
+        self.combo_separation = _Box("Fast")
+        self.chk_music_only = _Box(True)
 
 
-def test_reset_defaults_turns_off_wav32_and_picks_balanced():
+def test_reset_defaults_turns_on_wav32_and_picks_best():
     host = _Host()
     host.apply_preset_default()
-    assert host.chk_wav32.value is False
-    assert host.combo_separation.value == "Balanced"
+    assert host.chk_wav32.value is True
+    assert host.combo_separation.value == "Best"
+    assert host.chk_music_only.value is False
     assert host.rad_separate.value is True
-    host.chk_wav32.setChecked(True)
+    host.chk_wav32.setChecked(False)
     host.apply_preset_data({})
-    assert host.chk_wav32.value is False
+    assert host.chk_wav32.value is True
 
 
 def test_radio_buttons_have_a_visible_ring_in_both_states():

@@ -1,6 +1,8 @@
 from korshmer.event_bus import Event, publish
 from korshmer.services.preset_service import (
     DEFAULT_SEPARATION,
+    DEFAULT_SKIP_NON_MUSIC,
+    DEFAULT_WAV32,
     PresetService,
     validate_preset_name,
 )
@@ -33,7 +35,7 @@ class PresetsMixin:
         self.rad_separate.setChecked(p.get("export", "Separate") != "Merged")
         self.chk_cc.setChecked(p.get("cc", True))
         self.chk_gm.setChecked(p.get("gm", True))
-        self.chk_wav32.setChecked(p.get("wav32", False))
+        self.chk_wav32.setChecked(p.get("wav32", DEFAULT_WAV32))
         stems = p.get("stems", [])
         self.btn_drums.setChecked("drums" in stems)
         self.btn_bass.setChecked("bass" in stems)
@@ -96,6 +98,8 @@ class PresetsMixin:
         defaults = PresetService.get_default()
         self.apply_preset_data(defaults)
         self.combo_separation.setCurrentText(DEFAULT_SEPARATION)
+        if hasattr(self, "chk_music_only"):
+            self.chk_music_only.setChecked(DEFAULT_SKIP_NON_MUSIC)
         publish(Event.STATUS_UPDATE, text="Settings reset to default")
 
     def apply_preset_data(self, p):
@@ -114,7 +118,7 @@ class PresetsMixin:
         self.rad_separate.setChecked(p.get("export", "Separate") != "Merged")
         self.chk_cc.setChecked(p.get("cc", True))
         self.chk_gm.setChecked(p.get("gm", True))
-        self.chk_wav32.setChecked(p.get("wav32", False))
+        self.chk_wav32.setChecked(p.get("wav32", DEFAULT_WAV32))
         stems = p.get("stems", [])
         self.btn_drums.setChecked("drums" in stems)
         self.btn_bass.setChecked("bass" in stems)

@@ -8,7 +8,9 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import pretty_midi
+import soundfile as sf
 
 from korshmer.analysis import detect_key_and_mode
 from korshmer.audio_processing import (
@@ -118,6 +120,8 @@ VOCAL_TRACK_NAME = "Vocals"
 KEPT_TRACK_NAMES = frozenset({VOCAL_TRACK_NAME})
 MUSIC_ONLY_NAME = "music_only.wav"
 IN_PLACE_NAME = "music_in_place.wav"
+MONO_SOURCE_NAME = "separation_mono.wav"
+MONO_BLOCK_FRAMES = 1 << 18
 NO_NOTES_TEXT = "Done! No notes were found to export."
 
 
@@ -155,6 +159,31 @@ def sweep_stale_job_dirs(temp_work_dir, max_age_s=STALE_JOB_DIR_SECONDS):
             continue
         if stale:
             shutil.rmtree(entry.path, ignore_errors=True)
+
+
+def _mono_for_separation(path, job_dir):
+    target = os.path.join(job_dir, MONO_SOURCE_NAME)
+    try:
+        with sf.SoundFile(path) as reader:
+            if reader.channels < 2:
+                return path
+            with sf.SoundFile(
+                target,
+                "w",
+                samplerate=reader.samplerate,
+                channels=2,
+                subtype="FLOAT",
+                format="WAV",
+            ) as writer:
+                for block in reader.blocks(
+                    MONO_BLOCK_FRAMES, dtype="float32", always_2d=True
+                ):
+                    middle = block.mean(axis=1, keepdims=True)
+                    writer.write(np.repeat(middle, 2, axis=1))
+        return target
+    except Exception as exc:
+        print(f"Mono before separation skipped: {exc}", file=sys.stderr)
+        return path
 
 
 def _close_stem_gaps(stems, timeline, fade_s, subtype):
@@ -209,6 +238,7 @@ def process_track(
     model_options=None,
     music_options=None,
     separation_options=None,
+    mono_separation=True,
 ):
     generated_files = []
 
@@ -312,6 +342,8 @@ def process_track(
         separation_label = "htdemucs_6s"
         engine_stems_path = None
         separation_source = music_file or audio_file
+        if mono_separation:
+            separation_source = _mono_for_separation(separation_source, job_dir)
         try:
             _apply_demucs_patches()
             _apply_torchaudio_patches()

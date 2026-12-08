@@ -17,7 +17,11 @@ from PySide6.QtWidgets import (
 
 from korshmer.constants import GRID_RESOLUTIONS, HELP_TEXTS, NOTE_NAMES, SCALES
 from korshmer.event_bus import Event, publish
-from korshmer.services.preset_service import DEFAULT_SEPARATION
+from korshmer.services.preset_service import (
+    DEFAULT_SEPARATION,
+    DEFAULT_SKIP_NON_MUSIC,
+    DEFAULT_WAV32,
+)
 from korshmer.ui.theming.color_utils import (
     BEAT_INDICATOR_OFF,
     MAT_ERROR,
@@ -546,8 +550,9 @@ class MainPagesMixin:
             )
         )
         self.chk_music_only = QCheckBox("Skip non-music parts")
-        self.chk_music_only.setChecked(True)
+        self.chk_music_only.setChecked(DEFAULT_SKIP_NON_MUSIC)
         self.chk_wav32 = QCheckBox("32-bit WAV")
+        self.chk_wav32.setChecked(DEFAULT_WAV32)
         card.body.addWidget(
             self.create_checkbox_with_help(
                 self.chk_music_only, HELP_TEXTS["music_only"]

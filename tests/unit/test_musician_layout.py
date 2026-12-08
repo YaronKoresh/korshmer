@@ -138,9 +138,10 @@ def test_the_export_tab_has_sections_and_plain_choices():
     host = _Pages()
     page = host._create_page_export()
     assert _titles(page)[:3] == ["Preset", "MIDI files", "Stems"]
-    assert host.separation_bar.checked_label() == "Balanced"
+    assert host.separation_bar.checked_label() == "Best"
     assert host.rad_separate.isChecked() and not host.rad_merged.isChecked()
-    assert not host.chk_wav32.isChecked()
+    assert host.chk_wav32.isChecked()
+    assert not host.chk_music_only.isChecked()
     host.separation_bar.buttons[0].click()
     assert host.combo_separation.currentText() == "Fast"
 
