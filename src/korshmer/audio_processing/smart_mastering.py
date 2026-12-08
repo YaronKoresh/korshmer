@@ -5,6 +5,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
+from typing import Any
 
 import librosa
 import numpy as np
@@ -591,15 +592,19 @@ def _true_peaks(x: np.ndarray, factor: int, kernel: np.ndarray) -> np.ndarray:
     return peaks
 
 
-def _soft_clipped(x: np.ndarray, knee: float, limit: float) -> np.ndarray:
+def _soft_clipped(
+    x: np.typing.NDArray[np.floating[Any]], knee: float, limit: float
+) -> np.typing.NDArray[np.floating[Any]]:
     span = limit - knee
     level = np.abs(x)
     over = level > knee
-    shaped = x.copy()
+    shaped: np.typing.NDArray[np.floating[Any]] = np.asarray(
+        x.copy(), dtype=x.dtype
+    )
     shaped[over] = np.sign(x[over]) * (
         knee + span * np.tanh((level[over] - knee) / span)
     )
-    return shaped
+    return np.asarray(shaped, dtype=x.dtype)
 
 
 def _band_limited_clip_inplace(
