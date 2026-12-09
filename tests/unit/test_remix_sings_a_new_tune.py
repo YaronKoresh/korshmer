@@ -117,3 +117,108 @@ def test_a_key_name_gives_its_tonic():
     assert new_tune.tonic_of("C# Major") == 1
     assert new_tune.tonic_of("A Minor") == 9
     assert new_tune.tonic_of(None) == 0
+
+
+def test_a_wavering_held_note_stays_one_note():
+    centre = 60.5 + 0.25 * np.sin(np.arange(100) / 8.0)
+
+    notes = new_tune.sung_notes(centre, [(0, 100)], shortest=13)
+
+    assert len(notes) == 1
+
+
+def test_a_real_step_still_starts_a_new_note():
+    centre = np.concatenate([np.full(30, 60.0), np.full(30, 62.0)])
+
+    notes = new_tune.sung_notes(centre, [(0, 60)], shortest=13)
+
+    assert [(n.first, n.pitch) for n in notes] == [(0, 60), (30, 62)]
+
+
+def test_a_drifting_note_lands_steady_on_its_new_pitch():
+    centre = np.linspace(59.7, 60.3, 40)
+    notes = new_tune.sung_notes(centre, [(0, 40)], shortest=13)
+
+    shift = new_tune.tune_shift(40, notes, [62], glide=1, centre=centre)
+
+    assert np.allclose(centre + shift, 62.0)
+
+
+def test_a_short_break_in_a_note_moves_with_it():
+    values = np.array([1.0, 1.0, 0.0, 0.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0, 5.0])
+    runs = [(0, 2), (4, 6), (10, 11)]
+
+    out = new_tune.bridged(values, runs, longest=2)
+
+    assert out[2:4] == pytest.approx([5 / 3, 7 / 3])
+    assert np.all(out[6:10] == 0.0)
+
+
+def test_the_soft_edges_of_a_sung_run_move_with_it():
+    values = np.array([0.0, 0.0, 0.0, 2.0, 2.0, 0.0, 0.0, 0.0, 4.0])
+
+    out = new_tune.widened(values, [(3, 5), (8, 9)], reach=2)
+
+    assert out.tolist() == [0.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 4.0, 4.0]
+
+
+def test_runs_with_short_breaks_join_into_one():
+    assert new_tune.joined([(0, 5), (7, 9), (20, 30)], 2) == [(0, 9), (20, 30)]
+
+
+def test_only_pitched_sound_between_sung_runs_is_moved():
+    hz = 220.0
+    hop = new_tune.tuning.HOP
+    rate = new_tune.tuning.ANALYSIS_RATE
+    t = np.arange(40 * hop) / rate
+    mono = np.sin(2 * np.pi * hz * t)
+    noise = np.random.default_rng(0).standard_normal(10 * hop)
+    mono[20 * hop : 30 * hop] = noise
+    pitch = np.full(40, hz)
+
+    keep = new_tune.pitched(mono, pitch, [(0, 15), (35, 40)], reach_frames=20)
+
+    assert keep[16] and keep[33]
+    assert not keep[22:28].any()
+
+
+def test_quick_notes_move_with_the_long_note_before_them():
+    notes = [
+        SungNote(0, 30, 60),
+        SungNote(31, 36, 62),
+        SungNote(37, 42, 64),
+        SungNote(43, 73, 65),
+    ]
+
+    out = new_tune.follow_anchors(notes, [64, 60, 60, 62], C_MAJOR, 20, 40)
+
+    assert out == [64, 65, 67, 62]
+
+
+def test_a_note_broken_by_short_dropouts_gets_one_new_pitch():
+    held = _sung([64] * 6, note_s=0.12, rest_s=0.12)
+    line = np.concatenate([_sung([60], note_s=0.5), held, _sung([67], 0.5)])
+
+    _sung_back, tune = new_tune.sing_new_tune(
+        line, RATE, seed=1, key=("C major", C_MAJOR)
+    )
+
+    assert len(tune.notes) <= 4
+
+
+def test_a_two_frame_dropout_inside_a_note_is_filled():
+    keep = np.array([True, True, False, False, True, False, False, False, True])
+
+    out = new_tune._fill_short_dropouts(keep, max_gap=2)
+
+    assert out.tolist() == [True] * 5 + [False] * 3 + [True]
+
+
+def test_a_steadied_shift_stays_put_where_the_voice_is_not_moved():
+    keep = np.array([True] * 6 + [False] * 4 + [True] * 6)
+    shift = np.where(keep, 2.0, 5.0)
+
+    out = new_tune._stabilize_shift(shift, keep, 5)
+
+    assert np.allclose(out[keep], 2.0)
+    assert np.all(out[~keep] == 0.0)

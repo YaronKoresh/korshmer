@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Audio clips get one-click stutter glitch and DJ scratch versions.
 - Audio clips get a one-click remix: new backing in a chosen style.
 - Remix can sing a new tune, add a lead and restructure.
+- Remix structure teases the hook, breaks after it, repeats it.
 
 ### Changed
 
@@ -27,6 +28,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- New-tune vocals hold steady notes instead of trembling and jumping.
+- New-tune vocals no longer crack between sung notes.
+- Remixed vocals sit clearly above the new backing.
+- New-tune vocals keep breaths and consonants clean.
+- New tunes change main notes; quick syllables follow them.
+- New-tune notes glide smoothly and stay within three semitones.
+- Vocal pitch shifts keep the voice clear, without chipmunk tone.
 - Layer over editor follows sung vocal clips again.
 - Converted notes and drums stay audible in quiet sections.
 - Editor playback levels notes like exports, so vocals stay balanced.

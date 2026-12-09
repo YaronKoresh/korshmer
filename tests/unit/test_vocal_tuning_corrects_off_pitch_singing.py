@@ -30,13 +30,13 @@ def _voice(midi, seconds, vibrato=0.3, level=0.2):
     return level * sum(np.sin(k * phase) / k for k in range(1, 8))
 
 
-def _sung_midi(audio):
+def _sung_midi(audio, resolution=0.05):
     f0, _, _ = librosa.pyin(
         audio[int(0.4 * RATE) : -int(0.4 * RATE)],
         fmin=100,
         fmax=1000,
         sr=RATE,
-        resolution=0.05,
+        resolution=resolution,
     )
     return float(np.nanmedian(librosa.hz_to_midi(f0)))
 
@@ -106,7 +106,7 @@ def test_the_key_of_the_song_chooses_the_notes_the_voice_goes_to():
 
     assert key[0] == "C Major"
     assert reading.key == "C Major" and reading.from_song
-    assert _sung_midi(tuned) == pytest.approx(62.0, abs=0.05)
+    assert _sung_midi(tuned, 0.01) == pytest.approx(62.0, abs=0.05)
 
 
 def test_a_song_with_too_few_notes_gives_no_key():
@@ -204,3 +204,85 @@ def test_tuning_leaves_no_level_dip_where_the_correction_ends():
     after = tuned[: count * frame].reshape(count, frame)
     ratio = np.sqrt((after**2).mean(axis=1) / (before**2).mean(axis=1))
     assert 20 * np.log10(ratio[5 : count - 5].min()) > -1.5
+
+
+def _formant_voice(midi, seconds):
+    from scipy.signal import lfilter
+
+    time = np.arange(int(seconds * RATE)) / RATE
+    phase = librosa.midi_to_hz(midi) * time
+    pulses = np.zeros_like(time)
+    pulses[np.flatnonzero(np.diff(np.floor(phase)) > 0)] = 1.0
+    voice = lfilter([1.0], [1.0, -0.97], pulses)
+    for centre, width in ((700, 90), (1200, 110), (2600, 160)):
+        pole = np.exp(-np.pi * width / RATE)
+        angle = 2 * np.pi * centre / RATE
+        voice = lfilter(
+            [1 - pole], [1, -2 * pole * np.cos(angle), pole * pole], voice
+        )
+    return 0.5 * voice / np.abs(voice).max()
+
+
+def _first_formant(audio):
+    spectrum = np.abs(librosa.stft(audio, n_fft=4096, hop_length=1024)).mean(1)
+    cepstrum = np.fft.irfft(np.log(spectrum + 1e-9))
+    cepstrum[30:-29] = 0.0
+    envelope = np.exp(np.fft.rfft(cepstrum).real)
+    hz = np.fft.rfftfreq(4096, 1 / RATE)
+    low = (hz > 300) & (hz < 1500)
+    return float(hz[low][envelope[low].argmax()])
+
+
+def _frames(seconds):
+    return int(seconds * vocal_tuning.ANALYSIS_RATE / vocal_tuning.HOP)
+
+
+def test_a_shifted_voice_keeps_its_vowel_instead_of_sounding_like_a_chipmunk():
+    take = _formant_voice(57, 2.0)
+    pitch = np.full(_frames(2.0), librosa.midi_to_hz(57))
+    before = _first_formant(take)
+
+    for shift in (-3.0, 3.0):
+        moved = vocal_tuning.retuned(
+            take, RATE, pitch, np.full(len(pitch), shift)
+        )
+        assert _sung_midi(moved[:, 0]) == pytest.approx(57 + shift, abs=0.05)
+        assert _first_formant(moved[:, 0]) == pytest.approx(before, rel=0.08)
+
+
+def test_a_shift_larger_than_the_limit_is_held_at_the_limit():
+    take = _formant_voice(57, 2.0)
+    pitch = np.full(_frames(2.0), librosa.midi_to_hz(57))
+
+    moved = vocal_tuning.retuned(take, RATE, pitch, np.full(len(pitch), 9.0))
+
+    assert _sung_midi(moved[:, 0]) == pytest.approx(
+        57 + vocal_tuning.MAX_SHIFT, abs=0.05
+    )
+
+
+def test_a_note_moving_to_another_note_stays_clear_while_it_glides():
+    take = _formant_voice(57, 3.0)
+    frames = _frames(3.0)
+    pitch = np.full(frames, librosa.midi_to_hz(57))
+    times = np.arange(frames) / frames * 3.0
+    shift = np.interp(times, [1.4, 1.6], [-2.0, 2.0])
+
+    moved = vocal_tuning.retuned(take, RATE, pitch, shift)[:, 0]
+    level = librosa.feature.rms(y=moved, frame_length=1024, hop_length=256)[0]
+    steady = librosa.feature.rms(y=take, frame_length=1024, hop_length=256)[0]
+
+    middle = slice(int(0.3 * len(level)), int(0.7 * len(level)))
+    assert level[middle].min() > 0.5 * np.median(steady)
+
+
+def test_unvoiced_sound_passes_through_untouched():
+    take = np.random.default_rng(1).normal(0.0, 0.05, int(1.0 * RATE))
+    pitch = np.full(_frames(1.0), np.nan)
+    pitch[_frames(0.3) : _frames(0.6)] = 220.0
+    shift = np.full(len(pitch), 2.0)
+
+    moved = vocal_tuning.retuned(take, RATE, pitch, shift)[:, 0]
+
+    assert np.array_equal(moved[: int(0.25 * RATE)], take[: int(0.25 * RATE)])
+    assert np.array_equal(moved[int(0.7 * RATE) :], take[int(0.7 * RATE) :])

@@ -3,7 +3,6 @@ from dataclasses import dataclass
 import librosa
 import numpy as np
 from scipy.ndimage import median_filter, uniform_filter1d
-from scipy.signal import butter, sosfiltfilt
 
 from korshmer.audio_processing.vocal_melody import (
     VocalMelodyOptions,
@@ -30,9 +29,15 @@ DEADBAND = 0.03
 MIN_KEY_NOTES = 8
 MIN_KEY_PITCHES = 3
 FADE_S = 0.01
-MIN_WINDOW_SUM = 1e-3
-MARK_LOWPASS_HZ = 1000.0
-RELOCK_SHARE = 0.5
+MAX_SHIFT = 4.0
+MIN_SHIFT = 1e-3
+SHIFT_WINDOW_S = 0.046
+SHIFT_OVERLAP = 8
+SHIFT_PADDING = 1
+PEAK_FLOOR = 1e-3
+PEAK_REACH = 2
+LIFTER_SHARE = 0.7
+MAX_FORMANT_GAIN = 4.0
 DRIFT_S = 4.0
 MIN_DRIFT_NOTES = 4
 DRIFT_AGREEMENT = 0.6
@@ -220,70 +225,6 @@ def corrections(smooth, runs, pitches):
     return shift, centre
 
 
-def _peak_near(mono, guess, reach):
-    low = max(int(guess - reach), 0)
-    high = min(int(guess + reach) + 1, len(mono))
-    if high <= low:
-        return int(guess)
-    return low + int(np.argmax(mono[low:high]))
-
-
-def _psola(data, mono, period, ratio, first, last):
-    width = int(np.ceil(period[first:last].max()))
-    marks = [_peak_near(mono, first + period[first] / 2, period[first] / 2)]
-    while marks[-1] < last + width:
-        step = period[min(marks[-1], len(period) - 1)]
-        guess = marks[-1] + step
-        if guess >= len(mono) - 1:
-            break
-        marks.append(max(_peak_near(mono, guess, step / 4), marks[-1] + 1))
-    marks = np.asarray(marks)
-    begin = max(first - 2 * width, 0)
-    end = min(last + 2 * width, data.shape[0])
-    out = np.zeros((end - begin, data.shape[1]))
-    weight = np.zeros(end - begin)
-    place = float(marks[0])
-    while place < last + width and place < end - 1:
-        here = min(int(place), len(period) - 1)
-        nearest = int(np.argmin(np.abs(marks - place)))
-        mark = int(marks[nearest])
-        if ratio[here] == 1.0:
-            place += RELOCK_SHARE * (mark - place)
-        half = int(period[min(mark, len(period) - 1)])
-        if mark - half < 0 or mark + half >= data.shape[0]:
-            place += period[here] / ratio[here]
-            continue
-        window = np.hanning(2 * half + 1)
-        centre = int(round(place)) - begin
-        low = max(centre - half, 0)
-        high = min(centre + half + 1, end - begin)
-        cut = slice(
-            low - (centre - half), 2 * half + 1 - (centre + half + 1 - high)
-        )
-        grain = data[mark - half : mark + half + 1][cut]
-        out[low:high] += grain * window[cut, None]
-        weight[low:high] += window[cut]
-        place += period[here] / ratio[here]
-    return begin, end, out, weight
-
-
-def _blend(result, data, begin, end, out, weight, first, last, sample_rate):
-    fade = np.zeros(end - begin)
-    inner = slice(first - begin, last - begin)
-    fade[inner] = 1.0
-    ramp = max(int(FADE_S * sample_rate), 1)
-    length = last - first
-    ramp = min(ramp, length // 2)
-    if ramp:
-        rise = np.linspace(0.0, 1.0, ramp, endpoint=False)
-        fade[first - begin : first - begin + ramp] = rise
-        fade[last - begin - ramp : last - begin] = rise[::-1]
-    fade[weight < MIN_WINDOW_SUM] = 0.0
-    shifted = out / np.maximum(weight, MIN_WINDOW_SUM)[:, None]
-    original = data[begin:end]
-    result[begin:end] = original + fade[:, None] * (shifted - original)
-
-
 def _spans(shift, voiced):
     index = np.flatnonzero(voiced)
     if index.size == 0:
@@ -296,35 +237,147 @@ def _spans(shift, voiced):
     ]
 
 
-def _marking_signal(mono, sample_rate):
-    cutoff = min(MARK_LOWPASS_HZ, 0.45 * sample_rate)
-    band = butter(4, cutoff, "lowpass", fs=sample_rate, output="sos")
-    return sosfiltfilt(band, mono)
+def _frame_size(sample_rate):
+    size = 1 << int(np.ceil(np.log2(SHIFT_WINDOW_S * sample_rate)))
+    return max(size, 256)
+
+
+def _envelope(magnitude, lifter):
+    cepstrum = np.fft.irfft(np.log(magnitude + 1e-9))
+    cepstrum[lifter : len(cepstrum) - lifter + 1] = 0.0
+    return np.exp(np.fft.rfft(cepstrum).real)
+
+
+def _formant_gain(magnitude, ratio, lifter):
+    envelope = _envelope(magnitude, lifter)
+    bins = np.arange(len(magnitude))
+    moved = np.interp(bins / ratio, bins, envelope)
+    gain = envelope / np.maximum(moved, 1e-9)
+    return np.clip(gain, 1.0 / MAX_FORMANT_GAIN, MAX_FORMANT_GAIN)
+
+
+def _peak_regions(magnitude):
+    floor = magnitude.max() * PEAK_FLOOR
+    padded = np.pad(magnitude, PEAK_REACH, constant_values=-1.0)
+    near = np.lib.stride_tricks.sliding_window_view(padded, 2 * PEAK_REACH + 1)
+    peaks = np.flatnonzero(
+        (magnitude >= near.max(axis=1)) & (magnitude > floor)
+    )
+    if peaks.size == 0:
+        return peaks, np.zeros(len(magnitude), dtype=int)
+    edges = (peaks[:-1] + peaks[1:]) // 2
+    return peaks, np.searchsorted(edges, np.arange(len(magnitude)), "right")
+
+
+def _shifted_frame(spectra, mono, previous, offsets, ratio, hop, lifter):
+    size = 2 * (mono.shape[0] - 1)
+    magnitude = np.abs(mono)
+    peaks, region = _peak_regions(magnitude)
+    bins = np.arange(len(magnitude))
+    if peaks.size == 0:
+        return spectra, np.zeros(len(magnitude))
+    phase = np.angle(mono[peaks])
+    expected = 2 * np.pi * peaks * hop / size
+    drift = np.angle(np.exp(1j * (phase - previous[peaks] - expected)))
+    omega = (expected + drift) / hop
+    moves = np.rint(peaks * (ratio - 1.0)).astype(int)
+    turned = offsets[peaks] + (ratio - 1.0) * omega * hop
+    target = bins + moves[region]
+    inside = (target >= 0) & (target < len(magnitude))
+    rotation = np.exp(1j * (turned[region] - np.pi * moves[region]))
+    gain = _formant_gain(magnitude, ratio, lifter)
+    out = np.zeros_like(spectra)
+    for channel in range(spectra.shape[0]):
+        np.add.at(
+            out[channel], target[inside], (spectra[channel] * rotation)[inside]
+        )
+        out[channel] *= gain
+    return out, turned[region]
+
+
+def _spectral_shift(data, sample_rate, frames_s, f0, shift):
+    window = _frame_size(sample_rate)
+    size = window * SHIFT_PADDING
+    hop = window // SHIFT_OVERLAP
+    spectra = np.stack(
+        [
+            librosa.stft(
+                data[:, channel], n_fft=size, hop_length=hop, win_length=window
+            )
+            for channel in range(data.shape[1])
+        ]
+    )
+    mono = spectra.mean(axis=0)
+    times = np.arange(mono.shape[1]) * hop / sample_rate
+    moved = np.interp(times, frames_s, shift)
+    known = np.isfinite(f0)
+    hz = np.interp(times, frames_s[known], f0[known])
+    out = spectra.copy()
+    previous = np.angle(mono[:, 0])
+    offsets = np.zeros(mono.shape[0])
+    for frame in range(mono.shape[1]):
+        column = mono[:, frame]
+        if abs(moved[frame]) < MIN_SHIFT:
+            offsets[:] = 0.0
+        else:
+            lifter = max(
+                int(LIFTER_SHARE * sample_rate / max(hz[frame], FMIN)), 2
+            )
+            out[:, :, frame], offsets = _shifted_frame(
+                spectra[:, :, frame],
+                column,
+                previous,
+                offsets,
+                2.0 ** (moved[frame] / 12.0),
+                hop,
+                lifter,
+            )
+        previous = np.angle(column)
+    return np.stack(
+        [
+            librosa.istft(
+                out[channel],
+                hop_length=hop,
+                n_fft=size,
+                win_length=window,
+                length=data.shape[0],
+            )
+            for channel in range(data.shape[1])
+        ],
+        axis=1,
+    )
 
 
 def retuned(data, sample_rate, f0, shift):
     data = np.asarray(data, dtype=np.float64)
     if data.ndim == 1:
         data = data[:, None]
-    mono = _marking_signal(data.mean(axis=1), sample_rate)
-    frames = np.arange(len(f0)) * HOP / ANALYSIS_RATE
-    seconds = np.arange(data.shape[0]) / sample_rate
     known = np.isfinite(f0)
     if not known.any():
         return data
-    hz = np.interp(seconds, frames[known], f0[known])
-    period = sample_rate / np.maximum(hz, FMIN)
-    ratio = 2.0 ** (np.interp(seconds, frames, shift) / 12.0)
-    result = data.copy()
+    shift = np.clip(np.asarray(shift, dtype=np.float64), -MAX_SHIFT, MAX_SHIFT)
+    spans = _spans(shift, known)
+    if not spans:
+        return data.copy()
+    frames = np.arange(len(f0)) * HOP / ANALYSIS_RATE
     hop_s = HOP / ANALYSIS_RATE
-    for start, stop in _spans(shift, known):
+    fade = np.zeros(data.shape[0])
+    ramp = max(int(FADE_S * sample_rate), 1)
+    for start, stop in spans:
         first = int(frames[start] * sample_rate)
         last = min(int((frames[stop - 1] + hop_s) * sample_rate), data.shape[0])
-        if last - first < 2 * period[first]:
+        if last - first < 2 * ramp:
             continue
-        begin, end, out, weight = _psola(data, mono, period, ratio, first, last)
-        _blend(result, data, begin, end, out, weight, first, last, sample_rate)
-    return result
+        fade[first:last] = 1.0
+        rise = np.linspace(0.0, 1.0, ramp, endpoint=False)
+        fade[first : first + ramp] = rise
+        fade[last - ramp : last] = np.minimum(
+            fade[last - ramp : last], rise[::-1]
+        )
+    if not fade.any():
+        return data.copy()
+    shifted = _spectral_shift(data, sample_rate, frames, f0, shift)
+    return data + fade[:, None] * (shifted - data)
 
 
 def tune_vocal(data, sample_rate, key=None, should_stop=None):
