@@ -106,3 +106,34 @@ def test_closing_stops_a_tempo_follow_still_waiting_to_start():
     arranger.stop_workers()
 
     assert not arranger._tempo_follow_timer.isActive()
+
+
+def test_deleting_the_window_around_the_editor_leaves_clip_work_to_finish(
+    tmp_path, monkeypatch
+):
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow(report, cancelled):
+        started.set()
+        release.wait(2.0)
+        return {"made": []}
+
+    window = QWidget()
+    arranger = ArrangerTimeline()
+    QVBoxLayout(window).addWidget(arranger)
+    clip = arranger.add_audio_clip(_wav(tmp_path), 0.0)
+    worker = arranger._start_clip_edit(clip.id, "Slow work", (), slow)
+    assert started.wait(2.0)
+
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    release.set()
+
+    assert worker.wait(5000)
+    app.processEvents()
+    timeline_module.wait_for_unfinished_threads()
+    assert not worker.isRunning()

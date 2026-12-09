@@ -1,3 +1,4 @@
+import atexit
 import logging
 import os
 import queue
@@ -325,12 +326,44 @@ class AudioRecorderThread(QThread):
         self.is_recording = False
 
 
-class ClipWaveformWorker(QThread):
+_UNFINISHED_THREADS: set["BackgroundThread"] = set()
+
+
+def wait_for_unfinished_threads():
+    for worker in list(_UNFINISHED_THREADS):
+        try:
+            worker.stop_soon()
+            worker.wait()
+        except RuntimeError:
+            continue
+    _UNFINISHED_THREADS.clear()
+
+
+atexit.register(wait_for_unfinished_threads)
+
+
+class BackgroundThread(QThread):
+    def __init__(self):
+        super().__init__()
+        self.finished.connect(self._forget)
+
+    def start(self):
+        _UNFINISHED_THREADS.add(self)
+        super().start()
+
+    def stop_soon(self):
+        self.requestInterruption()
+
+    def _forget(self):
+        _UNFINISHED_THREADS.discard(self)
+
+
+class ClipWaveformWorker(BackgroundThread):
     waveform_ready = Signal(int, object, float)
     decode_slots = QSemaphore(WAVEFORM_DECODE_SLOTS)
 
-    def __init__(self, clip_id, path, points=512, parent=None):
-        super().__init__(parent)
+    def __init__(self, clip_id, path, points=512):
+        super().__init__()
         self.clip_id = clip_id
         self.path = path
         self.points = points
@@ -338,6 +371,9 @@ class ClipWaveformWorker(QThread):
 
     def cancel(self):
         self.cancelled = True
+
+    def stop_soon(self):
+        self.cancel()
 
     def run(self):
         self.decode_slots.acquire()
@@ -351,14 +387,14 @@ class ClipWaveformWorker(QThread):
             self.waveform_ready.emit(self.clip_id, waveform, duration)
 
 
-class ClipEditWorker(QThread):
+class ClipEditWorker(BackgroundThread):
     edit_ready = Signal(int, str, object)
     edit_failed = Signal(int, str, str)
     edit_cancelled = Signal(int, str)
     edit_progress = Signal(int, str, str, int)
 
-    def __init__(self, clip_id, label, job, parent=None):
-        super().__init__(parent)
+    def __init__(self, clip_id, label, job):
+        super().__init__()
         self.clip_id = clip_id
         self.label = label
         self.job = job
@@ -1302,7 +1338,7 @@ class ArrangerTimeline(QWidget):
             return None
         if job is None:
             job = self._clip_edit_job(clip, steps)
-        worker = ClipEditWorker(clip_id, label, job, parent=self)
+        worker = ClipEditWorker(clip_id, label, job)
         worker.edit_ready.connect(self._on_clip_edit_ready)
         worker.edit_failed.connect(self._on_clip_edit_failed)
         worker.edit_cancelled.connect(self._on_clip_edit_cancelled)
@@ -1395,9 +1431,7 @@ class ArrangerTimeline(QWidget):
                     "made": [path] if path != base_path else [],
                 }
 
-            worker = ClipEditWorker(
-                clip.id, CLIP_FOLLOW_LABEL, job, parent=self
-            )
+            worker = ClipEditWorker(clip.id, CLIP_FOLLOW_LABEL, job)
             worker.edit_ready.connect(self._on_clip_edit_ready)
             worker.edit_failed.connect(self._on_clip_edit_failed)
             worker.edit_progress.connect(self._on_clip_edit_progress)
@@ -1769,7 +1803,7 @@ class ArrangerTimeline(QWidget):
 
     def _start_waveform_worker(self, clip):
         self._prune_finished_workers()
-        worker = ClipWaveformWorker(clip.id, clip.path, parent=self)
+        worker = ClipWaveformWorker(clip.id, clip.path)
         worker.waveform_ready.connect(self._on_waveform_ready)
         worker.finished.connect(self._prune_finished_workers)
         self._waveform_workers.append(worker)
