@@ -24,6 +24,8 @@ DRAWS = 24
 GLIDE_S = 0.06
 BRIDGE_S = 0.15
 EDGE_S = 0.06
+PERIODIC_MIN = 0.85
+PERIOD_REACH = 0.03
 WALK_STEPS = (-2, -1, -1, 1, 1, 2)
 START_MOVES = (-2, -1, 1, 2)
 TRANSFORMS = ("invert", "walk")
@@ -217,6 +219,40 @@ def widened(values, runs, reach):
     return out
 
 
+def periodicity(mono, hz, frame):
+    if not np.isfinite(hz) or hz <= 0:
+        return 0.0
+    lag = tuning.ANALYSIS_RATE / hz
+    size = int(2 * lag)
+    start = frame * tuning.HOP
+    longest = int(lag * (1 + PERIOD_REACH)) + 1
+    if start + size + longest > len(mono):
+        return 0.0
+    head = mono[start : start + size]
+    energy = float(np.dot(head, head))
+    if energy <= 1e-10:
+        return 0.0
+    best = 0.0
+    for shift in range(int(lag * (1 - PERIOD_REACH)), longest + 1):
+        tail = mono[start + shift : start + shift + size]
+        both = np.sqrt(energy * float(np.dot(tail, tail)))
+        if both > 0:
+            best = max(best, float(np.dot(head, tail)) / both)
+    return best
+
+
+def pitched(mono, hz, runs, reach_frames):
+    keep = np.zeros(len(hz), dtype=bool)
+    for start, stop in runs:
+        keep[start:stop] = True
+    near = np.zeros(len(hz), dtype=bool)
+    for start, stop in joined(runs, reach_frames):
+        near[max(start - reach_frames, 0) : stop + reach_frames] = True
+    for frame in np.flatnonzero(near & ~keep):
+        keep[frame] = periodicity(mono, hz[frame], frame) >= PERIODIC_MIN
+    return keep
+
+
 def _analysis(mono, should_stop):
     options = VocalMelodyOptions(
         sample_rate=tuning.ANALYSIS_RATE,
@@ -266,6 +302,9 @@ def sing_new_tune(data, sample_rate, seed=0, key=None, should_stop=None):
     sung_runs = joined(runs, gap)
     pitch = widened(bridged(smooth, runs, gap), sung_runs, edge)
     shift = widened(bridged(shift, runs, gap), sung_runs, edge)
+    keep = pitched(mono, librosa.midi_to_hz(pitch), runs, max(gap, edge))
+    pitch = np.where(keep, pitch, np.nan)
+    shift = np.where(keep, shift, 0.0)
     sung = tuning.retuned(
         channels, sample_rate, librosa.midi_to_hz(pitch), shift
     )

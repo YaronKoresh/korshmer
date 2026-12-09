@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - New-tune vocals hold steady notes instead of trembling and jumping.
 - New-tune vocals no longer crack between sung notes.
 - Remixed vocals sit clearly above the new backing.
+- New-tune vocals keep breaths and consonants clean.
 - Layer over editor follows sung vocal clips again.
 - Converted notes and drums stay audible in quiet sections.
 - Editor playback levels notes like exports, so vocals stay balanced.

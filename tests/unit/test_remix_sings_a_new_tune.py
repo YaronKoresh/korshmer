@@ -164,3 +164,19 @@ def test_the_soft_edges_of_a_sung_run_move_with_it():
 
 def test_runs_with_short_breaks_join_into_one():
     assert new_tune.joined([(0, 5), (7, 9), (20, 30)], 2) == [(0, 9), (20, 30)]
+
+
+def test_only_pitched_sound_between_sung_runs_is_moved():
+    hz = 220.0
+    hop = new_tune.tuning.HOP
+    rate = new_tune.tuning.ANALYSIS_RATE
+    t = np.arange(40 * hop) / rate
+    mono = np.sin(2 * np.pi * hz * t)
+    noise = np.random.default_rng(0).standard_normal(10 * hop)
+    mono[20 * hop : 30 * hop] = noise
+    pitch = np.full(40, hz)
+
+    keep = new_tune.pitched(mono, pitch, [(0, 15), (35, 40)], reach_frames=20)
+
+    assert keep[16] and keep[33]
+    assert not keep[22:28].any()
