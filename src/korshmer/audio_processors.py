@@ -680,7 +680,14 @@ def _prepared_events(fs, sfid, instruments_batch, bpm, available_kits):
     return ordered_events
 
 
-def _played_events(fs, ordered_events, sr, stop_callback=None, on_chunk=None):
+def _played_events(
+    fs,
+    ordered_events,
+    sr,
+    stop_callback=None,
+    on_chunk=None,
+    tail_seconds=TAIL_SECONDS,
+):
     audio_left = []
     audio_right = []
     rendered = 0
@@ -739,7 +746,7 @@ def _played_events(fs, ordered_events, sr, stop_callback=None, on_chunk=None):
             f"{MAX_SIMULTANEOUS_NOTES} simultaneous notes limit."
         )
 
-    if not advance(int(TAIL_SECONDS * sr)):
+    if not advance(int(tail_seconds * sr)):
         return None
 
     if not audio_left:

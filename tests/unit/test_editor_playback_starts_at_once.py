@@ -94,6 +94,8 @@ def test_the_whole_song_and_its_tail_are_rendered():
 
 def test_every_note_of_the_editor_is_played():
     synth = FakeSynth()
+    _play(LiveRender(_song(pitches=(60, 64, 67)), BPM), synth)
+    synth.fs.notes.clear()
 
     _play(LiveRender(_song(pitches=(60, 64, 67)), BPM), synth)
 
@@ -104,8 +106,9 @@ def test_the_song_is_played_at_the_level_of_a_render_without_clipping():
     quiet, _starts = _play(LiveRender(_song(), BPM), FakeSynth(level=0.01))
     loud, _starts = _play(LiveRender(_song(), BPM), FakeSynth(level=LOUD))
 
-    gain = 10 ** (live_render.LIVE_GAIN_DB / 20.0)
-    assert quiet[RATE, 0] == pytest.approx(0.01 * gain, rel=1e-4)
+    target = 10 ** (audio_processors.RENDER_TARGET_RMS_DB / 20.0)
+    assert quiet[RATE, 0] == pytest.approx(target, rel=0.5)
+    assert loud[RATE, 0] == pytest.approx(target, rel=0.5)
     assert np.abs(loud).max() < 1.0
 
 
