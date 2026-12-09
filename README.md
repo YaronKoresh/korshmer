@@ -125,7 +125,7 @@ If signing or its verification fails, the build fails.
 |----|----|
 | Convert audio to MIDI | Add the file with **✚ File** (or drop it on the window), select it and press **Start Processing**. It is also under **EFFECTS → Audio Tools → Audio to MIDI**. |
 | Import or merge MIDI | Use **✚ File** or drop the file on the window. **EDITOR → ✚ Import/Merge MIDI** adds it to the open song. |
-| Separate stems | **EFFECTS → Audio Tools → Stem Separation**. The **STEMS** tab chooses which stems a conversion uses. Accept **Load into editor** to get the vocals as an audio clip and the instruments as MIDI lanes. |
+| Separate stems | **EFFECTS → Audio Tools → Stem Separation**. The **STEMS** tab chooses which stems a conversion uses. Answer **Yes** when asked to load them into the editor to get the vocals as an audio clip and the instruments as MIDI lanes. |
 | Put an audio file on the timeline | Press 🎤 next to it in **My music**, or drag it onto the editor. |
 | Fix a clip | Right-click it: align to the beat, remove noise, improve the level, fix automatically, tune the voice, or move it one beat earlier or later. |
 | Generate a song | **MIDI Generator**: choose a style, a mood and roles, then **Generate → Editor**. The same seed always gives the same song, and an empty seed gives a new one. |
@@ -136,14 +136,14 @@ If signing or its verification fails, the build fails.
 
 # Features
 
-- **Editor**: a lane per instrument with mute, solo and visibility, plus velocity, quantize, humanize, transpose and full undo. You get time signatures from 2/4 to 12/8, a grid that starts at the real first bar line, adaptive snapping, and pitch slides that stay with their notes.
+- **Editor**: a lane per instrument with mute, solo and visibility, plus velocity, quantize, humanize, transpose and full undo. You get time signatures from 2/4 to 12/8, a grid that starts at the real first bar line (hold Alt to place off the grid), and pitch slides that stay with their notes.
 - **Audio clips**: you can trim a clip by dragging its edges. Fixes work on new files, so the original recording is never changed.
 - **Fix Clip Automatically**: splits a clip into vocals and music, splits each part at its pauses, cleans each part its own way, tunes the vocals to the key of the song, sets its level, and places it on the beat. Background noise or voice that the separation leaves behind is dropped. One undo brings back the original clip.
 - **Tempo**: changing the tempo keeps notes and clips on their beats and stretches clips from their original recording. Tempo detection gives a decimal BPM, and the bar lines follow the real downbeat, including a pickup.
 - **Conversion**: audio-to-MIDI uses basic-pitch, and stem separation uses Demucs plus an MDX vocal model. Drums are detected hit by hit into a General MIDI drum track.
 - **Song generator**: rule-based and needs no download. It builds sections, key and mode, chord movement, mood and instrument changes from a seed, and can layer new tracks over an existing song.
 - **Key detection**: names modes and other scales, such as Dorian or Maqam Hijaz, from where the music rests.
-- **Mixing and export**: pan per track and per clip, new audio clips that start balanced against the notes (vocals a little above), BS.1770 loudness, a true-peak ceiling (-1 dBTP by default), TPDF dither for 16-bit files, and Smart Mastering that heals hollow or thin sound and that you can cancel.
+- **Mixing and export**: pan per track and per clip, new audio clips that start balanced against the notes (vocals a little above), BS.1770 loudness, a true-peak ceiling (-1 dBTP by default for loudness and RMS targets), TPDF dither for 16-bit files, and Smart Mastering that heals hollow or thin sound and that you can cancel.
 - **Songs**: each song has a folder with its clips, MIDI, versions, backups, recordings and exports. Paths inside it are relative, so you can move the folder. A damaged song opens from its backups.
 
 The changes in each version are listed in [CHANGELOG.md](CHANGELOG.md).
@@ -157,7 +157,7 @@ Set these as environment variables before starting KORSHMER.
 | `KORSHMER_SOUNDFONT` | Path to a different SoundFont |
 | `KORSHMER_ENABLE_USER_PLUGINS=1` | Loads every plugin in `saved_data/plugins/` (see [Plugins](#plugins)) |
 | `KORSHMER_HEALTH_PORT` | Starts the local [health server](#health-server) on this port |
-| `KORSHMER_LOG_FORMAT=json` | One JSON object per log line (`time`, `level`, `logger`, `file`, `line`, `thread`, `message`, `exception`) |
+| `KORSHMER_LOG_FORMAT=json` | One JSON object per log line (`time`, `level`, `logger`, `file`, `line`, `thread`, `message`, plus `exception`, `stack`, `correlation_id` and any `extra` fields when they apply) |
 | `KORSHMER_LOG_CONSOLE_LEVEL` / `KORSHMER_LOG_FILE_LEVEL` | Lowest level for the console and for `korshmer.log`: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. The defaults are `INFO` and `DEBUG`. |
 | `KORSHMER_LOG_INCLUDE` / `KORSHMER_LOG_EXCLUDE` | Comma-separated components to keep or drop, for example `korshmer.audio,korshmer.network` |
 | `KORSHMER_OBS_PASSWORD`, `KORSHMER_TWITCH_TOKEN`, `KORSHMER_COPILOT_API_KEY` | Secrets. These are read before the system keychain. |
@@ -181,7 +181,7 @@ With `KORSHMER_HEALTH_PORT` set, KORSHMER answers HTTP requests on `127.0.0.1` o
 | `GET /health/metrics` | Counts, errors and mean/p95/max milliseconds for file, separation, tempo and transcription work |
 | `GET /health/traces` | Recent operations as trees of spans |
 | `GET /health/logs` | The last 1000 log lines at INFO or above. It accepts `since`, `level`, `component` and `limit`. |
-| `GET /health/logs/stream` | The same lines as Server-Sent Events, with up to 8 connections. A connection that stays silent for 30 seconds is closed. |
+| `GET /health/logs/stream` | The same lines as Server-Sent Events, with up to 8 connections. A keepalive comment is sent every 15 seconds while no line arrives. |
 
 ## Plugins
 
@@ -204,10 +204,10 @@ A plugin is Python code and runs with KORSHMER's own rights. Built-in plugins an
 | WAV | 16/24-bit PCM, 32-bit float | RIFF INFO | Nothing extra |
 | FLAC | 16/24-bit, compression 0-8 | Vorbis comments | Nothing extra |
 | OGG | Quality -1 to 10 | Vorbis comments | Nothing extra |
-| MP3 | CBR/VBR, 64-320 kbps | ID3v2 | FFmpeg |
+| MP3 | CBR 64-320 kbps, VBR quality 0-9 | ID3v2 | FFmpeg |
 | AAC | 64-320 kbps (`.m4a`) | iTunes atoms | FFmpeg |
 
-Audio with more than two channels is imported but exported as stereo or mono. DSD is not supported. When FFmpeg or a resample is missing, the export stops with an error and does not write a wrong file.
+Audio with more than two channels is imported but exported as stereo, with the extra channels folded into left and right. DSD is not supported. When FFmpeg or a resample is missing, the export stops with an error and does not write a wrong file.
 
 # Where files are stored
 
@@ -235,7 +235,7 @@ Secrets are kept in the system keychain or in environment variables, never in th
 | DLL errors when starting from source on Windows | Install the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist). |
 | KORSHMER does not start | Run `pip install -e .` again in the active `.venv`, then read `saved_data/logs/korshmer.log`. |
 | KORSHMER closed unexpectedly | Attach the newest file in `saved_data/logs/crash_reports/` to an issue. Native crashes are in `fatal-errors.log` in the same folder. |
-| No sound, crackling or dropouts | Choose the right device and a larger buffer (512 or 1024) in the **Audio preferences** card, and stop running conversions. |
+| No sound, crackling or dropouts | Choose the right device and a larger buffer (4096 or 8192) in the **Audio** card on the **EXPORT** tab, and stop running conversions. |
 | MIDI is silent | Check that `fluidsynth/soundfont.sf3` exists (or set `KORSHMER_SOUNDFONT`), and on Linux/macOS that the `fluidsynth` package is installed. |
 | A drumless song gets a drum track | Untick **Drums** in the conversion options. |
 | A file does not import | Install FFmpeg for AAC/M4A, or convert the file to WAV/FLAC/MP3. Move it to a path without special characters. |
@@ -256,7 +256,7 @@ ruff check .
 poe check
 ```
 
-`poe check` runs the full gate: compile, dead code, comment stripping, the pre-commit hooks, mypy and all the tests. On Windows, `scripts\check.bat` runs the same gate.
+`poe check` runs the full gate: compile, dead code, comment stripping, the pre-commit hooks, mypy, ruff lint and format, and the JS and Python tests. Comment stripping and formatting rewrite files, so commit first. On Windows, `scripts\check.bat` runs the same gate.
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 

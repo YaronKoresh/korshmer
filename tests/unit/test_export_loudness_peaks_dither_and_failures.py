@@ -487,3 +487,17 @@ class TestBehaviourThatMustStayAsItWas:
         original, _ = sf.read(str(source), dtype="int16")
         exported, _ = sf.read(str(output), dtype="int16")
         assert np.array_equal(exported, original)
+
+
+def test_a_surround_file_is_exported_as_stereo(manager, tmp_path):
+    rng = np.random.default_rng(3)
+    audio = rng.uniform(-0.5, 0.5, (RATE, 6))
+    _, output = _export_with(
+        manager, tmp_path, audio, {"format": "wav", "bit_depth": 24}
+    )
+    written, _ = sf.read(str(output))
+    assert written.shape == (RATE, 2)
+    assert np.max(np.abs(written)) <= np.max(np.abs(audio)) + 1e-4
+    centre = audio[:, 2:].sum(axis=1) * export_manager.SURROUND_FOLD_GAIN
+    expected = audio[:, 0] + centre
+    assert np.corrcoef(written[:, 0], expected)[0, 1] > 0.999

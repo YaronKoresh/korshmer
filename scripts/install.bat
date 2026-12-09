@@ -161,11 +161,16 @@ echo Installing/Updating Korshmer and all dependencies...
 call ..\.venv\Scripts\activate.bat
 python -m pip install --upgrade pip
 python -m pip install -e "..[dev]"
-python -m poethepoet hook
-call ..\.venv\Scripts\deactivate.bat
 if %errorlevel% neq 0 (
+    call ..\.venv\Scripts\deactivate.bat
     goto end_error
 )
+python -m poethepoet hook
+if %errorlevel% neq 0 (
+    call ..\.venv\Scripts\deactivate.bat
+    goto end_error
+)
+call ..\.venv\Scripts\deactivate.bat
 
 echo.
 echo [SUCCESS] Korshmer has been installed successfully.
