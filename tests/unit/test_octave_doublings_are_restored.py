@@ -6,7 +6,10 @@ import pytest
 import soundfile as sf
 
 from korshmer.midi.transcription_cleanup import (
+    MODEL_HOP,
     MODEL_LOWEST_PITCH,
+    MODEL_RATE,
+    MODEL_WINDOW_HOP_SAMPLES,
     model_frame_times,
     model_note_activation,
     restore_octave_doublings,
@@ -118,6 +121,19 @@ def test_model_activation_comes_with_frame_times():
     assert act.shape == (500, 88)
     assert len(times) == 500
     assert np.all(np.diff(times) > 0)
+
+
+def test_each_stitched_window_starts_where_its_audio_starts():
+    times = model_frame_times(1000)
+    per_window = 142
+
+    for window in range(1, 1000 // per_window):
+        first = window * per_window
+        start = window * MODEL_WINDOW_HOP_SAMPLES / MODEL_RATE
+        assert times[first] == pytest.approx(start)
+        assert times[first - 1] < times[first]
+    inside = np.diff(times[:per_window])
+    assert np.allclose(inside, MODEL_HOP / MODEL_RATE)
 
 
 def test_frame_times_match_the_model_when_it_can_be_loaded():

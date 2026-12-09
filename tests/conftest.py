@@ -56,6 +56,13 @@ def usual_auto_style(monkeypatch):
 
 
 @pytest.fixture
+def base_styles(monkeypatch):
+    from korshmer.midi_generation import genres
+
+    monkeypatch.setattr(genres, "FLAVORS", {})
+
+
+@pytest.fixture
 def mock_qt_app():
     from PySide6.QtWidgets import QApplication
 

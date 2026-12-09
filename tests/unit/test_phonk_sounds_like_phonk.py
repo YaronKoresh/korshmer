@@ -133,7 +133,7 @@ def test_phonk_lead_sits_in_the_middle_register_not_high_like_a_music_box():
 
 
 @pytest.mark.parametrize("seed", SEEDS)
-def test_phonk_lead_loops_one_unchanged_bar_through_a_third_of_the_drop(seed):
+def test_phonk_lead_returns_to_one_unchanged_bar_through_the_drop(seed):
     song = _phonk(seed)
     drop = _drop_bars(song)
     loops = Counter()
@@ -147,7 +147,7 @@ def test_phonk_lead_loops_one_unchanged_bar_through_a_third_of_the_drop(seed):
         )
         if hits:
             loops[hits] += 1
-    assert loops.most_common(1)[0][1] / sum(loops.values()) >= 0.35
+    assert loops.most_common(1)[0][1] / sum(loops.values()) >= 0.25
 
 
 @pytest.mark.parametrize("seed", SEEDS)

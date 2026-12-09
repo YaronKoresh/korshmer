@@ -20,7 +20,11 @@ MODEL_RATE = 22050
 MODEL_HOP = 256
 MODEL_WINDOW_FRAMES = (MODEL_RATE // MODEL_HOP) * 2
 MODEL_WINDOW_SAMPLES = MODEL_RATE * 2 - MODEL_HOP
-MODEL_ALIGNMENT_S = 0.0018
+MODEL_OVERLAP_FRAMES = 30
+MODEL_FRAMES_PER_WINDOW = MODEL_WINDOW_FRAMES - MODEL_OVERLAP_FRAMES
+MODEL_WINDOW_HOP_SAMPLES = (
+    MODEL_WINDOW_SAMPLES - MODEL_OVERLAP_FRAMES * MODEL_HOP
+)
 
 PITCH_RANGES = {
     "bass": (24, 72),
@@ -921,15 +925,12 @@ def model_note_activation(model_output):
 
 def model_frame_times(frame_count):
     frames = np.arange(frame_count)
-    seconds_per_frame = MODEL_HOP / MODEL_RATE
+    windows = frames // MODEL_FRAMES_PER_WINDOW
     window_shift = (
-        seconds_per_frame
-        * (MODEL_WINDOW_FRAMES - MODEL_WINDOW_SAMPLES / MODEL_HOP)
-        + MODEL_ALIGNMENT_S
+        MODEL_FRAMES_PER_WINDOW * MODEL_HOP - MODEL_WINDOW_HOP_SAMPLES
     )
-    return frames * seconds_per_frame - window_shift * np.floor(
-        frames / MODEL_WINDOW_FRAMES
-    )
+    samples = frames * MODEL_HOP - windows * window_shift
+    return samples / MODEL_RATE
 
 
 def _struck_with_others(note, starts, ordered):
