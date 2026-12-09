@@ -1,3 +1,4 @@
+import os
 import sys
 
 import numpy as np
@@ -169,6 +170,8 @@ def test_the_vocal_can_sing_a_new_tune(
 
     vocal = next(c for c in timeline.model.clips if c.kind == "vocals")
     assert vocal.path == retuned and "new tune" in vocal.name
+    assert os.path.isfile(retuned)
+    assert not os.path.isfile(tmp_path / "vocals.wav")
     assert ready == [(vocal.id, choice, None)]
     _remix(timeline, vocal, ("vocals",), monkeypatch, tmp_path, choice)
     assert len(set(seeds)) == 2

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from korshmer.audio_processing import remix_structure
 from korshmer.audio_processing.remix_structure import RemixChoice
 from korshmer.midi_generation import sung_lead
+from korshmer.mixins.actions.editor import REMIX_ROLES
 
 if not QApplication.instance():
     QApplication(sys.argv)
@@ -83,7 +84,8 @@ def test_a_remix_adds_a_backing_in_the_chosen_style_under_the_vocal(
     model = window.arranger.model
     names = [track.name for track in model.tracks.values()]
     assert len(names) >= 3 and model.note_count() > 50
-    assert not any("Vocals" in name or "Lead" in name for name in names)
+    assert sung_lead.SUNG_LEAD_NAME not in names
+    assert len(names) <= len(REMIX_ROLES)
     assert [c.id for c in model.clips] == [clip.id]
     assert not model.clip_by_id(clip.id).muted
     assert window.shown == []
@@ -147,3 +149,38 @@ def test_a_remix_can_add_a_lead_and_a_new_structure(
     assert end == pytest.approx(plan.end_s)
     assert window.arranger.model.note_count() > 50
     assert window.shown == []
+
+
+def _sung_line(path, seconds=16.0, rate=22050):
+    t = np.arange(int(0.45 * rate)) / rate
+    fade = np.minimum(1.0, np.minimum(t, t[::-1]) / 0.02)
+    pieces = []
+    for index in range(int(seconds / 0.5)):
+        if index % 8 == 7:
+            pieces.append(np.zeros(int(0.5 * rate)))
+            continue
+        hz = 440.0 * 2 ** ((TUNE[index % len(TUNE)] - 81) / 12)
+        tone = sum(0.3 / k * np.sin(2 * np.pi * k * hz * t) for k in (1, 2, 3))
+        pieces += [tone * fade, np.zeros(int(0.05 * rate))]
+    sf.write(str(path), np.concatenate(pieces).astype(np.float32), rate)
+    return str(path)
+
+
+def test_a_vocal_sung_to_a_new_tune_is_still_followed_by_the_backing(
+    window, tmp_path, monkeypatch
+):
+    from korshmer.audio_processing import clip_polish
+
+    monkeypatch.setattr(clip_polish, "DATA_DIR", tmp_path / "data")
+    voice = _sung_line(tmp_path / "voice.wav")
+    clip = window.arranger.add_audio_clip(voice, 0.0, kind="vocals")
+    _pick(window, monkeypatch, RemixChoice(style="Pop", new_tune=True))
+
+    window.arranger.make_remix(clip.id)
+    window.arranger.wait_for_clip_edits()
+    QApplication.processEvents()
+
+    sung = window.arranger.model.clip_by_id(clip.id)
+    assert sung.path != voice and os.path.isfile(sung.path)
+    assert window.shown == []
+    assert window.arranger.model.note_count() > 50

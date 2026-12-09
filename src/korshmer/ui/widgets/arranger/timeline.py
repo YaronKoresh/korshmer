@@ -426,6 +426,17 @@ class ClipEditWorker(BackgroundThread):
         self.edit_ready.emit(self.clip_id, self.label, result)
 
 
+def _sing_in_split(result, path):
+    from korshmer.audio_processing.clip_stems import VOCALS
+
+    if "split" not in result:
+        return
+    result["split"] = [
+        (kind, path, {"path": path}) if kind == VOCALS else (kind, old, fixed)
+        for kind, old, fixed in result["split"]
+    ]
+
+
 class ArrangerTimeline(QWidget):
     recording_saved = Signal(str)
     editor_play_request = Signal(object)
@@ -1242,6 +1253,7 @@ class ArrangerTimeline(QWidget):
                     made.append(path)
                     result["tune"] = (path, tune)
                     vocal = path
+                    _sing_in_split(result, vocal)
             if choice.structure:
                 report(REMIX_STRUCTURE_STAGE, 0, 1)
                 spans = structure.placed_spans(
@@ -1279,10 +1291,11 @@ class ArrangerTimeline(QWidget):
         vocal = next(part for part in parts if part.kind == VOCALS)
         if "tune" in result:
             path, _tune = result["tune"]
-            vocal.path = path
+            if vocal.path != path:
+                vocal.path = path
+                self._queue_waveform(vocal)
             vocal.tempo_base = None
             vocal.name = f"{vocal.name} ({REMIX_TUNE_NAME})"
-            self._queue_waveform(vocal)
         plan = result.get("plan")
         if plan is not None:
             parts = self._restructured(parts, plan)
