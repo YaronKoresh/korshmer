@@ -340,12 +340,13 @@ def test_ghost_removal_follows_an_explicit_choice_for_every_stem():
     assert off.remove_ghosts is False
 
 
-def test_other_stems_get_softer_thresholds_than_the_general_ones():
+def test_the_other_stem_holds_out_bleed_without_losing_quiet_notes():
     other = ModelOptions.for_stem("other.wav")
     general = ModelOptions()
 
-    assert other.onset_threshold < general.onset_threshold
+    assert other.onset_threshold > general.onset_threshold
     assert other.frame_threshold < general.frame_threshold
+    assert other.melodia_trick is False
     assert other.maximum_frequency == general.maximum_frequency
 
 

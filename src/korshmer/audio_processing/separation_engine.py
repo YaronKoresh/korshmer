@@ -25,6 +25,9 @@ VOCAL_BACKENDS = ("auto", "mdx", "demucs_ft", "demucs_6s")
 DEMUCS_MODEL = "htdemucs_6s"
 VOCAL_SPECIALIST_MODEL = "htdemucs_ft"
 VOCAL_SPECIALIST_INDEX = 3
+BASS_SPECIALIST_INDEX = 1
+BASS_FILE = "bass.wav"
+BASS_START = 0.9
 SAMPLE_RATE = 44100
 MIX_DIR = "_mix"
 ACCOMPANIMENT_DIR = "_accompaniment"
@@ -107,7 +110,7 @@ def _mdx_vocals(mix, mdx_overlap, report, should_stop):
     )
 
 
-def _specialist_vocals(mix, shifts, overlap, should_stop):
+def _specialist_stem(mix, member, stem, shifts, overlap, should_stop):
     import torch
     from demucs.apply import apply_model
     from demucs.pretrained import get_model
@@ -115,7 +118,7 @@ def _specialist_vocals(mix, shifts, overlap, should_stop):
     from korshmer.processing.device import get_device_manager
 
     _check_stop(should_stop)
-    model = get_model(VOCAL_SPECIALIST_MODEL).models[VOCAL_SPECIALIST_INDEX]
+    model = get_model(VOCAL_SPECIALIST_MODEL).models[member]
     _check_stop(should_stop)
     parameters = inspect.signature(apply_model).parameters
     extra = {}
@@ -138,7 +141,19 @@ def _specialist_vocals(mix, shifts, overlap, should_stop):
             **extra,
         )[0]
     sources = sources * scale + reference.mean()
-    return sources[model.sources.index("vocals")].cpu().numpy()
+    return sources[model.sources.index(stem)].cpu().numpy()
+
+
+def _specialist_vocals(mix, shifts, overlap, should_stop):
+    return _specialist_stem(
+        mix, VOCAL_SPECIALIST_INDEX, "vocals", shifts, overlap, should_stop
+    )
+
+
+def _specialist_bass(mix, shifts, overlap, should_stop):
+    return _specialist_stem(
+        mix, BASS_SPECIALIST_INDEX, "bass", shifts, overlap, should_stop
+    )
 
 
 def _extract_vocals(mix, options, report, should_stop):
@@ -205,16 +220,42 @@ def _write_scratch(data, job_dir, folder, track):
     return path
 
 
-def _write_vocals(stems_dir, vocals):
-    target = os.path.join(stems_dir, VOCALS_FILE)
+def _write_stem(stems_dir, name, audio):
+    target = os.path.join(stems_dir, name)
     subtype = STEM_SUBTYPE
     if os.path.isfile(target):
         subtype = sf.info(target).subtype
-    peak = float(np.max(np.abs(vocals))) if vocals.size else 0.0
-    vocals = vocals / np.float32(max(CLIP_MARGIN * peak, 1.0))
+    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+    audio = audio / np.float32(max(CLIP_MARGIN * peak, 1.0))
     sf.write(
-        target, np.ascontiguousarray(vocals.T), SAMPLE_RATE, subtype=subtype
+        target, np.ascontiguousarray(audio.T), SAMPLE_RATE, subtype=subtype
     )
+
+
+def _write_vocals(stems_dir, vocals):
+    _write_stem(stems_dir, VOCALS_FILE, vocals)
+
+
+def _refine_bass(stems_dir, music, options, report, should_stop):
+    if options.quality == "fast":
+        return False
+    shifts, overlap = QUALITY_PRESETS[options.quality][:2]
+    report(BASS_START, "Refining the bass...")
+    try:
+        bass = _specialist_bass(music, shifts, overlap, should_stop)
+    except InterruptedError:
+        raise
+    except Exception as exc:
+        _fall_back(
+            report,
+            "Bass model unavailable",
+            exc,
+            "keeping the bass of the six-stem model",
+        )
+        return False
+    _check_stop(should_stop)
+    _write_stem(stems_dir, BASS_FILE, bass)
+    return True
 
 
 def separate_with_label(
@@ -230,12 +271,11 @@ def separate_with_label(
     report(DECODE_END, "Audio ready")
     try:
         vocals, vocal_model = _extract_vocals(mix, options, report, should_stop)
+        music = mix if vocals is None else mix - vocals
         if vocals is None:
             source = _write_scratch(mix, job_dir, MIX_DIR, track)
         else:
-            source = _write_scratch(
-                mix - vocals, job_dir, ACCOMPANIMENT_DIR, track
-            )
+            source = _write_scratch(music, job_dir, ACCOMPANIMENT_DIR, track)
         _check_stop(should_stop)
         report(VOCALS_END, "Separating the instruments...")
         from korshmer.audio_processing import core_analysis
@@ -249,8 +289,12 @@ def separate_with_label(
         stems_dir = _locate_demucs_output(job_dir, DEMUCS_MODEL, track)
         if vocals is not None:
             _write_vocals(stems_dir, vocals)
+        refined = _refine_bass(stems_dir, music, options, report, should_stop)
         report(1.0, "Stems ready")
-        return stems_dir, "+".join(filter(None, [vocal_model, DEMUCS_MODEL]))
+        bass_model = f"{VOCAL_SPECIALIST_MODEL}-bass" if refined else None
+        return stems_dir, "+".join(
+            filter(None, [vocal_model, DEMUCS_MODEL, bass_model])
+        )
     finally:
         for folder in (MIX_DIR, ACCOMPANIMENT_DIR):
             shutil.rmtree(os.path.join(job_dir, folder), ignore_errors=True)

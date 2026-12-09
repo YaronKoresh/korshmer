@@ -14,7 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Dependencies allow newer releases, need librosa 0.10+, and install on Python 3.14.
 - Audio to MIDI keeps every part, separates at Best and saves 32-bit stems by default.
-- Audio to MIDI folds songs to mono before separation for cleaner notes.
+- Audio to MIDI separates in stereo with a dedicated bass model.
+- Audio to MIDI ignores stem bleed, giving cleaner bass and instrument notes.
 - Audio to MIDI quantizes to sixteenth notes by default.
 - Generated melodies answer their hook, and verses get their own tune.
 - Generated chords and pads use genre colours like sevenths, ninths and suspensions.
