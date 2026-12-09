@@ -20,14 +20,27 @@ BAND_LIMITS = {
 
 
 BASS_MODEL_SETTINGS = {
-    "onset_threshold": 0.5,
-    "frame_threshold": 0.3,
+    "onset_threshold": 0.6,
+    "frame_threshold": 0.5,
     "minimum_note_length": 80,
     "minimum_frequency": 30,
     "maximum_frequency": 500,
+    "melodia_trick": False,
 }
 
-OTHER_MODEL_SETTINGS = {"onset_threshold": 0.5, "frame_threshold": 0.3}
+PIANO_MODEL_SETTINGS = {
+    "onset_threshold": 0.6,
+    "frame_threshold": 0.3,
+    "melodia_trick": False,
+}
+
+OTHER_MODEL_SETTINGS = {
+    "onset_threshold": 0.6,
+    "frame_threshold": 0.3,
+    "melodia_trick": False,
+}
+
+GUITAR_MODEL_SETTINGS = {"onset_threshold": 0.5, "frame_threshold": 0.3}
 
 
 @dataclass(frozen=True)
@@ -60,6 +73,7 @@ class ModelOptions:
     minimum_note_length: float = 80
     minimum_frequency: float = 30
     maximum_frequency: float = 4000
+    melodia_trick: bool = True
 
     def as_kwargs(self):
         return asdict(self)
@@ -69,8 +83,12 @@ class ModelOptions:
         lower = stem_name.lower()
         if "bass" in lower:
             return cls(**BASS_MODEL_SETTINGS)
-        if "other" in lower or "guitar" in lower:
+        if "guitar" in lower:
+            return cls(**GUITAR_MODEL_SETTINGS)
+        if "other" in lower:
             return cls(**OTHER_MODEL_SETTINGS)
+        if "piano" in lower:
+            return cls(**PIANO_MODEL_SETTINGS)
         return cls()
 
 

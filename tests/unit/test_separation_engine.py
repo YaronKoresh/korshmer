@@ -40,6 +40,7 @@ class Recorder:
     def __init__(self, tmp_path):
         self.runs = []
         self.vocal_calls = []
+        self.bass_calls = []
         self.mdx_calls = 0
         self.model = tmp_path / "model.onnx"
         self.model.write_bytes(b"model")
@@ -59,6 +60,10 @@ class Recorder:
             progress(0.5, "half")
             progress(1.0, "done")
         return (mix * 0.25).astype(np.float32)
+
+    def specialist_bass(self, music, shifts, overlap, _should_stop):
+        self.bass_calls.append((music.copy(), shifts, overlap))
+        return (music * 0.5).astype(np.float32)
 
     def run_demucs(
         self, audio_file, output_dir, model_name="htdemucs_6s", **kwargs
@@ -98,6 +103,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(mdx_vocals, "ensure_mdx_model", recorder.ensure_model)
     monkeypatch.setattr(mdx_vocals, "separate_vocals", recorder.separate_vocals)
     monkeypatch.setattr(core_analysis, "run_demucs", recorder.run_demucs)
+    monkeypatch.setattr(engine, "_specialist_bass", recorder.specialist_bass)
     job_dir = tmp_path / "job"
     job_dir.mkdir()
     source = make_source(str(tmp_path / f"{TRACK}.wav"))
@@ -144,7 +150,7 @@ def test_balanced_uses_mdx_vocals_and_accompaniment_pass(
         mix * 0.25,
         atol=1e-5,
     )
-    assert label == "mdx+htdemucs_6s"
+    assert label == "mdx+htdemucs_6s+htdemucs_ft-bass"
 
 
 @pytest.mark.parametrize(
@@ -173,7 +179,7 @@ def test_missing_model_falls_back_to_demucs_ft_then_legacy(
     assert ft_calls == [specialist_call]
     assert env.rec.vocal_calls == []
     assert any("unavailable" in text for text in texts)
-    assert label == "htdemucs_ft+htdemucs_6s"
+    assert label == "htdemucs_ft+htdemucs_6s+htdemucs_ft-bass"
     assert os.path.basename(env.rec.runs[-1]["file"]) == f"{TRACK}.wav"
     assert np.allclose(env.rec.runs[-1]["data"].T, mix * 0.5, atol=1e-6)
     assert np.allclose(
@@ -184,6 +190,7 @@ def test_missing_model_falls_back_to_demucs_ft_then_legacy(
         raise RuntimeError("no weights")
 
     monkeypatch.setattr(engine, "_specialist_vocals", broken)
+    monkeypatch.setattr(engine, "_specialist_bass", broken)
     texts.clear()
     stems_dir, label = separate_with_label(
         env.source,
@@ -213,7 +220,7 @@ def test_a_failing_mdx_stage_falls_back_without_hiding_stop_requests(
         engine, "_specialist_vocals", lambda mix, *_a: mix * 0.5
     )
     _stems_dir, label = separate_with_label(env.source, env.job_dir)
-    assert label == "htdemucs_ft+htdemucs_6s"
+    assert label == "htdemucs_ft+htdemucs_6s+htdemucs_ft-bass"
 
     def cancelled(*_args, **_kwargs):
         raise InterruptedError("Stopped by user")
@@ -517,3 +524,58 @@ def test_a_demucs_without_callback_support_still_separates(monkeypatch):
     assert vocals.shape == (2, 100)
     with pytest.raises(InterruptedError):
         engine._specialist_vocals(mix, 1, 0.25, lambda: True)
+
+
+def test_the_bass_comes_from_the_bass_model_of_the_fine_tuned_bag(env):
+    stems_dir, _label = separate_with_label(
+        env.source, env.job_dir, SeparationOptions(quality="best")
+    )
+
+    mix = decoded(env.source)
+    ((music, shifts, overlap),) = env.rec.bass_calls
+    assert np.allclose(music, mix * 0.75, atol=1e-6)
+    assert (shifts, overlap) == (2, 0.25)
+    bass = os.path.join(stems_dir, "bass.wav")
+    assert sf.info(bass).subtype == "PCM_24"
+    assert np.allclose(decoded(bass), mix * 0.375, atol=1e-5)
+
+
+def test_fast_separation_keeps_the_six_stem_bass(env):
+    separate_with_label(
+        env.source, env.job_dir, SeparationOptions(quality="fast")
+    )
+
+    assert env.rec.bass_calls == []
+
+
+def test_a_missing_bass_model_keeps_the_six_stem_bass(env, monkeypatch):
+    def offline(*_args):
+        raise OSError("no network")
+
+    monkeypatch.setattr(engine, "_specialist_bass", offline)
+    messages = []
+
+    stems_dir, label = separate_with_label(
+        env.source,
+        env.job_dir,
+        SeparationOptions(quality="balanced"),
+        progress=lambda _f, text: messages.append(text),
+    )
+
+    assert label == "mdx+htdemucs_6s"
+    assert any("Bass model unavailable" in m for m in messages)
+    six_stem = decoded(os.path.join(stems_dir, "bass.wav"))
+    assert six_stem.shape[1] == 2000
+
+
+def test_the_bass_model_is_the_bass_member_of_the_bag(monkeypatch):
+    seen = {}
+
+    def stem(mix, member, name, shifts, overlap, should_stop):
+        seen.update(member=member, name=name)
+        return mix
+
+    monkeypatch.setattr(engine, "_specialist_stem", stem)
+    engine._specialist_bass(np.zeros((2, 10), np.float32), 1, 0.25, None)
+
+    assert seen == {"member": 1, "name": "bass"}

@@ -199,38 +199,50 @@ def test_model_options_default_and_kwargs():
     kwargs = options.as_kwargs()
     assert kwargs["onset_threshold"] == 0.55
     assert kwargs["frame_threshold"] == 0.375
+    assert kwargs["melodia_trick"] is True
     assert set(kwargs) == {
         "onset_threshold",
         "frame_threshold",
         "minimum_note_length",
         "minimum_frequency",
         "maximum_frequency",
+        "melodia_trick",
     }
 
 
 @pytest.mark.parametrize(
     "name", ["bass.wav", "Song_Bass.WAV", "my bass stem.wav"]
 )
-def test_bass_stems_get_softer_model_thresholds(name):
+def test_bass_stems_hold_out_bleed_and_stay_in_the_bass_range(name):
     bass = ModelOptions.for_stem(name)
     general = ModelOptions()
 
-    assert bass.onset_threshold < general.onset_threshold
-    assert bass.frame_threshold < general.frame_threshold
+    assert bass.onset_threshold > general.onset_threshold
+    assert bass.frame_threshold > general.frame_threshold
     assert bass.maximum_frequency <= 500
     assert bass.minimum_frequency <= 41
+    assert bass.melodia_trick is False
 
 
-@pytest.mark.parametrize("name", ["vocals.wav", "piano.wav"])
-def test_other_stems_keep_the_general_model_thresholds(name):
-    assert ModelOptions.for_stem(name) == ModelOptions()
+def test_vocal_stems_keep_the_general_model_thresholds():
+    assert ModelOptions.for_stem("vocals.wav") == ModelOptions()
 
 
-def test_guitar_stems_hear_softer_notes_like_the_other_stem():
+def test_piano_stems_take_clear_onsets_and_keep_quiet_notes():
+    piano = ModelOptions.for_stem("piano.wav")
+    general = ModelOptions()
+
+    assert piano.onset_threshold > general.onset_threshold
+    assert piano.frame_threshold < general.frame_threshold
+    assert piano.melodia_trick is False
+
+
+def test_guitar_stems_keep_their_softer_thresholds():
     guitar = ModelOptions.for_stem("guitar.wav")
 
-    assert guitar == ModelOptions.for_stem("other.wav")
+    assert guitar.onset_threshold < ModelOptions().onset_threshold
     assert guitar.frame_threshold < ModelOptions().frame_threshold
+    assert guitar.melodia_trick is True
 
 
 def test_prepare_tag_keeps_variant_files_apart(tmp_path):

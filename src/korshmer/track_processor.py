@@ -242,7 +242,7 @@ def process_track(
     model_options=None,
     music_options=None,
     separation_options=None,
-    mono_separation=True,
+    mono_separation=False,
 ):
     generated_files = []
 

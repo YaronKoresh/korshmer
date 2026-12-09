@@ -141,7 +141,7 @@ If signing or its verification fails, the build fails.
 - **Audio clips**: you can trim a clip by dragging its edges. Fixes work on new files, so the original recording is never changed.
 - **Fix Clip Automatically**: splits a clip into vocals and music, splits each part at its pauses, cleans each part its own way, tunes the vocals to the key of the song, sets its level, and places it on the beat. Background noise or voice that the separation leaves behind is dropped. One undo brings back the original clip.
 - **Tempo**: changing the tempo keeps notes and clips on their beats and stretches clips from their original recording. Tempo detection gives a decimal BPM, and the bar lines follow the real downbeat, including a pickup.
-- **Conversion**: audio-to-MIDI uses basic-pitch, and stem separation uses Demucs plus an MDX vocal model. Drums are detected hit by hit into a General MIDI drum track.
+- **Conversion**: audio-to-MIDI uses basic-pitch, and stem separation uses Demucs in stereo plus an MDX vocal model and the bass model of htdemucs_ft. Drums are detected hit by hit into a General MIDI drum track.
 - **Song generator**: rule-based and needs no download. It builds sections, key and mode, chord movement, mood and instrument changes from a seed, and can layer new tracks over an existing song.
 - **Key detection**: names modes and other scales, such as Dorian or Maqam Hijaz, from where the music rests.
 - **Mixing and export**: pan per track and per clip, new audio clips that start balanced against the notes (vocals a little above), BS.1770 loudness, a true-peak ceiling (-1 dBTP by default for loudness and RMS targets), TPDF dither for 16-bit files, and Smart Mastering that heals hollow or thin sound and that you can cancel.

@@ -1,3 +1,5 @@
+import inspect
+
 import numpy as np
 import soundfile as sf
 
@@ -17,7 +19,17 @@ def _stereo(tmp_path, left, right):
     return str(path)
 
 
-def test_stereo_songs_are_folded_to_mono_before_separation(tmp_path):
+def test_conversion_separates_in_stereo_by_default():
+    default = (
+        inspect.signature(track_processor.process_track)
+        .parameters["mono_separation"]
+        .default
+    )
+
+    assert default is False
+
+
+def test_a_requested_mono_fold_sums_both_channels(tmp_path):
     t = np.arange(SR) / SR
     left = 0.6 * np.sin(2 * np.pi * 220 * t)
     right = 0.2 * np.sin(2 * np.pi * 330 * t)
