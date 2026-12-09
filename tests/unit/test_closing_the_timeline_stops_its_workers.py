@@ -69,3 +69,40 @@ def test_stop_workers_asks_running_clip_edits_to_stop(tmp_path, monkeypatch):
 
     assert asked == ["stop", "wait"]
     arranger._clip_edit_workers = []
+
+
+def test_closing_waits_for_a_tempo_measurement_slower_than_the_timeout(
+    tmp_path, monkeypatch
+):
+    from korshmer.audio_processing import clip_polish
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    started = threading.Event()
+
+    def slow(_path):
+        started.set()
+        threading.Event().wait(0.5)
+        return 90.0
+
+    monkeypatch.setattr(clip_polish, "clip_file_tempo", slow)
+    arranger = ArrangerTimeline()
+    arranger.add_audio_clip(_wav(tmp_path), 0.0, find_tempo=True)
+    assert started.wait(2.0)
+    workers = list(arranger._clip_edit_workers)
+
+    arranger.stop_workers(timeout_ms=10)
+
+    assert workers and not any(worker.isRunning() for worker in workers)
+    arranger.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
+def test_closing_stops_a_tempo_follow_still_waiting_to_start():
+    QApplication.instance() or QApplication(sys.argv)
+    arranger = ArrangerTimeline()
+    arranger._tempo_follow_timer.start()
+
+    arranger.stop_workers()
+
+    assert not arranger._tempo_follow_timer.isActive()

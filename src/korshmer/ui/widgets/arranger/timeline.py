@@ -1029,7 +1029,9 @@ class ArrangerTimeline(QWidget):
             return None
         path = clip.path
 
-        def job(report, _cancelled):
+        def job(report, cancelled):
+            if cancelled():
+                raise clip_polish.ClipFixCancelled(CLIP_TEMPO_LABEL)
             report(CLIP_TEMPO_LABEL, 0, 1)
             return {
                 "tempo_found": clip_polish.clip_file_tempo(path),
@@ -1802,10 +1804,17 @@ class ArrangerTimeline(QWidget):
         self.track_panel.update_status()
 
     def stop_workers(self, timeout_ms=10000):
+        self._tempo_follow_timer.stop()
         self.cancel_waveforms()
         self.cancel_clip_edits()
         for worker in [*self._waveform_workers, *self._clip_edit_workers]:
-            worker.wait(timeout_ms)
+            if worker.wait(timeout_ms):
+                continue
+            logging.getLogger(__name__).warning(
+                f"Waiting for '{getattr(worker, 'label', 'a waveform')}' "
+                "to finish before the editor closes"
+            )
+            worker.wait()
 
     def closeEvent(self, event):
         self.stop_workers()
