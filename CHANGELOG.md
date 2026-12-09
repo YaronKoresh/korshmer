@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Audio clips get one-click stutter glitch and DJ scratch versions.
+- Audio clips get a one-click remix: new backing in a chosen style.
 
 ### Changed
 
@@ -24,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Layer over editor follows sung vocal clips again.
 - Converted notes and drums stay audible in quiet sections.
 - Editor playback levels notes like exports, so vocals stay balanced.
 - Skipping non-music parts leaves no silent gaps and keeps notes in time.

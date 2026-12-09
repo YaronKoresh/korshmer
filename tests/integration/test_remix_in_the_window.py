@@ -1,0 +1,118 @@
+import os
+import sys
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+
+from korshmer.midi_generation import sung_lead
+
+if not QApplication.instance():
+    QApplication(sys.argv)
+
+try:
+    from korshmer.__main__ import MainWindow
+except Exception as import_error:
+    MainWindow = None
+    MAIN_IMPORT_ERROR = str(import_error)
+else:
+    MAIN_IMPORT_ERROR = ""
+
+pytestmark = pytest.mark.integration
+
+TUNE = [69, 71, 72, 74, 76, 74, 72, 71, 69, 67, 69, 72, 74, 72, 71, 69]
+LINE = tuple(
+    (0.5 * i, 0.5 * i + 0.4, pitch, 90)
+    for bar in range(2)
+    for i, pitch in enumerate(TUNE, start=16 * bar)
+)
+
+
+@pytest.fixture
+def window(monkeypatch, tmp_path):
+    if MainWindow is None:
+        pytest.skip(f"MainWindow unavailable here: {MAIN_IMPORT_ERROR}")
+    from korshmer.mixins.actions import editor
+
+    monkeypatch.setattr(editor, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(lambda *a, **k: QMessageBox.Discard),
+    )
+    shown = []
+    for name in ("information", "warning", "critical"):
+        monkeypatch.setattr(
+            QMessageBox,
+            name,
+            staticmethod(lambda *a, **k: shown.append(a[2])),
+        )
+    win = MainWindow()
+    win.spin_bpm.setValue(120)
+    win.shown = shown
+    yield win
+    win.close()
+    QApplication.processEvents()
+
+
+def _vocal(window, tmp_path, line=LINE, monkeypatch=None):
+    path = tmp_path / "voice.wav"
+    sf.write(str(path), np.zeros((44100 * 16, 1), np.float32), 44100)
+    monkeypatch.setattr(sung_lead, "_transcribe", lambda _path: line)
+    return window.arranger.add_audio_clip(str(path), 0.0, kind="vocals")
+
+
+def _pick(monkeypatch, style, chosen=True):
+    asked = []
+
+    def get_item(_parent, title, _label, items, *_rest):
+        asked.append((title, items))
+        return style, chosen
+
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(get_item))
+    return asked
+
+
+def test_a_remix_adds_a_backing_in_the_chosen_style_under_the_vocal(
+    window, tmp_path, monkeypatch
+):
+    clip = _vocal(window, tmp_path, monkeypatch=monkeypatch)
+    asked = _pick(monkeypatch, "Pop")
+
+    assert window.arranger.make_remix(clip.id) is True
+
+    assert asked and "Pop" in asked[0][1] and "Auto" in asked[0][1]
+    model = window.arranger.model
+    names = [track.name for track in model.tracks.values()]
+    assert len(names) >= 3 and model.note_count() > 50
+    assert not any("Vocals" in name or "Lead" in name for name in names)
+    assert [c.id for c in model.clips] == [clip.id]
+    assert not model.clip_by_id(clip.id).muted
+    assert window.shown == []
+
+
+def test_closing_the_style_choice_changes_nothing(
+    window, tmp_path, monkeypatch
+):
+    clip = _vocal(window, tmp_path, monkeypatch=monkeypatch)
+    _pick(monkeypatch, "Pop", chosen=False)
+
+    window.arranger.make_remix(clip.id)
+
+    assert window.arranger.model.note_count() == 0
+
+
+def test_a_vocal_without_a_melody_gets_no_backing_and_a_reason(
+    window, tmp_path, monkeypatch
+):
+    clip = _vocal(window, tmp_path, line=(), monkeypatch=monkeypatch)
+    _pick(monkeypatch, "EDM")
+
+    window.arranger.make_remix(clip.id)
+
+    assert window.arranger.model.note_count() == 0
+    assert any("no sung melody" in text for text in window.shown)
