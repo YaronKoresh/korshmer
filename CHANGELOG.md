@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Audio clips get one-click stutter glitch and DJ scratch versions.
+
 ### Changed
 
 - Dependencies allow newer releases, need librosa 0.10+, and install on Python 3.14.

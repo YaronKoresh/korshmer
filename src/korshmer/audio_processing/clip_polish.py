@@ -32,13 +32,15 @@ QUALITY_TAG = "improved"
 TUNE_TAG = "tuned"
 TEMPO_TAG = "tempo"
 ELASTIC_TAG = "onbeat"
+GLITCH_TAG = "glitch"
+SCRATCH_TAG = "scratch"
 NOISE = "noise"
 QUALITY = "quality"
 TUNE = "tune"
 ALIGN = "align"
 EARLIER_TAGS = re.compile(
     rf"(_({NOISE_TAG}(?:{VOCALS}|{MUSIC})?|{QUALITY_TAG}|{TUNE_TAG}|{ELASTIC_TAG}"
-    rf"|{TEMPO_TAG}[0-9.]*|{VOCALS}|{MUSIC})"
+    rf"|{TEMPO_TAG}[0-9.]*|{GLITCH_TAG}[0-9]*|{SCRATCH_TAG}[0-9]*|{VOCALS}|{MUSIC})"
     rf"(_[0-9a-f]{{8}})?)+$"
 )
 CLEANED_TAG = re.compile(

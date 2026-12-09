@@ -100,6 +100,8 @@ CLIP_ALL_LABEL = "Fix Clip Automatically"
 CLIP_TUNE_LABEL = "Tune the Voice"
 CLIP_EARLIER_LABEL = "Move Clip One Beat Earlier"
 CLIP_LATER_LABEL = "Move Clip One Beat Later"
+CLIP_GLITCH_LABEL = "Make a Glitch Version"
+CLIP_SCRATCH_LABEL = "Make a Scratch Version"
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
@@ -399,6 +401,7 @@ class ArrangerTimeline(QWidget):
         self._unreadable_waveforms = set()
         self._clip_edit_workers = []
         self._clip_edit_files = set()
+        self._version_takes = {}
         self.notes_audio = notes_audio
         self._saved_clip_files = set()
         layout = QVBoxLayout(self)
@@ -1019,8 +1022,48 @@ class ArrangerTimeline(QWidget):
                 (CLIP_TUNE_LABEL, self.tune_clip_voice),
                 (CLIP_EARLIER_LABEL, self.move_clip_one_beat_earlier),
                 (CLIP_LATER_LABEL, self.move_clip_one_beat_later),
+                (CLIP_GLITCH_LABEL, self.make_glitch_version),
+                (CLIP_SCRATCH_LABEL, self.make_scratch_version),
             )
         ]
+
+    def make_glitch_version(self, clip_id):
+        from korshmer.audio_processing.clip_versions import GLITCH
+
+        return self._start_clip_version(clip_id, CLIP_GLITCH_LABEL, GLITCH)
+
+    def make_scratch_version(self, clip_id):
+        from korshmer.audio_processing.clip_versions import SCRATCH
+
+        return self._start_clip_version(clip_id, CLIP_SCRATCH_LABEL, SCRATCH)
+
+    def _start_clip_version(self, clip_id, label, style):
+        self.piano_roll.sync_model_from_scene()
+        clip = self.model.clip_by_id(clip_id)
+        if clip is None or self.clip_edit_running(clip_id):
+            return None
+        return self._start_clip_edit(
+            clip_id, label, (style,), self._clip_version_job(clip, style)
+        )
+
+    def _clip_version_job(self, clip, style):
+        from korshmer.audio_processing import clip_polish, clip_versions
+
+        take = self._version_takes.get((clip.id, style), 0) + 1
+        self._version_takes[(clip.id, style)] = take
+        audio = clip_polish.ClipAudio(
+            clip.path, clip.start, clip.offset, clip.duration
+        )
+        beats_at = self._clip_beats_at()
+        bar_beats = self.piano_roll.beats_per_bar
+        seed = clip_versions.version_seed(clip.path, style, take)
+
+        def job(report, cancelled):
+            return clip_versions.make_version(
+                audio, style, beats_at, bar_beats, seed, report, cancelled
+            )
+
+        return job
 
     def move_clip_one_beat_earlier(self, clip_id):
         return self.move_clip_by_beats(clip_id, -1.0)
@@ -1184,14 +1227,14 @@ class ArrangerTimeline(QWidget):
             )
         return result
 
-    def _start_clip_edit(self, clip_id, label, steps):
+    def _start_clip_edit(self, clip_id, label, steps, job=None):
         self.piano_roll.sync_model_from_scene()
         clip = self.model.clip_by_id(clip_id)
         if clip is None or self.clip_edit_running(clip_id):
             return None
-        worker = ClipEditWorker(
-            clip_id, label, self._clip_edit_job(clip, steps), parent=self
-        )
+        if job is None:
+            job = self._clip_edit_job(clip, steps)
+        worker = ClipEditWorker(clip_id, label, job, parent=self)
         worker.edit_ready.connect(self._on_clip_edit_ready)
         worker.edit_failed.connect(self._on_clip_edit_failed)
         worker.edit_cancelled.connect(self._on_clip_edit_cancelled)
@@ -1386,6 +1429,8 @@ class ArrangerTimeline(QWidget):
         from korshmer.audio_processing import clip_level
 
         notes = []
+        if "summary" in result:
+            notes.append(result["summary"])
         if "tuning" in result:
             from korshmer.audio_processing.vocal_tuning import summary
 
