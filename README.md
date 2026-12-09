@@ -130,7 +130,7 @@ If signing or its verification fails, the build fails.
 | Fix a clip | Right-click it: align to the beat, remove noise, improve the level, fix automatically, tune the voice, or move it one beat earlier or later. |
 | Generate a song | **MIDI Generator**: choose a style, a mood and roles, then **Generate → Editor**. The same seed always gives the same song, and an empty seed gives a new one. |
 | Add tracks to a song you have | **MIDI Generator → Layer over editor**. **Continue editor** extends the song past its end. |
-| Make a version of a clip | Right-click it. **Make a Glitch Version** adds stutters, reverses and tape stops on the beat. **Make a Scratch Version** cuts turntable scratches in at the ends of phrases. Run it again for another take; one undo brings the original back. |
+| Make a version of a clip | Right-click it. **Make a Glitch Version** builds stutter rolls, tape stops, half-time drops and rhythm gates on the beat. **Make a Scratch Version** mixes a short DJ scratch phrase under the music at the end of each 8-bar phrase. Run it again for another take; one undo brings the original back. |
 | Change the tempo | Use the BPM box or **Tap tempo** in the **THEORY** tab. Decimals are allowed. |
 | Save, open, export | Ctrl+S saves, Ctrl+O opens, Ctrl+E exports. Each song gets its own folder. |
 | Select many tracks | Ctrl-click, Shift-click or Ctrl+A in the track list. Mute, solo, delete, colour, instrument, level and pan then apply to all of them as one undo step. |

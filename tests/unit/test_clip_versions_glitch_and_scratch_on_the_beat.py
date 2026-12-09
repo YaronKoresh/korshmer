@@ -62,7 +62,12 @@ def test_a_version_changes_only_the_spots_it_plans_and_keeps_the_original(
     assert np.abs(after).max() <= np.abs(before).max() + 1e-4
 
 
-def test_glitches_fall_on_the_beat_and_fill_the_ends_of_phrases(tmp_path):
+def _span(event):
+    _kind, first, last = event
+    return round(first / RATE, 3), round(last / RATE, 3)
+
+
+def test_glitches_fall_on_the_beat_and_build_into_each_phrase(tmp_path):
     path, _before = _loop(tmp_path / "loop.wav")
 
     events = _version(path, "glitch", folder=tmp_path)["events"]
@@ -72,34 +77,53 @@ def test_glitches_fall_on_the_beat_and_fill_the_ends_of_phrases(tmp_path):
         assert first / sixteenth == pytest.approx(
             round(first / sixteenth), abs=0.01
         )
-    ends = {round(last / RATE, 3) for _kind, _first, last in events}
-    assert {4.0, 8.0, 12.0, 16.0} <= ends
-    phrase_ends = [e for e in events if round(e[2] / RATE, 3) in (8.0, 16.0)]
-    assert all(
-        kind in ("roll", "tape_stop", "reverse")
-        for kind, first, last in phrase_ends
-        if last - first == int(BEAT * RATE)
-    )
+    spans = {_span(event): event[0] for event in events}
+    assert spans[(15.0, 16.0)] in clip_versions.BIG_GLITCHES
+    assert spans[(14.0, 15.0)] == "gate"
+    assert spans[(7.5, 8.0)] in clip_versions.MIDDLE_GLITCHES
+    assert spans[(3.5, 4.0)] == "gate"
 
 
-def test_scratches_are_cut_in_on_the_last_beats_of_each_phrase(tmp_path):
-    path, _before = _loop(tmp_path / "loop.wav")
+def test_a_glitch_version_changes_enough_to_be_heard(tmp_path):
+    path, before = _loop(tmp_path / "loop.wav")
 
-    events = _version(path, "scratch", folder=tmp_path)["events"]
+    after = sf.read(_version(path, "glitch", folder=tmp_path)["path"])[0]
 
-    spans = [(round(a / RATE, 3), round(b / RATE, 3)) for _f, a, b in events]
-    assert (7.0, 7.5) in spans and (7.5, 8.0) in spans
-    assert (15.0, 15.5) in spans and (15.5, 16.0) in spans
-    assert (3.5, 4.0) in spans and (11.5, 12.0) in spans
-    assert (
-        dict(zip(spans, (f for f, _a, _b in events), strict=True))[(3.5, 4.0)]
-        == "chirp"
-    )
+    assert _changed(before, after).size > 0.15 * before.size
+
+
+def test_scratches_are_cut_in_rarely_at_the_end_of_each_phrase(tmp_path):
+    path, before = _loop(tmp_path / "loop.wav")
+
+    result = _version(path, "scratch", folder=tmp_path)
+
+    spans = [_span(event) for event in result["events"]]
+    assert spans[-4:] == [
+        (15.0, 15.25),
+        (15.25, 15.5),
+        (15.5, 15.75),
+        (15.75, 16.0),
+    ]
+    assert len(spans) <= 5
+    after = sf.read(result["path"])[0]
+    assert _changed(before, after).size < 0.12 * before.size
+
+
+def test_scratches_sit_under_the_music_instead_of_over_it(tmp_path):
+    path, before = _loop(tmp_path / "loop.wav")
+
+    result = _version(path, "scratch", folder=tmp_path)
+
+    after = sf.read(result["path"])[0]
+    for _fill, first, last in result["events"]:
+        level = np.mean(after[first:last] ** 2) / np.mean(
+            before[first:last] ** 2
+        )
+        assert 10 * np.log10(level) < 1.5
 
 
 def test_a_scratch_moves_the_record_forward_and_back_again():
     length = 22050
-    cycle = length // 2
     flat = np.ones((RATE, 1), dtype=np.float32)
     ramp = (np.arange(RATE, dtype=np.float32) / RATE)[:, None]
 
@@ -108,10 +132,10 @@ def test_a_scratch_moves_the_record_forward_and_back_again():
 
     loud = gain > 0.2
     where = np.where(loud, heard / np.where(loud, gain, 1.0), np.nan)
-    forward = where[: cycle // 2][loud[: cycle // 2]]
-    back = where[cycle // 2 : cycle][loud[cycle // 2 : cycle]]
-    assert np.all(np.diff(forward) >= -1e-6)
-    assert np.all(np.diff(back) <= 1e-6)
+    forward = where[: length // 2][loud[: length // 2]]
+    back = where[length // 2 :][loud[length // 2 :]]
+    assert np.all(np.diff(forward) >= -1e-4)
+    assert np.all(np.diff(back) <= 1e-4)
     assert back[-1] < forward[-1]
 
 
@@ -120,9 +144,52 @@ def test_the_chirp_closes_the_fader_on_the_way_back():
 
     gain = clip_versions.scratch_piece(flat, 0, 22050, RATE, "chirp")[:, 0]
 
-    cycle = 22050 // 2
-    assert gain[int(0.25 * cycle)] > 0.5
-    assert gain[int(0.75 * cycle)] == pytest.approx(0.0, abs=1e-6)
+    assert gain[int(0.25 * 22050)] > 0.5
+    assert gain[int(0.75 * 22050)] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_slow_scratch_sounds_darker_than_a_fast_one():
+    time = np.arange(RATE) / RATE
+    bright = np.sin(2 * np.pi * 6000 * time).astype(np.float32)[:, None]
+
+    slow = clip_versions.scratch_piece(bright, 0, RATE, RATE, "baby", reach=300)
+    fast = clip_versions.scratch_piece(
+        bright, 0, RATE, RATE, "baby", reach=9000
+    )
+
+    assert np.sqrt(np.mean(slow**2)) < 0.5 * np.sqrt(np.mean(fast**2))
+
+
+def test_a_stutter_build_rises_in_pitch_toward_the_drop():
+    time = np.arange(RATE) / RATE
+    tone = np.sin(2 * np.pi * 440 * time).astype(np.float32)[:, None]
+
+    built = clip_versions._roll(tone, 0, RATE // 2, RATE)[:, 0]
+
+    def pitch(part):
+        spectrum = np.abs(np.fft.rfft(part * np.hanning(part.size)))
+        return np.argmax(spectrum) * RATE / part.size
+
+    early, late = built[:4096], built[-4096:]
+    assert pitch(late) > 1.3 * pitch(early)
+
+
+def test_a_tape_stop_slows_down_into_silence():
+    tone = np.full((RATE, 2), 0.5, dtype=np.float32)
+
+    stopped = clip_versions._tape_stop(tone, 0, RATE // 2, RATE)
+
+    assert np.abs(stopped[-1]).max() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_an_effect_blends_back_into_the_song_without_a_click():
+    out = np.ones((1000, 1), dtype=np.float32)
+
+    clip_versions._splice(out, np.zeros((400, 1), np.float32), 300, RATE)
+
+    assert out[299, 0] == 1.0 and out[700, 0] == 1.0
+    assert out[699, 0] > 0.9 and out[300, 0] > 0.9
+    assert out[500, 0] == 0.0
 
 
 def test_the_same_take_repeats_and_another_take_differs(tmp_path):
