@@ -23,6 +23,8 @@ INVENT_SHARE = 0.5
 ANSWER_ENDS = (0, 2, -3)
 ANSWER_END_WEIGHT = 2.0
 ANSWER_TURN_WEIGHT = 0.8
+ECHO_SHARE = 0.15
+ECHO_MOVES = (-2, -1, 0, 1, 2)
 
 PHRASES = {
     "chorus": (
@@ -246,6 +248,43 @@ def _draw(rng, rhythm, spec, mood=None, start=None):
     return steps
 
 
+def echo_rhythm(rng, spec, feel):
+    source = fit_density(
+        rng, rng.choice(spec.rhythms), feel.density, spec, feel.sustain
+    )
+    head = tuple(
+        (onset, min(length, HEAD_END - onset))
+        for onset, length in source
+        if onset < HEAD_END
+    )
+    whole = head + tuple((onset + HEAD_END, length) for onset, length in head)
+    if feel.sustain and whole:
+        onset = whole[-1][0]
+        whole = (*whole[:-1], (onset, STEPS - onset))
+    if not spec.min_notes <= len(whole) <= MAX_NOTES:
+        return None
+    return whole
+
+
+def _snap(steps, rhythm, rng):
+    return [
+        min(CHORD_STEPS, key=lambda c, s=step: (abs(c - s), rng.random()))
+        if strong(*note)
+        else step
+        for step, note in zip(steps, rhythm, strict=True)
+    ]
+
+
+def _echo_steps(rng, rhythm, spec, mood):
+    half = len(rhythm) // 2
+    head = _draw(rng, rhythm[:half], spec, mood)
+    move = rng.choice(ECHO_MOVES)
+    tail = [max(LOW_STEP, min(HIGH_STEP, step + move)) for step in head]
+    if move == 0:
+        tail[-1] = min(CHORD_STEPS, key=lambda c: (abs(c - tail[-1] + 1), c))
+    return head + _snap(tail, rhythm[half:], rng)
+
+
 def _turns(moves):
     signs = [1 if m > 0 else -1 for m in moves if m]
     return sum(1 for a, b in zip(signs, signs[1:], strict=False) if a != b)
@@ -333,11 +372,20 @@ def make_hook(rng, style="Pop", mood="Uplifting", avoid=None):
     taken = () if avoid is None else (tuple((o, l) for o, l, _ in avoid.notes),)
     best, best_score = None, None
     for _ in range(CANDIDATES):
-        rhythm = _shift_rhythm(rng, _pick_rhythm(rng, spec), spec.shift)
-        rhythm = fit_density(rng, rhythm, feel.density, spec, feel.sustain)
+        echo = (
+            echo_rhythm(rng, spec, feel) if rng.random() < ECHO_SHARE else None
+        )
+        if echo is not None:
+            rhythm = echo
+        else:
+            rhythm = _shift_rhythm(rng, _pick_rhythm(rng, spec), spec.shift)
+            rhythm = fit_density(rng, rhythm, feel.density, spec, feel.sustain)
         if rhythm in taken:
             continue
-        steps = _draw(rng, rhythm, spec, feel)
+        if echo is not None:
+            steps = _echo_steps(rng, rhythm, spec, feel)
+        else:
+            steps = _draw(rng, rhythm, spec, feel)
         score = score_hook(rhythm, steps, spec, mood) + rng.random() * 0.4
         score += SHAPE_WEIGHT * shape_fit(shape, steps)
         if not sticks(steps, spec):

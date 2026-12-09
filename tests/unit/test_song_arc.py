@@ -16,6 +16,8 @@ from korshmer.midi_generation.composer import (
     plan_acts,
 )
 
+pytestmark = pytest.mark.usefixtures("base_styles")
+
 BPM = 120.0
 BAR = 240.0 / BPM
 ARC_SEEDS = range(1, 31)

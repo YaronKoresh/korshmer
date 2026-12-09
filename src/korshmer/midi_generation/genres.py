@@ -377,7 +377,320 @@ GENRES["Phonk/House"] = _p(
     GENRES["Phonk"].texture_short,
     kits=(KIT_DANCE, KIT_ELECTRONIC),
 )
-FLAVORS = {"Phonk": ("Phonk", "Phonk", "Phonk/Memphis", "Phonk/House")}
+
+
+def _flavor(name, kit, kits, **programs):
+    base = GENRES[name.split(FLAVOR_JOIN)[0]]
+    GENRES[name] = _p(
+        name,
+        {**base.programs, **programs},
+        kit,
+        base.texture_long,
+        base.texture_short,
+        kits=kits,
+    )
+
+
+_flavor(
+    "Pop/Synth",
+    KIT_ELECTRONIC,
+    (KIT_DANCE, KIT_STANDARD),
+    melody=(87, 84, 62, 90, 82, 4),
+    chords=(90, 62, 50, 88, 5, 4),
+    bass=(38, 39, 87, 34, 33),
+    pad=(88, 89, 90, 95, 91, 50),
+    arp=(98, 84, 9, 5),
+)
+_flavor(
+    "Pop/Acoustic",
+    KIT_ROOM,
+    (KIT_BRUSH, KIT_STANDARD),
+    melody=(73, 24, 25, 0, 71, 40, 46, 22, 75),
+    chords=(25, 24, 0, 46, 1, 105),
+    bass=(32, 33, 35, 43, 34),
+    pad=(48, 49, 52, 53, 42, 41),
+    arp=(24, 25, 46, 12, 108, 107),
+    pluck=(24, 25, 46, 45, 105, 107, 110),
+)
+_flavor(
+    "Rock/Punk",
+    KIT_POWER,
+    (KIT_STANDARD, KIT_ROOM),
+    melody=(30, 29, 27, 31, 18, 62),
+    chords=(30, 29, 31, 27, 18),
+    bass=(34, 33, 35, 36, 37),
+)
+_flavor(
+    "Rock/Blues",
+    KIT_ROOM,
+    (KIT_STANDARD, KIT_BRUSH),
+    melody=(26, 27, 22, 65, 66, 29, 16),
+    chords=(16, 17, 18, 0, 3, 26, 27),
+    bass=(32, 33, 34, 35, 43),
+    counter=(22, 65, 66, 56, 61, 16),
+)
+_flavor(
+    "Hip-Hop/Boom Bap",
+    KIT_STANDARD,
+    (KIT_ROOM, KIT_BRUSH),
+    melody=(0, 48, 61, 56, 57, 11, 4, 71, 66),
+    chords=(0, 4, 48, 61, 19, 11, 2),
+    bass=(32, 33, 35, 43, 34),
+    pad=(48, 49, 61, 52, 89, 53),
+    counter=(56, 57, 61, 65, 66, 71, 60),
+)
+_flavor(
+    "Hip-Hop/Trap",
+    KIT_808,
+    (KIT_ELECTRONIC, KIT_DANCE),
+    melody=(9, 10, 14, 73, 108, 112, 11, 8, 79),
+    chords=(89, 90, 4, 52, 48, 11),
+    bass=(38, 39, 87, 34),
+    pad=(89, 94, 91, 52, 53, 99),
+)
+_flavor(
+    "Lo-Fi/Jazzhop",
+    KIT_BRUSH,
+    (KIT_JAZZ, KIT_ROOM),
+    melody=(4, 66, 65, 11, 56, 59, 73, 26),
+    chords=(4, 5, 26, 0, 11, 16),
+    bass=(32, 35, 33, 43, 34),
+    counter=(66, 65, 59, 71, 73, 11),
+)
+_flavor(
+    "Lo-Fi/Ambient",
+    KIT_ROOM,
+    (KIT_BRUSH, KIT_ELECTRONIC),
+    melody=(108, 46, 10, 8, 11, 79, 75, 92),
+    chords=(88, 89, 92, 4, 46, 94),
+    bass=(38, 35, 32, 39, 43),
+    pad=(88, 89, 92, 94, 95, 91, 99, 101),
+    arp=(46, 108, 10, 8, 11, 112),
+)
+_flavor(
+    "Jazz/Bossa",
+    KIT_BRUSH,
+    (KIT_JAZZ, KIT_ROOM),
+    melody=(73, 24, 65, 11, 66, 22, 71, 0),
+    chords=(24, 0, 4, 11, 26),
+    bass=(32, 33, 35, 43, 34),
+    pad=(48, 49, 52, 53, 73, 89),
+    pluck=(24, 25, 46, 11, 12, 45),
+)
+_flavor(
+    "Jazz/Swing",
+    KIT_JAZZ,
+    (KIT_BRUSH, KIT_ROOM),
+    melody=(56, 57, 65, 66, 71, 61, 64, 59),
+    chords=(61, 57, 0, 26, 16, 62),
+    bass=(32, 33, 35, 43, 34),
+    counter=(60, 57, 58, 64, 67, 61, 65),
+)
+_flavor(
+    "EDM/House",
+    KIT_DANCE,
+    (KIT_ELECTRONIC, KIT_808),
+    melody=(0, 4, 81, 90, 87, 62, 5),
+    chords=(0, 4, 90, 16, 5, 62),
+    bass=(38, 39, 33, 34, 87),
+    pad=(89, 90, 95, 50, 52, 91),
+)
+_flavor(
+    "EDM/Trance",
+    KIT_DANCE,
+    (KIT_ELECTRONIC, KIT_808),
+    melody=(81, 80, 84, 90, 62, 86, 82),
+    chords=(90, 81, 50, 62, 95, 51),
+    bass=(38, 39, 81, 87, 34),
+    pad=(95, 89, 94, 50, 91, 92, 101),
+    arp=(81, 80, 98, 84, 100, 9),
+)
+_flavor(
+    "Pop/Dance",
+    KIT_DANCE,
+    (KIT_ELECTRONIC, KIT_STANDARD),
+    melody=(4, 0, 62, 56, 87, 85),
+    chords=(0, 4, 90, 62, 61, 16),
+    bass=(38, 39, 34, 36, 33),
+    pad=(50, 48, 89, 90, 95),
+    arp=(98, 12, 9, 46),
+)
+_flavor(
+    "Pop/Ballad",
+    KIT_ROOM,
+    (KIT_BRUSH, KIT_STANDARD),
+    melody=(0, 40, 73, 48, 71, 68, 1, 52),
+    chords=(0, 1, 2, 48, 49, 46, 25),
+    bass=(32, 33, 35, 43, 42),
+    pad=(48, 49, 50, 52, 53, 89, 42),
+    counter=(40, 42, 41, 71, 73, 68, 60),
+)
+_flavor(
+    "Rock/Indie",
+    KIT_ROOM,
+    (KIT_STANDARD, KIT_POWER),
+    melody=(27, 26, 28, 25, 18, 73, 4),
+    chords=(27, 26, 25, 24, 4, 18, 2),
+    bass=(33, 34, 35, 32, 36),
+    arp=(27, 26, 25, 12, 11, 46, 9),
+)
+_flavor(
+    "Rock/Metal",
+    KIT_POWER,
+    (KIT_STANDARD, KIT_ROOM),
+    melody=(30, 29, 31, 84, 18),
+    chords=(30, 29, 31, 48, 19, 52),
+    bass=(34, 33, 35, 37, 36),
+    pad=(48, 49, 52, 19, 50, 61),
+    counter=(48, 52, 61, 19, 57, 60),
+)
+_flavor(
+    "Hip-Hop/Drill",
+    KIT_808,
+    (KIT_ELECTRONIC, KIT_STANDARD),
+    melody=(48, 49, 0, 11, 9, 14, 52, 71, 45),
+    chords=(48, 49, 0, 52, 19, 11),
+    bass=(38, 39, 87, 34),
+    pad=(48, 49, 52, 53, 89, 91),
+)
+_flavor(
+    "Hip-Hop/G-Funk",
+    KIT_STANDARD,
+    (KIT_808, KIT_ELECTRONIC),
+    melody=(84, 79, 4, 7, 16, 22),
+    chords=(4, 5, 16, 7, 90, 61),
+    bass=(38, 39, 36, 37, 33),
+    pad=(89, 90, 50, 52, 61, 53),
+    counter=(79, 22, 61, 53, 85),
+)
+_flavor(
+    "Lo-Fi/Bedroom",
+    KIT_ROOM,
+    (KIT_STANDARD, KIT_BRUSH),
+    melody=(27, 26, 24, 25, 4, 73, 108, 11),
+    chords=(27, 25, 24, 26, 4, 5),
+    bass=(33, 35, 34, 32, 36),
+    arp=(27, 25, 24, 46, 108, 11),
+)
+_flavor(
+    "Lo-Fi/Vapor",
+    KIT_ELECTRONIC,
+    (KIT_DANCE, KIT_ROOM),
+    melody=(4, 5, 89, 90, 82, 66, 11, 98),
+    chords=(4, 5, 88, 89, 90, 16),
+    bass=(38, 36, 37, 33, 35),
+    pad=(88, 89, 90, 91, 94, 95, 99),
+)
+_flavor(
+    "Jazz/Fusion",
+    KIT_ROOM,
+    (KIT_STANDARD, KIT_JAZZ),
+    melody=(4, 5, 66, 56, 27, 62, 85),
+    chords=(4, 5, 16, 90, 27, 62),
+    bass=(36, 37, 33, 34, 35),
+    pad=(89, 90, 50, 61, 62, 52),
+)
+_flavor(
+    "Jazz/Ballad",
+    KIT_BRUSH,
+    (KIT_JAZZ, KIT_ROOM),
+    melody=(0, 66, 65, 59, 73, 71, 11, 40),
+    chords=(0, 1, 4, 11, 26, 48),
+    bass=(32, 33, 35, 43, 42),
+    pad=(48, 49, 52, 53, 60, 89),
+    counter=(42, 40, 41, 71, 73, 60, 69),
+)
+_flavor(
+    "EDM/Dubstep",
+    KIT_ELECTRONIC,
+    (KIT_808, KIT_DANCE),
+    melody=(81, 87, 84, 86, 62, 63, 30),
+    chords=(81, 62, 63, 90, 50, 30),
+    bass=(38, 39, 87, 81, 84),
+    pad=(95, 91, 94, 101, 103, 99),
+)
+_flavor(
+    "EDM/Future Bass",
+    KIT_ELECTRONIC,
+    (KIT_808, KIT_DANCE),
+    melody=(81, 80, 98, 9, 8, 54, 85, 90),
+    chords=(90, 81, 62, 50, 88, 54),
+    bass=(38, 39, 87, 34, 81),
+    pad=(89, 90, 91, 94, 95, 54, 53),
+    arp=(98, 9, 8, 80, 81, 112),
+)
+_flavor(
+    "EDM/Techno",
+    KIT_DANCE,
+    (KIT_ELECTRONIC, KIT_808),
+    melody=(81, 80, 87, 84, 83, 98, 63),
+    chords=(81, 62, 63, 50, 90, 95),
+    bass=(38, 39, 87, 34, 36),
+    pad=(95, 96, 97, 99, 101, 103, 89),
+    arp=(80, 81, 83, 84, 98, 100),
+)
+_flavor(
+    "Phonk/Drift",
+    KIT_808,
+    (KIT_ELECTRONIC, KIT_DANCE),
+    melody=(113, 113, 114, 112, 115, 9),
+    arp=(113, 114, 115, 112, 117),
+    pluck=(113, 114, 115, 112, 116, 45),
+)
+_flavor(
+    "Phonk/Brazilian",
+    KIT_808,
+    (KIT_DANCE, KIT_ELECTRONIC),
+    melody=(113, 114, 85, 54, 115),
+    chords=(19, 52, 54, 85, 48, 90),
+    pad=(54, 53, 85, 91, 52, 95),
+    counter=(54, 85, 53, 52, 91, 102),
+)
+_flavor(
+    "Phonk/Wave",
+    KIT_808,
+    (KIT_ELECTRONIC, KIT_ROOM),
+    melody=(82, 87, 85, 54, 90, 113),
+    chords=(89, 90, 52, 19, 50, 95),
+    pad=(89, 90, 91, 94, 95, 52, 99),
+    counter=(54, 85, 53, 91, 82, 102),
+)
+FLAVORS = {
+    "Pop": ("Pop", "Pop/Synth", "Pop/Acoustic", "Pop/Dance", "Pop/Ballad"),
+    "Rock": ("Rock", "Rock/Punk", "Rock/Blues", "Rock/Indie", "Rock/Metal"),
+    "Hip-Hop": (
+        "Hip-Hop",
+        "Hip-Hop/Boom Bap",
+        "Hip-Hop/Trap",
+        "Hip-Hop/Drill",
+        "Hip-Hop/G-Funk",
+    ),
+    "Lo-Fi": (
+        "Lo-Fi",
+        "Lo-Fi/Jazzhop",
+        "Lo-Fi/Ambient",
+        "Lo-Fi/Bedroom",
+        "Lo-Fi/Vapor",
+    ),
+    "Jazz": ("Jazz", "Jazz/Bossa", "Jazz/Swing", "Jazz/Fusion", "Jazz/Ballad"),
+    "EDM": (
+        "EDM",
+        "EDM/House",
+        "EDM/Trance",
+        "EDM/Dubstep",
+        "EDM/Future Bass",
+        "EDM/Techno",
+    ),
+    "Phonk": (
+        "Phonk",
+        "Phonk",
+        "Phonk/Memphis",
+        "Phonk/House",
+        "Phonk/Drift",
+        "Phonk/Brazilian",
+        "Phonk/Wave",
+    ),
+}
 
 
 def parts(style):

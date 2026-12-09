@@ -10,6 +10,8 @@ import pytest
 from korshmer.midi_generation import ComposeOptions, compose, genre_feel
 from korshmer.midi_generation.engine import SONG_STYLES
 
+pytestmark = pytest.mark.usefixtures("base_styles")
+
 BPM = 120.0
 BEAT = 60.0 / BPM
 BAR = BEAT * 4

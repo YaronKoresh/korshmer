@@ -408,6 +408,15 @@ def _mood_rows(style):
     ]
 
 
+def _within_song(rows):
+    seeds = MOOD_SEEDS * len(MELODY_MOODS)
+    matrix = np.array([[row[key] for key in MOOD_MARGINS] for _, row in rows])
+    for seed in MOOD_SEEDS:
+        same = [i for i, found in enumerate(seeds) if found == seed]
+        matrix[same] -= matrix[same].mean(0)
+    return matrix
+
+
 @functools.cache
 def _mood_means():
     means = {}
@@ -469,7 +478,7 @@ def test_each_mood_has_the_character_its_name_promises():
 def test_the_mood_of_a_song_can_be_told_from_its_notes(style):
     rows = _mood_rows(style)
     names = [mood for mood, _ in rows]
-    matrix = np.array([[row[key] for key in MOOD_MARGINS] for _, row in rows])
+    matrix = _within_song(rows)
     scaled = (matrix - matrix.mean(0)) / (matrix.std(0) + 1e-9)
     right = 0
     for index, mood in enumerate(names):
@@ -485,7 +494,7 @@ def test_the_mood_of_a_song_can_be_told_from_its_notes(style):
         )
         right += guess == mood
 
-    assert right / len(rows) >= 0.75
+    assert right / len(rows) >= 0.9
 
 
 def test_auto_mood_plays_a_major_key_brighter_and_louder_than_a_minor_key():
