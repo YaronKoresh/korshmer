@@ -507,7 +507,9 @@ def _sits_centre(instrument):
     return all(int(c.value) == CC_PAN_CENTRE for c in pan_moves(instrument))
 
 
-def _render_with_guitar_amps(instruments, render_batch, sr, bpm=120.0):
+def _render_with_guitar_amps(
+    instruments, render_batch, sr, bpm=120.0, level=True
+):
     from korshmer.audio_processing import guitar_amp, render_polish
 
     own_pass = {}
@@ -551,6 +553,8 @@ def _render_with_guitar_amps(instruments, render_batch, sr, bpm=120.0):
     mix = np.zeros((length, 2), np.float32)
     for part in parts:
         mix[: len(part)] += part
+    if not level:
+        return mix
     return level_render(render_polish.polish_mix(mix, sr))
 
 
@@ -757,24 +761,11 @@ def _played_events(
     return np.vstack((final_left, final_right)).T
 
 
-def render_midi_to_wav(
-    midi_path, save_path, fluid_dir, sf3_path, bpm=120.0, stop_callback=None
+def _synth_render(
+    instruments, fluid_dir, sf3_path, bpm, stop_callback=None, apart=False
 ):
-    try:
-        pm = pretty_midi.PrettyMIDI(midi_path, initial_tempo=bpm)
-
-        has_notes = False
-        for inst in pm.instruments:
-            if len(inst.notes) > 0:
-                has_notes = True
-                break
-        if not has_notes:
-            print("Warning: MIDI file has no notes.")
-            return None
-    except Exception as e:
-        print(f"Error reading MIDI: {e}")
+    if len(instruments) == 0:
         return None
-
     sr = RENDER_SAMPLE_RATE
     available_kits = read_soundfont_kits(sf3_path)
     shared = _SharedSynth(fluid_dir, sr, sf3_path)
@@ -802,16 +793,49 @@ def render_midi_to_wav(
             print(f"FluidSynth Render Error: {e}")
             return None
 
-    instruments = pm.instruments
-    if len(instruments) == 0:
-        return None
-
     try:
-        final_audio = _render_with_guitar_amps(
-            instruments, render_batch, sr, bpm=bpm
-        )
+        if apart:
+            return [
+                _render_with_guitar_amps(
+                    [inst], render_batch, sr, bpm=bpm, level=False
+                )
+                if inst.notes
+                else None
+                for inst in instruments
+            ]
+        return _render_with_guitar_amps(instruments, render_batch, sr, bpm=bpm)
     finally:
         shared.close()
+
+
+def render_each_instrument(instruments, fluid_dir, sf3_path, bpm=120.0):
+    return _synth_render(
+        list(instruments), fluid_dir, sf3_path, bpm, apart=True
+    )
+
+
+def render_midi_to_wav(
+    midi_path, save_path, fluid_dir, sf3_path, bpm=120.0, stop_callback=None
+):
+    try:
+        pm = pretty_midi.PrettyMIDI(midi_path, initial_tempo=bpm)
+
+        has_notes = False
+        for inst in pm.instruments:
+            if len(inst.notes) > 0:
+                has_notes = True
+                break
+        if not has_notes:
+            print("Warning: MIDI file has no notes.")
+            return None
+    except Exception as e:
+        print(f"Error reading MIDI: {e}")
+        return None
+
+    sr = RENDER_SAMPLE_RATE
+    final_audio = _synth_render(
+        pm.instruments, fluid_dir, sf3_path, bpm, stop_callback
+    )
 
     if final_audio is not None:
         save_normalized_audio(save_path, final_audio, sr)

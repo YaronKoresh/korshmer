@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Audio to MIDI snaps to the key found in its notes, not a guess.
 - Audio to MIDI hears more guitar notes and keeps parts two stems share.
 - Audio to MIDI joins split held notes and drops leaked stem notes.
+- Converted parts keep their song balance, so quiet guitars stay heard.
 - Audio to MIDI keeps octave doublings in chords, so parts sound fuller.
 - Converted notes stay in time with the audio through long songs.
 - Smart Mastering keeps quiet and loud sections instead of flattening them.
