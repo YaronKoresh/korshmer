@@ -109,6 +109,7 @@ REMIX_TAKE = "remix"
 REMIX_TUNE_STAGE = "Singing a new tune"
 REMIX_STRUCTURE_STAGE = "Planning the new structure"
 REMIX_TUNE_NAME = "new tune"
+REMIX_VOCAL_LIFT_DB = 4.0
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
@@ -122,6 +123,11 @@ SNAP_HELP = (
 
 LEVEL_WINDOW_SECONDS = 0.05
 PLACEHOLDER_MARGIN = 24
+
+
+def _lift_remix_vocal(vocal):
+    vocal.balanced = True
+    vocal.gain = 10.0 ** (REMIX_VOCAL_LIFT_DB / 20.0)
 
 
 class LiveWaveformStrip(QWidget):
@@ -1182,6 +1188,8 @@ class ArrangerTimeline(QWidget):
                 return None
         changes_vocal = choice.new_tune or choice.structure
         if clip.kind == VOCALS and not changes_vocal:
+            self.model.snapshot()
+            _lift_remix_vocal(clip)
             self.remix_ready.emit(clip.id, choice, None)
             return True
         return self._start_clip_edit(
@@ -1289,6 +1297,7 @@ class ArrangerTimeline(QWidget):
             if part.kind != VOCALS:
                 part.muted = True
         vocal = next(part for part in parts if part.kind == VOCALS)
+        _lift_remix_vocal(vocal)
         if "tune" in result:
             path, _tune = result["tune"]
             if vocal.path != path:

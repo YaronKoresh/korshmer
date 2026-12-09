@@ -15,12 +15,15 @@ from korshmer.audio_processing.vocal_melody import (
 MAX_SHIFT = 4
 PULL_FROM = 2
 MAX_LEAP = 7
-SHORTEST_NOTE_S = 0.07
+SHORTEST_NOTE_S = 0.15
+NOTE_CHANGE = 0.7
 PHRASE_GAP_S = 0.45
 STABLE_DEGREES = (0, 2, 4)
 CHANGED_SHARE = 0.4
 DRAWS = 24
-GLIDE_S = 0.05
+GLIDE_S = 0.06
+BRIDGE_S = 0.15
+EDGE_S = 0.06
 WALK_STEPS = (-2, -1, -1, 1, 1, 2)
 START_MOVES = (-2, -1, 1, 2)
 TRANSFORMS = ("invert", "walk")
@@ -137,40 +140,81 @@ def changed_share(before, after):
     return sum(a != b for a, b in zip(before, after, strict=True)) / len(before)
 
 
+def _held_pieces(centre, shortest):
+    pieces, start, pitch, moved = [], 0, round(centre[0]), None
+    for index, value in enumerate(centre):
+        if abs(value - pitch) <= NOTE_CHANGE:
+            moved = None
+            continue
+        moved = index if moved is None else moved
+        if index - moved + 1 >= shortest:
+            pieces.append((start, moved))
+            start = moved
+            pitch = round(float(np.median(centre[moved : index + 1])))
+            moved = None
+    pieces.append((start, len(centre)))
+    return pieces
+
+
 def sung_notes(centre, runs, shortest):
     notes = []
     for start, stop in runs:
-        rounded = np.round(centre[start:stop])
-        edges = np.flatnonzero(np.diff(rounded)) + 1
-        pieces = [
-            (start + first, start + last)
-            for first, last in zip(
-                (0, *edges), (*edges, stop - start), strict=True
+        for first, last in _held_pieces(centre[start:stop], shortest):
+            pitch = int(
+                np.round(np.median(centre[start + first : start + last]))
             )
-        ]
-        merged = []
-        for first, last in pieces:
-            if merged and last - first < shortest:
-                merged[-1] = (merged[-1][0], last)
-            else:
-                merged.append((first, last))
-        if len(merged) > 1 and merged[0][1] - merged[0][0] < shortest:
-            merged[1] = (merged[0][0], merged[1][1])
-            merged.pop(0)
-        for first, last in merged:
-            pitch = int(np.round(np.median(centre[first:last])))
-            notes.append(SungNote(first, last, pitch))
+            notes.append(SungNote(start + first, start + last, pitch))
     return notes
 
 
-def tune_shift(length, notes, targets, glide):
+def tune_shift(length, notes, targets, glide, centre=None):
     shift = np.zeros(length)
     voiced = np.zeros(length, dtype=bool)
     for note, target in zip(notes, targets, strict=True):
-        shift[note.first : note.last] = target - note.pitch
+        held = note.pitch if centre is None else centre[note.first : note.last]
+        shift[note.first : note.last] = target - held
         voiced[note.first : note.last] = True
     smoothed = uniform_filter1d(shift, max(glide, 1), mode="nearest")
     return np.where(voiced, smoothed, 0.0)
+
+
+def bridged(values, runs, longest):
+    out = np.array(values, dtype=np.float64)
+    for (_, before), (after, _) in zip(runs, runs[1:], strict=False):
+        if 0 < after - before <= longest:
+            steps = np.linspace(0.0, 1.0, after - before + 2)[1:-1]
+            out[before:after] = out[before - 1] + steps * (
+                out[after] - out[before - 1]
+            )
+    return out
+
+
+def joined(runs, longest):
+    out = []
+    for start, stop in runs:
+        if out and start - out[-1][1] <= longest:
+            out[-1] = (out[-1][0], stop)
+        else:
+            out.append((start, stop))
+    return out
+
+
+def widened(values, runs, reach):
+    out = np.array(values, dtype=np.float64)
+    taken = np.zeros(len(out), dtype=bool)
+    for start, stop in runs:
+        taken[start:stop] = True
+    for start, stop in runs:
+        low = start
+        while low > 0 and start - low < reach and not taken[low - 1]:
+            low -= 1
+        high = stop
+        while high < len(out) and high - stop < reach and not taken[high]:
+            high += 1
+        out[low:start] = out[start]
+        out[stop:high] = out[stop - 1]
+        taken[low:high] = True
+    return out
 
 
 def _analysis(mono, should_stop):
@@ -215,9 +259,15 @@ def sing_new_tune(data, sample_rate, seed=0, key=None, should_stop=None):
     targets = new_pitches(
         notes, pitches, tonic, seed, int(PHRASE_GAP_S / hop_s)
     )
-    shift = tune_shift(len(smooth), notes, targets, int(GLIDE_S / hop_s))
+    shift = tune_shift(
+        len(smooth), notes, targets, int(GLIDE_S / hop_s), centre
+    )
+    gap, edge = int(BRIDGE_S / hop_s), int(EDGE_S / hop_s)
+    sung_runs = joined(runs, gap)
+    pitch = widened(bridged(smooth, runs, gap), sung_runs, edge)
+    shift = widened(bridged(shift, runs, gap), sung_runs, edge)
     sung = tuning.retuned(
-        channels, sample_rate, librosa.midi_to_hz(smooth), shift
+        channels, sample_rate, librosa.midi_to_hz(pitch), shift
     )
     sung = sung if data.ndim == 2 else sung[:, 0]
     moved = [abs(t - n.pitch) for n, t in zip(notes, targets, strict=True)]
