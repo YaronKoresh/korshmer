@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Dependencies allow newer releases, need librosa 0.10+, and install on Python 3.14.
 - Audio to MIDI keeps every part, separates at Best and saves 32-bit stems by default.
 - Audio to MIDI folds songs to mono before separation for cleaner notes.
 - Audio to MIDI quantizes to sixteenth notes by default.
@@ -23,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Audio to MIDI hears more guitar notes and keeps parts two stems share.
 - Audio to MIDI joins split held notes and drops leaked stem notes.
 - Audio to MIDI keeps octave doublings in chords, so parts sound fuller.
+- Converted notes stay in time with the audio through long songs.
 - Smart Mastering keeps quiet and loud sections instead of flattening them.
 - Smart Mastering eases loudness when limiting would squash a dynamic song.
 - Smart Mastering leaves true-peak headroom so encoded copies avoid clipping.
