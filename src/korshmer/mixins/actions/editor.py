@@ -15,6 +15,17 @@ from korshmer.mixins.files import audio_file_filter
 from korshmer.mixins.path_guard import reject_unsafe_path
 from korshmer.utils.tempo import validate_bpm
 
+GENERATOR_TITLE = "MIDI Generator"
+REMIX_TITLE = "Make a Remix"
+REMIX_ROLES = ("drums", "bass", "chords", "pad")
+REMIX_LEAD_ROLE = "counter"
+REMIX_END_NAME = "Remix end"
+REMIX_END_CONTROL = 110
+LAYER_MODE = "Layer over editor"
+REMIX_NO_MELODY = (
+    "Remix: no sung melody could be heard in the vocal, so no backing was made"
+)
+
 
 def _layers_dir():
     from korshmer.project_management.song_folder import midi_folder
@@ -70,14 +81,7 @@ class EditorActionsMixin:
         needs_scale = "Auto" in scale
         if not needs_root and not needs_scale:
             return root, scale
-        detected_root, detected_scale = "C", "Major"
-        notes = midi_notes(pm) if pm is not None else []
-        if notes:
-            try:
-                root_idx, detected_scale = find_key(notes)
-                detected_root = NOTE_NAMES[root_idx]
-            except Exception as e:
-                logging.debug(f"Key detection fallback: {e}")
+        detected_root, detected_scale = self._detected_key(pm)
         if needs_root:
             root = detected_root
         if needs_scale:
@@ -85,6 +89,17 @@ class EditorActionsMixin:
         if root not in NOTE_NAMES:
             root = "C"
         return root, scale
+
+    @staticmethod
+    def _detected_key(pm):
+        notes = midi_notes(pm) if pm is not None else []
+        if notes:
+            try:
+                root_idx, scale = find_key(notes)
+                return NOTE_NAMES[root_idx], scale
+            except Exception as e:
+                logging.debug(f"Key detection fallback: {e}")
+        return "C", "Major"
 
     def on_piano_roll_quantize(self):
         arranger = self._editor()
@@ -241,12 +256,142 @@ class EditorActionsMixin:
             logging.warning(f"Could not follow the sung vocals: {e}")
             return pm
 
+    def _load_composition(self, arranger, composition, options, replace, title):
+        instruments = [i for i in composition.tracks if i.notes]
+        if not instruments:
+            QMessageBox.information(
+                self, title, "The generator produced no notes."
+            )
+            return []
+        result = pretty_midi.PrettyMIDI(initial_tempo=options.bpm)
+        result.instruments = instruments
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        path = os.path.join(
+            _layers_dir(), f"Generated_{stamp}_seed{composition.seed}.mid"
+        )
+        try:
+            result.write(path)
+        except Exception as e:
+            logging.exception("Could not save the generated MIDI")
+            QMessageBox.critical(
+                self, title, f"Could not save the result:\n{e}"
+            )
+            return []
+        arranger.load_midi_file(
+            path, replace=replace, tempo=options.bpm, merge_instruments=True
+        )
+        roll = getattr(arranger, "piano_roll", None)
+        if (
+            options.grid_offset is None
+            and composition.grid_offset > 0
+            and hasattr(roll, "set_grid_offset")
+        ):
+            roll.set_grid_offset(composition.grid_offset)
+        publish(Event.OUTPUT_VIEW_REFRESH, output_dir=os.path.dirname(path))
+        self._show_editor_tab()
+        return instruments
+
+    @staticmethod
+    def _remix_options(choice, plan, root, scale, bpm, tracks, grid_offset):
+        roles = REMIX_ROLES + (REMIX_LEAD_ROLE,) if choice.lead else REMIX_ROLES
+        from korshmer.midi_generation import ComposeOptions
+
+        return ComposeOptions(
+            root=root,
+            scale=scale,
+            bpm=bpm,
+            style=choice.style,
+            roles=roles,
+            mode=LAYER_MODE,
+            existing_tracks=tracks,
+            grid_offset=grid_offset,
+            skip_empty_edges=plan is None,
+        )
+
+    @staticmethod
+    def _held_to(pm, end_s):
+        marker = pretty_midi.Instrument(program=0, name=REMIX_END_NAME)
+        marker.control_changes.append(
+            pretty_midi.ControlChange(REMIX_END_CONTROL, 0, float(end_s))
+        )
+        pm.instruments.append(marker)
+        return pm
+
+    def remix_over_vocals(self, clip_id, choice=None, plan=None):
+        from korshmer.audio_processing.remix_structure import (
+            RemixChoice,
+            plan_summary,
+        )
+        from korshmer.midi_generation import compose
+        from korshmer.midi_generation.song_match import has_vocal_lead
+
+        arranger = self._editor()
+        if arranger is None:
+            return None
+        choice = choice or RemixChoice()
+        bpm = self._current_bpm()
+        pm = self._editor_midi()
+        if pm is None:
+            pm = pretty_midi.PrettyMIDI(initial_tempo=bpm)
+        publish(Event.STATUS_UPDATE, text="Remix: listening to the vocal...")
+        pm = self._follow_sung_vocals(pm, arranger)
+        if not has_vocal_lead(pm):
+            publish(Event.STATUS_UPDATE, text=REMIX_NO_MELODY)
+            QMessageBox.information(self, REMIX_TITLE, REMIX_NO_MELODY)
+            return None
+        root, scale = self._detected_key(pm)
+        if plan is not None:
+            pm = self._held_to(pm, plan.end_s)
+        options = self._remix_options(
+            choice,
+            plan,
+            root,
+            scale,
+            bpm,
+            len(arranger.model.tracks),
+            self._editor_grid_offset(),
+        )
+        try:
+            composition = compose(options, existing=pm)
+        except Exception as e:
+            logging.exception("Remix failed")
+            publish(Event.STATUS_UPDATE, text="Remix failed")
+            QMessageBox.critical(self, REMIX_TITLE, f"Remix failed:\n{e}")
+            return None
+        composition.tracks = [
+            t for t in composition.tracks if t.name != REMIX_END_NAME
+        ]
+        instruments = self._load_composition(
+            arranger, composition, options, False, REMIX_TITLE
+        )
+        if not instruments:
+            return None
+        extras = [
+            text
+            for text in (
+                "the vocal sings a new tune" if choice.new_tune else "",
+                "a lead melody answers it" if choice.lead else "",
+                plan_summary(plan),
+            )
+            if text
+        ]
+        publish(
+            Event.STATUS_UPDATE,
+            text=(
+                f"Remixed in {composition.style} at {root} {scale}, "
+                f"{bpm:.0f} BPM: {len(instruments)} new tracks follow the "
+                "vocal and the old backing is muted"
+                + "".join(f"; {text}" for text in extras)
+            ),
+        )
+        return composition
+
     def run_midi_generator(self):
         try:
             from korshmer.midi_generation import ComposeOptions, compose
         except ImportError as e:
             QMessageBox.warning(
-                self, "MIDI Generator", f"Generation engine unavailable: {e}"
+                self, GENERATOR_TITLE, f"Generation engine unavailable: {e}"
             )
             return
 
@@ -276,7 +421,7 @@ class EditorActionsMixin:
             text=(
                 f"Layering over the editor in {root} {scale} "
                 f"at {bpm:.0f} BPM..."
-                if mode == "Layer over editor"
+                if mode == LAYER_MODE
                 else f"Generating {options.minutes:g} min in {root} {scale} "
                 f"at {bpm:.0f} BPM..."
             ),
@@ -285,50 +430,23 @@ class EditorActionsMixin:
             composition = compose(options, existing=pm)
         except ValueError as e:
             publish(Event.STATUS_UPDATE, text="MIDI Generator needs a setting")
-            QMessageBox.warning(self, "MIDI Generator", str(e))
+            QMessageBox.warning(self, GENERATOR_TITLE, str(e))
             return
         except Exception as e:
             logging.exception("MIDI Generator failed")
             publish(Event.STATUS_UPDATE, text="MIDI Generator failed")
             QMessageBox.critical(
-                self, "MIDI Generator", f"Generation failed:\n{e}"
+                self, GENERATOR_TITLE, f"Generation failed:\n{e}"
             )
             return
 
-        instruments = [i for i in composition.tracks if i.notes]
+        instruments = self._load_composition(
+            arranger, composition, options, replace, GENERATOR_TITLE
+        )
         if not instruments:
-            QMessageBox.information(
-                self, "MIDI Generator", "The generator produced no notes."
-            )
             return
-        result = pretty_midi.PrettyMIDI(initial_tempo=bpm)
-        result.instruments = instruments
-        stamp = time.strftime("%Y%m%d_%H%M%S")
-        path = os.path.join(
-            _layers_dir(), f"Generated_{stamp}_seed{composition.seed}.mid"
-        )
-        try:
-            result.write(path)
-        except Exception as e:
-            logging.exception("Could not save the generated MIDI")
-            QMessageBox.critical(
-                self, "MIDI Generator", f"Could not save the result:\n{e}"
-            )
-            return
-        arranger.load_midi_file(
-            path, replace=replace, tempo=bpm, merge_instruments=True
-        )
-        roll = getattr(arranger, "piano_roll", None)
-        if (
-            options.grid_offset is None
-            and composition.grid_offset > 0
-            and hasattr(roll, "set_grid_offset")
-        ):
-            roll.set_grid_offset(composition.grid_offset)
-        publish(Event.OUTPUT_VIEW_REFRESH, output_dir=os.path.dirname(path))
-        self._show_editor_tab()
         parts = ""
-        if mode == "Layer over editor":
+        if mode == LAYER_MODE:
             parts = " | " + ", ".join(
                 f"{s.name} {s.bars}" for s in composition.sections
             )

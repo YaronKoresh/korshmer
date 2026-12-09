@@ -41,7 +41,7 @@ def test_import_cleans_path_characters_in_name(manager_cls, tmp_path):
     manager = manager_cls(data_dir)
     assert manager.import_theme(source) == ".._evil"
     assert [p.name for p in data_dir.iterdir()] == ["theme_.._evil.json"]
-    assert [p.name for p in tmp_path.iterdir()] == ["data", "in.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["data", "in.json"]
 
 
 def test_import_uses_file_name_when_theme_name_is_missing(

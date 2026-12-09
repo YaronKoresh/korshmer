@@ -18,7 +18,7 @@ def _transcribe(path):
     from korshmer.audio_processing.vocal_melody import transcribe_vocal_melody
 
     return tuple(
-        (float(n.start_time), float(n.end_time), int(n.pitch), int(n.velocity))
+        (float(n.start), float(n.end), int(n.pitch), int(n.velocity))
         for n in transcribe_vocal_melody(path)
     )
 

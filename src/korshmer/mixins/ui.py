@@ -299,6 +299,10 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
             self.arranger.clip_edit_status.connect(
                 lambda text: publish(Event.STATUS_UPDATE, text=text)
             )
+        if hasattr(self.arranger, "remix_ready") and hasattr(
+            self, "remix_over_vocals"
+        ):
+            self.arranger.remix_ready.connect(self.remix_over_vocals)
         if hasattr(self.arranger, "midi_exported"):
             self.arranger.midi_exported.connect(
                 lambda p: publish(
