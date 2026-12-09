@@ -105,6 +105,8 @@ CLIP_SCRATCH_LABEL = "Make a Scratch Version"
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
+CLIP_TEMPO_LABEL = "Finding the tempo"
+SAME_BPM = 0.01
 STEMS_FOLDER = "Stems"
 SNAP_HELP = (
     "Snaps note edits to the current grid. Hold Alt while dragging to bypass."
@@ -720,7 +722,7 @@ class ArrangerTimeline(QWidget):
 
     def _on_audio_dropped(self, path):
         try:
-            self.add_audio_clip(path)
+            self.add_audio_clip(path, find_tempo=True)
         except AudioFormatError as e:
             QMessageBox.warning(self, "Audio Clip", str(e))
 
@@ -988,7 +990,13 @@ class ArrangerTimeline(QWidget):
         return path
 
     def add_audio_clip(
-        self, path, start_sec=0.0, name=None, kind="audio", gain=1.0
+        self,
+        path,
+        start_sec=0.0,
+        name=None,
+        kind="audio",
+        gain=1.0,
+        find_tempo=False,
     ):
         sanitize_path(path)
         path = usable_audio_path(path)
@@ -1006,7 +1014,65 @@ class ArrangerTimeline(QWidget):
         self._queue_waveform(clip)
         self._start_visible_waveforms()
         self._on_model_changed()
+        if find_tempo:
+            self.find_clip_tempo(clip.id)
         return clip
+
+    def _follows_one_tempo(self):
+        return self.model.tempo_map is None and self.model.normalized is None
+
+    def find_clip_tempo(self, clip_id):
+        from korshmer.audio_processing import clip_polish
+
+        clip = self.model.clip_by_id(clip_id)
+        if clip is None or not self._follows_one_tempo():
+            return None
+        path = clip.path
+
+        def job(report, _cancelled):
+            report(CLIP_TEMPO_LABEL, 0, 1)
+            return {
+                "tempo_found": clip_polish.clip_file_tempo(path),
+                "tempo_path": path,
+                "made": [],
+            }
+
+        return self._start_clip_edit(clip_id, CLIP_TEMPO_LABEL, ("tempo",), job)
+
+    def _plays_alone(self, clip):
+        return not self.model.notes and all(
+            other.id == clip.id for other in self.model.clips
+        )
+
+    def _apply_found_tempo(self, clip, result):
+        bpm = result["tempo_found"]
+        path = result["tempo_path"]
+        self._refresh_clip_edit_bar()
+        if (
+            bpm is None
+            or clip.source is not None
+            or not self._follows_one_tempo()
+            or (clip.tempo_base is not None and clip.tempo_base[0] != path)
+        ):
+            return
+        bpm = validate_bpm(bpm)
+        clip.tempo_base = (path, bpm)
+        song_bpm = float(self.model.tempo)
+        if abs(bpm - song_bpm) < SAME_BPM:
+            return
+        if self._plays_alone(clip):
+            self.piano_roll.set_tempo(bpm)
+            self.tempo_changed.emit(float(self.piano_roll.tempo))
+            self.clip_edit_status.emit(
+                f"'{clip.name}' plays at {bpm:g} BPM, "
+                "so the editor now runs at its tempo"
+            )
+            return
+        self.clip_edit_status.emit(
+            f"'{clip.name}' plays at {bpm:g} BPM, so it follows "
+            f"the editor's {song_bpm:g} BPM"
+        )
+        self.stretch_clips_to_tempo()
 
     def clip_menu_actions(self, position=None):
         clip_id = self.piano_roll.clip_id_for_menu(position)
@@ -1557,6 +1623,9 @@ class ArrangerTimeline(QWidget):
             return
         if "split" in result:
             self._apply_split(clip, result)
+            return
+        if "tempo_found" in result:
+            self._apply_found_tempo(clip, result)
             return
         kind = result.get("kind", clip.kind)
         if "parts" in result:

@@ -581,7 +581,13 @@ class FakeArranger:
         self.cleared = 0
 
     def add_audio_clip(
-        self, path, start_sec=0.0, name=None, kind="audio", gain=1.0
+        self,
+        path,
+        start_sec=0.0,
+        name=None,
+        kind="audio",
+        gain=1.0,
+        find_tempo=False,
     ):
         self.clips.append((path, start_sec, name, kind))
         self.gains.append(gain)

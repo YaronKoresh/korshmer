@@ -55,6 +55,8 @@ STRETCH_STAGE = "Matching the tempo of the song"
 BEAT_STAGE = "Finding the beat"
 FOLLOW_STAGE = "Stretching the clip to the new tempo"
 SAME_TEMPO_SHARE = 1e-4
+TEMPO_LISTEN_RATE = 22050
+TEMPO_LISTEN_S = 120.0
 SLOWEST_FOLLOW = 0.5
 FASTEST_FOLLOW = 2.0
 PARTS_STAGE = "Looking for separate parts"
@@ -295,6 +297,18 @@ def improve_quality_file(
         return path, readings
     target = fixed_clip_path(path, QUALITY_TAG, folder)
     return _write(target, improved, sample_rate), readings
+
+
+def clip_file_tempo(path):
+    from korshmer.audio_processing.tempo_estimation import estimate_tempo
+
+    data, sample_rate = _read(path)
+    mono = data[: int(TEMPO_LISTEN_S * sample_rate)].mean(axis=1)
+    if sample_rate != TEMPO_LISTEN_RATE:
+        mono = librosa.resample(
+            mono, orig_sr=sample_rate, target_sr=TEMPO_LISTEN_RATE
+        )
+    return estimate_tempo(mono, TEMPO_LISTEN_RATE)
 
 
 def follow_tempo_file(path, recorded_bpm, song_bpm, folder=None):

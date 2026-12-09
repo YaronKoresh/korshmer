@@ -249,7 +249,11 @@ class StemsActionsMixin:
         kind = classify_stem_name(path) or "audio"
         try:
             arranger.add_audio_clip(
-                str(path), max(0.0, float(start_sec)), name=name, kind=kind
+                str(path),
+                max(0.0, float(start_sec)),
+                name=name,
+                kind=kind,
+                find_tempo=True,
             )
         except Exception as exc:
             logger.error(f"Could not add clip {path}: {exc}")
