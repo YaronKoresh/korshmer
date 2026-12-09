@@ -70,7 +70,12 @@ def _mean_velocities(files):
     return means
 
 
-def _convert(tmp_path, monkeypatch, **options):
+def _convert(tmp_path, monkeypatch, render=None, **options):
+    monkeypatch.setattr(
+        track_processor,
+        "_render_apart",
+        render or (lambda _instruments, _tempo: None),
+    )
     source = tmp_path / "song.wav"
     sf.write(source, sum(_tone(db, hz) for db, hz, _ in STEMS.values()), SR)
     monkeypatch.setattr(track_processor, "DATA_DIR", str(tmp_path / "data"))
@@ -150,3 +155,30 @@ def test_vocals_use_the_vocal_voice_and_follow_the_song_level(
     assert [(i.name, i.program) for i in voice] == [
         (track_processor.VOCAL_TRACK_NAME, track_processor.VOCAL_PROGRAM)
     ]
+
+
+def _played_like_velocity(instruments, _tempo):
+    out = []
+    for inst in instruments:
+        level = np.mean([note.velocity for note in inst.notes]) / 127.0
+        out.append(np.full(SR * 8, 0.3 * level**2, np.float32))
+    return out
+
+
+def test_parts_are_played_as_loud_as_their_stems_within_hearing(
+    tmp_path, monkeypatch
+):
+    from korshmer.midi import heard_balance
+
+    sf3 = tmp_path / "soundfont.sf3"
+    sf3.write_bytes(b"RIFF")
+    monkeypatch.setattr(track_processor, "SF3_PATH", sf3)
+    monkeypatch.setattr(
+        "korshmer.audio_processors.RENDER_SAMPLE_RATE", SR, raising=True
+    )
+
+    means = _convert(tmp_path, monkeypatch, render=_played_like_velocity)
+
+    gap = 40 * np.log10(means["bass"] / means["other"])
+    assert gap == pytest.approx(heard_balance.MOST_BELOW_DB, abs=1.0)
+    assert means["other"] >= heard_balance.HEARD_VELOCITY

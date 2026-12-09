@@ -48,8 +48,10 @@ from korshmer.audio_processing.transcription_prep import (
 )
 from korshmer.constants import (
     DATA_DIR,
+    FLUID_DIR,
     GRID_RESOLUTIONS,
     NOTE_NAMES,
+    SF3_PATH,
     STEM_FILTER_PROGRESS,
     STEM_TYPE_PATTERNS,
 )
@@ -61,6 +63,7 @@ from korshmer.midi.adaptive_snap import (
     snap_adaptive,
     supports,
 )
+from korshmer.midi.heard_balance import HEARD_VELOCITY, balance_heard_levels
 from korshmer.midi.section_dynamics import (
     apply_section_dynamics_from_file,
     audible_stems,
@@ -127,10 +130,10 @@ NO_NOTES_TEXT = "Done! No notes were found to export."
 
 TEMPO_PROFILE_MATCH = 0.01
 KEY_MIN_NOTES = 16
-NOTE_LOW_VELOCITY = 60
+NOTE_LOW_VELOCITY = 84
 NOTE_HIGH_VELOCITY = 118
 DRUM_LOW_VELOCITY = 58
-AUDIBLE_VELOCITY = 48
+AUDIBLE_VELOCITY = HEARD_VELOCITY
 
 
 def song_grid_offset(midis, tempo):
@@ -218,6 +221,41 @@ def _key_of_notes(tmp_midis, root_name, scale_type, root_idx, mode):
     chosen = None if scale_type == "Auto (Detect)" else scale_type
     found_root, found_mode = key_for_choice(notes, fixed_root, chosen)
     return found_root, chosen or found_mode
+
+
+def _render_apart(instruments, tempo):
+    from korshmer.audio_processors import render_each_instrument
+
+    return render_each_instrument(
+        instruments, str(FLUID_DIR), str(SF3_PATH), bpm=tempo
+    )
+
+
+def _balance_heard_levels(tmp_midis, stem_levels, tempo):
+    from korshmer.audio_processors import RENDER_SAMPLE_RATE
+
+    parts = [
+        (
+            inst,
+            os.path.basename(s_path),
+            stem_levels.get(os.path.basename(s_path)),
+        )
+        for _, m, drum, s_path in tmp_midis
+        if not drum
+        for inst in m.instruments
+        if not inst.is_drum and inst.notes
+    ]
+    if len(parts) < 2 or not os.path.exists(SF3_PATH):
+        return 0
+    try:
+        return balance_heard_levels(
+            parts,
+            lambda instruments: _render_apart(instruments, tempo),
+            RENDER_SAMPLE_RATE,
+        )
+    except Exception as exc:
+        print(f"Level balance skipped: {exc}", file=sys.stderr)
+        return 0
 
 
 def process_track(
@@ -851,6 +889,14 @@ def process_track(
             progress(
                 0.95, desc=f"Joined {handoffs} notes split between instruments"
             )
+
+        if velocity_mode != "Fixed":
+            moved = _balance_heard_levels(tmp_midis, stem_levels, tempo)
+            if moved:
+                progress(
+                    0.95,
+                    desc=f"Balanced {moved} notes so every part stays heard",
+                )
 
         final_root_idx, final_scale_mode = _key_of_notes(
             tmp_midis,
