@@ -285,13 +285,22 @@ def test_octave_doubling_survives_unless_clearly_weaker():
     assert [n.pitch for n in dropped.instruments[0].notes] == [60]
 
 
-def test_sub_octave_default_drops_a_lower_note_under_0_9_of_the_upper():
-    midi = to_pretty_midi([(48, 0.0, 1.0, 80), (60, 0.0, 1.0, 90)])
+def test_sub_octave_default_drops_a_lower_note_under_0_85_of_the_upper():
+    midi = to_pretty_midi([(48, 0.0, 1.0, 75), (60, 0.0, 1.0, 90)])
 
     cleaned, report = clean_transcription(midi)
 
     assert [n.pitch for n in cleaned.instruments[0].notes] == [60]
     assert report["sub_octaves_removed"] == 1
+
+
+def test_a_loud_chord_tone_under_a_louder_octave_is_kept():
+    midi = to_pretty_midi([(50, 0.0, 0.25, 109), (62, 0.0, 0.3, 127)])
+
+    cleaned, report = clean_transcription(midi)
+
+    assert sorted(n.pitch for n in cleaned.instruments[0].notes) == [50, 62]
+    assert report["sub_octaves_removed"] == 0
 
 
 def test_weak_octave_ghost_is_removed_in_a_bass_stem():
