@@ -12,20 +12,22 @@ from korshmer.audio_processing.vocal_melody import (
     _track_pitch,
 )
 
-MAX_SHIFT = 4
+MAX_SHIFT = 3
 PULL_FROM = 2
-MAX_LEAP = 7
-SHORTEST_NOTE_S = 0.15
-NOTE_CHANGE = 0.7
+MAX_LEAP = 5
+SHORTEST_NOTE_S = 0.22
+NOTE_CHANGE = 0.9
 PHRASE_GAP_S = 0.45
 STABLE_DEGREES = (0, 2, 4)
 CHANGED_SHARE = 0.4
 DRAWS = 24
-GLIDE_S = 0.06
-BRIDGE_S = 0.15
-EDGE_S = 0.06
-PERIODIC_MIN = 0.85
+GLIDE_S = 0.12
+BRIDGE_S = 0.09
+EDGE_S = 0.03
+PERIODIC_MIN = 0.78
+ANCHOR_S = 0.25
 PERIOD_REACH = 0.03
+FINAL_SMOOTH_S = 0.05
 WALK_STEPS = (-2, -1, -1, 1, 1, 2)
 START_MOVES = (-2, -1, 1, 2)
 TRANSFORMS = ("invert", "walk")
@@ -136,6 +138,28 @@ def new_pitches(notes, pitches, tonic, seed, gap_frames):
     return best
 
 
+def follow_anchors(notes, targets, pitches, longest, gap_frames):
+    ladder = scale_ladder(pitches)
+    out = list(targets)
+    for group in phrases_of(notes, gap_frames):
+        anchors = [
+            i for i in group if notes[i].last - notes[i].first >= longest
+        ]
+        if not anchors:
+            continue
+        for index in group:
+            if index in anchors:
+                continue
+            before = [i for i in anchors if i < index]
+            anchor = before[-1] if before else anchors[0]
+            steps = _degree(ladder, out[anchor]) - _degree(
+                ladder, notes[anchor].pitch
+            )
+            degree = _degree(ladder, notes[index].pitch) + steps
+            out[index] = int(ladder[min(max(degree, 0), len(ladder) - 1)])
+    return out
+
+
 def changed_share(before, after):
     if not before:
         return 0.0
@@ -241,6 +265,23 @@ def periodicity(mono, hz, frame):
     return best
 
 
+def _fill_short_dropouts(keep, max_gap=2):
+    out = keep.copy()
+    n = len(out)
+    i = 0
+    while i < n:
+        if out[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and not out[j]:
+            j += 1
+        if i > 0 and j < n and (j - i) <= max_gap:
+            out[i:j] = True
+        i = j
+    return out
+
+
 def pitched(mono, hz, runs, reach_frames):
     keep = np.zeros(len(hz), dtype=bool)
     for start, stop in runs:
@@ -250,7 +291,21 @@ def pitched(mono, hz, runs, reach_frames):
         near[max(start - reach_frames, 0) : stop + reach_frames] = True
     for frame in np.flatnonzero(near & ~keep):
         keep[frame] = periodicity(mono, hz[frame], frame) >= PERIODIC_MIN
-    return keep
+    return _fill_short_dropouts(keep, max_gap=2)
+
+
+def _stabilize_shift(shift, keep, smooth_frames):
+    if smooth_frames <= 1:
+        return np.where(keep, shift, 0.0)
+    active = keep.astype(np.float64)
+    weighted = uniform_filter1d(
+        np.where(keep, shift, 0.0), smooth_frames, mode="nearest"
+    )
+    weights = uniform_filter1d(active, smooth_frames, mode="nearest")
+    smoothed = np.divide(
+        weighted, weights, out=np.zeros_like(weighted), where=weights > 1e-6
+    )
+    return np.where(keep, smoothed, 0.0)
 
 
 def _analysis(mono, should_stop):
@@ -285,26 +340,27 @@ def sing_new_tune(data, sample_rate, seed=0, key=None, should_stop=None):
     smooth, runs = found
     hop_s = tuning.HOP / tuning.ANALYSIS_RATE
     centre = tuning._centre(smooth, runs)
-    notes = sung_notes(centre, runs, max(int(SHORTEST_NOTE_S / hop_s), 1))
+    gap, edge = int(BRIDGE_S / hop_s), int(EDGE_S / hop_s)
+    sung_runs = joined(runs, gap)
+    held = bridged(centre, runs, gap)
+    notes = sung_notes(held, sung_runs, max(int(SHORTEST_NOTE_S / hop_s), 1))
     if key is None:
         key = tuning._key_of(tuning._sung_notes(centre, hop_s))
     if key is None or not notes:
         return data, None
     name, pitches = key
     tonic = tonic_of(name)
-    targets = new_pitches(
-        notes, pitches, tonic, seed, int(PHRASE_GAP_S / hop_s)
+    phrase_gap = int(PHRASE_GAP_S / hop_s)
+    targets = new_pitches(notes, pitches, tonic, seed, phrase_gap)
+    targets = follow_anchors(
+        notes, targets, pitches, int(ANCHOR_S / hop_s), phrase_gap
     )
-    shift = tune_shift(
-        len(smooth), notes, targets, int(GLIDE_S / hop_s), centre
-    )
-    gap, edge = int(BRIDGE_S / hop_s), int(EDGE_S / hop_s)
-    sung_runs = joined(runs, gap)
+    shift = tune_shift(len(smooth), notes, targets, int(GLIDE_S / hop_s), held)
     pitch = widened(bridged(smooth, runs, gap), sung_runs, edge)
-    shift = widened(bridged(shift, runs, gap), sung_runs, edge)
+    shift = widened(shift, sung_runs, edge)
     keep = pitched(mono, librosa.midi_to_hz(pitch), runs, max(gap, edge))
     pitch = np.where(keep, pitch, np.nan)
-    shift = np.where(keep, shift, 0.0)
+    shift = _stabilize_shift(shift, keep, max(int(FINAL_SMOOTH_S / hop_s), 1))
     sung = tuning.retuned(
         channels, sample_rate, librosa.midi_to_hz(pitch), shift
     )

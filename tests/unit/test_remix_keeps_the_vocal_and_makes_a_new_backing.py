@@ -187,6 +187,8 @@ def test_the_structure_adds_an_intro_a_break_and_an_outro(
         "file_spans",
         lambda _path: [(0.1, 1.2), (1.4, 2.2), (2.7, 3.2), (3.4, 3.9)],
     )
+    monkeypatch.setattr(remix_structure, "file_profile", lambda *_a: None)
+    monkeypatch.setattr(remix_structure, "SHORT_BARS", 1)
     choice = RemixChoice(structure=True)
 
     _said, ready = _remix(
@@ -194,22 +196,21 @@ def test_the_structure_adds_an_intro_a_break_and_an_outro(
     )
 
     plan = ready[0][2]
-    assert plan.intro_s > 0 and plan.break_s > 0
-    assert 2.2 < plan.cut_at < 2.7
+    assert plan.break_after is not None and len(plan.pieces) >= 2
     vocals = sorted(
         (c for c in timeline.model.clips if c.kind == "vocals"),
         key=lambda c: c.start,
     )
     music = [c for c in timeline.model.clips if c.kind == "music"]
-    assert len(vocals) == 2 and len(music) == 2 and all(c.muted for c in music)
-    early, late = vocals
-    assert early.start == pytest.approx(plan.intro_s)
-    assert early.duration == pytest.approx(plan.cut_at)
-    assert late.offset == pytest.approx(plan.cut_at)
-    assert late.start == pytest.approx(
-        plan.cut_at + plan.intro_s + plan.break_s
-    )
-    assert ready[0][0] == early.id
+    assert len(vocals) == len(plan.pieces) == len(music)
+    assert all(c.muted for c in music)
+    for vocal, piece in zip(vocals, plan.pieces, strict=True):
+        assert vocal.offset == pytest.approx(max(piece.src_from, 0.0))
+        assert vocal.start == pytest.approx(
+            max(piece.src_from, 0.0) + piece.shift
+        )
+    assert vocals[0].start > 0.0
+    assert ready[0][0] == vocals[0].id
 
     timeline.undo()
     assert [c.id for c in timeline.model.clips] == [clip.id]

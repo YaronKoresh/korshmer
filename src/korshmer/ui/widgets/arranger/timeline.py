@@ -110,6 +110,7 @@ REMIX_TUNE_STAGE = "Singing a new tune"
 REMIX_STRUCTURE_STAGE = "Planning the new structure"
 REMIX_TUNE_NAME = "new tune"
 REMIX_VOCAL_LIFT_DB = 4.0
+REMIX_SHORTEST_PIECE_S = 0.05
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
@@ -1252,6 +1253,7 @@ class ArrangerTimeline(QWidget):
                     (kind, path, {"path": path}) for kind, path in parts
                 ]
             vocal = found[clip_stems.VOCALS]
+            sung = vocal
             if choice.new_tune:
                 report(REMIX_TUNE_STAGE, 0, 1)
                 path, tune = tunes.sing_new_tune_file(vocal, seed, cancelled)
@@ -1265,14 +1267,19 @@ class ArrangerTimeline(QWidget):
             if choice.structure:
                 report(REMIX_STRUCTURE_STAGE, 0, 1)
                 spans = structure.placed_spans(
-                    structure.file_spans(vocal),
+                    structure.file_spans(sung),
                     audio.start,
                     audio.offset,
                     audio.duration
                     if audio.duration is not None
                     else float("inf"),
                 )
-                result["plan"] = structure.plan_structure(spans, bar_s, origin)
+                profile = structure.file_profile(
+                    sung, audio.start, audio.offset
+                )
+                result["plan"] = structure.plan_structure(
+                    spans, bar_s, origin, profile=profile
+                )
             return result
 
         return job
@@ -1318,17 +1325,30 @@ class ArrangerTimeline(QWidget):
     def _restructured(self, parts, plan):
         pieces = []
         for part in parts:
-            pieces.append(part)
-            if plan.cut_at is None or not part.start < plan.cut_at < part.end:
+            start, end = part.start, part.end
+            overlaps = [
+                (
+                    max(start, piece.src_from),
+                    min(end, piece.src_to),
+                    piece.shift,
+                )
+                for piece in plan.pieces
+                if min(end, piece.src_to) - max(start, piece.src_from)
+                > REMIX_SHORTEST_PIECE_S
+            ]
+            if not overlaps:
+                pieces.append(part)
                 continue
-            later = part.copy()
-            later.id = self.model._allocate_clip_id()
-            later.trim(plan.cut_at, part.end)
-            part.trim(part.start, plan.cut_at)
-            self.model.clips.append(later)
-            pieces.append(later)
-        for piece in pieces:
-            piece.start = plan.moved(piece.start)
+            whole = part.copy()
+            for number, (low, high, shift) in enumerate(overlaps):
+                piece = part
+                if number:
+                    piece = whole.copy()
+                    piece.id = self.model._allocate_clip_id()
+                    self.model.clips.append(piece)
+                piece.trim(low, high)
+                piece.start = low + shift
+                pieces.append(piece)
         return pieces
 
     def _start_clip_version(self, clip_id, label, style):

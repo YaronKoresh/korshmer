@@ -180,3 +180,45 @@ def test_only_pitched_sound_between_sung_runs_is_moved():
 
     assert keep[16] and keep[33]
     assert not keep[22:28].any()
+
+
+def test_quick_notes_move_with_the_long_note_before_them():
+    notes = [
+        SungNote(0, 30, 60),
+        SungNote(31, 36, 62),
+        SungNote(37, 42, 64),
+        SungNote(43, 73, 65),
+    ]
+
+    out = new_tune.follow_anchors(notes, [64, 60, 60, 62], C_MAJOR, 20, 40)
+
+    assert out == [64, 65, 67, 62]
+
+
+def test_a_note_broken_by_short_dropouts_gets_one_new_pitch():
+    held = _sung([64] * 6, note_s=0.12, rest_s=0.12)
+    line = np.concatenate([_sung([60], note_s=0.5), held, _sung([67], 0.5)])
+
+    _sung_back, tune = new_tune.sing_new_tune(
+        line, RATE, seed=1, key=("C major", C_MAJOR)
+    )
+
+    assert len(tune.notes) <= 4
+
+
+def test_a_two_frame_dropout_inside_a_note_is_filled():
+    keep = np.array([True, True, False, False, True, False, False, False, True])
+
+    out = new_tune._fill_short_dropouts(keep, max_gap=2)
+
+    assert out.tolist() == [True] * 5 + [False] * 3 + [True]
+
+
+def test_a_steadied_shift_stays_put_where_the_voice_is_not_moved():
+    keep = np.array([True] * 6 + [False] * 4 + [True] * 6)
+    shift = np.where(keep, 2.0, 5.0)
+
+    out = new_tune._stabilize_shift(shift, keep, 5)
+
+    assert np.allclose(out[keep], 2.0)
+    assert np.all(out[~keep] == 0.0)
