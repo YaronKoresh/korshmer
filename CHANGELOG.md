@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Audio clips get one-click stutter glitch and DJ scratch versions.
 - Audio clips get a one-click remix: new backing in a chosen style.
+- Remix can sing a new tune, add a lead and restructure.
 
 ### Changed
 

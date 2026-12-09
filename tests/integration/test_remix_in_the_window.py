@@ -7,8 +7,10 @@ import soundfile as sf
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox
 
+from korshmer.audio_processing import remix_structure
+from korshmer.audio_processing.remix_structure import RemixChoice
 from korshmer.midi_generation import sung_lead
 
 if not QApplication.instance():
@@ -66,26 +68,18 @@ def _vocal(window, tmp_path, line=LINE, monkeypatch=None):
     return window.arranger.add_audio_clip(str(path), 0.0, kind="vocals")
 
 
-def _pick(monkeypatch, style, chosen=True):
-    asked = []
-
-    def get_item(_parent, title, _label, items, *_rest):
-        asked.append((title, items))
-        return style, chosen
-
-    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(get_item))
-    return asked
+def _pick(window, monkeypatch, choice):
+    monkeypatch.setattr(window.arranger, "_ask_remix_choice", lambda: choice)
 
 
 def test_a_remix_adds_a_backing_in_the_chosen_style_under_the_vocal(
     window, tmp_path, monkeypatch
 ):
     clip = _vocal(window, tmp_path, monkeypatch=monkeypatch)
-    asked = _pick(monkeypatch, "Pop")
+    _pick(window, monkeypatch, RemixChoice(style="Pop"))
 
     assert window.arranger.make_remix(clip.id) is True
 
-    assert asked and "Pop" in asked[0][1] and "Auto" in asked[0][1]
     model = window.arranger.model
     names = [track.name for track in model.tracks.values()]
     assert len(names) >= 3 and model.note_count() > 50
@@ -99,7 +93,7 @@ def test_closing_the_style_choice_changes_nothing(
     window, tmp_path, monkeypatch
 ):
     clip = _vocal(window, tmp_path, monkeypatch=monkeypatch)
-    _pick(monkeypatch, "Pop", chosen=False)
+    _pick(window, monkeypatch, None)
 
     window.arranger.make_remix(clip.id)
 
@@ -110,9 +104,46 @@ def test_a_vocal_without_a_melody_gets_no_backing_and_a_reason(
     window, tmp_path, monkeypatch
 ):
     clip = _vocal(window, tmp_path, line=(), monkeypatch=monkeypatch)
-    _pick(monkeypatch, "EDM")
+    _pick(window, monkeypatch, RemixChoice(style="EDM"))
 
     window.arranger.make_remix(clip.id)
 
     assert window.arranger.model.note_count() == 0
     assert any("no sung melody" in text for text in window.shown)
+
+
+def test_a_remix_can_add_a_lead_and_a_new_structure(
+    window, tmp_path, monkeypatch
+):
+    clip = _vocal(window, tmp_path, monkeypatch=monkeypatch)
+    phrases = [(0.0, 7.9), (8.0, 15.9)]
+    monkeypatch.setattr(remix_structure, "file_spans", lambda _path: phrases)
+    plan = remix_structure.plan_structure(phrases, 2.0)
+    monkeypatch.setattr(
+        remix_structure, "plan_structure", lambda *_a, **_k: plan
+    )
+    seen = []
+    from korshmer.midi_generation import composer
+
+    real = composer.compose
+
+    def compose(options, existing=None):
+        seen.append((options, existing.get_end_time()))
+        return real(options, existing)
+
+    monkeypatch.setattr(composer, "compose", compose)
+    import korshmer.midi_generation as generation
+
+    monkeypatch.setattr(generation, "compose", compose)
+    choice = RemixChoice(style="Pop", lead=True, structure=True)
+    _pick(window, monkeypatch, choice)
+
+    window.arranger.make_remix(clip.id)
+    window.arranger.wait_for_clip_edits()
+    QApplication.processEvents()
+
+    options, end = seen[0]
+    assert "counter" in options.roles and not options.skip_empty_edges
+    assert end == pytest.approx(plan.end_s)
+    assert window.arranger.model.note_count() > 50
+    assert window.shown == []

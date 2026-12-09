@@ -6,7 +6,7 @@ import time
 from functools import partial
 
 import pretty_midi
-from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from korshmer.constants import DATA_DIR, FLUID_DIR, NOTE_NAMES, SF3_PATH
 from korshmer.event_bus import Event, publish
@@ -18,6 +18,9 @@ from korshmer.utils.tempo import validate_bpm
 GENERATOR_TITLE = "MIDI Generator"
 REMIX_TITLE = "Make a Remix"
 REMIX_ROLES = ("drums", "bass", "chords", "pad")
+REMIX_LEAD_ROLE = "counter"
+REMIX_END_NAME = "Remix end"
+REMIX_END_CONTROL = 110
 LAYER_MODE = "Layer over editor"
 REMIX_NO_MELODY = (
     "Remix: no sung melody could be heard in the vocal, so no backing was made"
@@ -288,29 +291,44 @@ class EditorActionsMixin:
         self._show_editor_tab()
         return instruments
 
-    def _ask_remix_style(self):
-        from korshmer.midi_generation.composer import STYLE_CHOICES
+    @staticmethod
+    def _remix_options(choice, plan, root, scale, bpm, tracks, grid_offset):
+        roles = REMIX_ROLES + (REMIX_LEAD_ROLE,) if choice.lead else REMIX_ROLES
+        from korshmer.midi_generation import ComposeOptions
 
-        style, chosen = QInputDialog.getItem(
-            self,
-            REMIX_TITLE,
-            "Style of the new backing:",
-            list(STYLE_CHOICES),
-            0,
-            False,
+        return ComposeOptions(
+            root=root,
+            scale=scale,
+            bpm=bpm,
+            style=choice.style,
+            roles=roles,
+            mode=LAYER_MODE,
+            existing_tracks=tracks,
+            grid_offset=grid_offset,
+            skip_empty_edges=plan is None,
         )
-        return style if chosen else None
 
-    def remix_over_vocals(self, clip_id):
-        from korshmer.midi_generation import ComposeOptions, compose
+    @staticmethod
+    def _held_to(pm, end_s):
+        marker = pretty_midi.Instrument(program=0, name=REMIX_END_NAME)
+        marker.control_changes.append(
+            pretty_midi.ControlChange(REMIX_END_CONTROL, 0, float(end_s))
+        )
+        pm.instruments.append(marker)
+        return pm
+
+    def remix_over_vocals(self, clip_id, choice=None, plan=None):
+        from korshmer.audio_processing.remix_structure import (
+            RemixChoice,
+            plan_summary,
+        )
+        from korshmer.midi_generation import compose
         from korshmer.midi_generation.song_match import has_vocal_lead
 
         arranger = self._editor()
         if arranger is None:
             return None
-        style = self._ask_remix_style()
-        if style is None:
-            return None
+        choice = choice or RemixChoice()
         bpm = self._current_bpm()
         pm = self._editor_midi()
         if pm is None:
@@ -322,15 +340,16 @@ class EditorActionsMixin:
             QMessageBox.information(self, REMIX_TITLE, REMIX_NO_MELODY)
             return None
         root, scale = self._detected_key(pm)
-        options = ComposeOptions(
-            root=root,
-            scale=scale,
-            bpm=bpm,
-            style=style,
-            roles=REMIX_ROLES,
-            mode=LAYER_MODE,
-            existing_tracks=len(arranger.model.tracks),
-            grid_offset=self._editor_grid_offset(),
+        if plan is not None:
+            pm = self._held_to(pm, plan.end_s)
+        options = self._remix_options(
+            choice,
+            plan,
+            root,
+            scale,
+            bpm,
+            len(arranger.model.tracks),
+            self._editor_grid_offset(),
         )
         try:
             composition = compose(options, existing=pm)
@@ -339,17 +358,30 @@ class EditorActionsMixin:
             publish(Event.STATUS_UPDATE, text="Remix failed")
             QMessageBox.critical(self, REMIX_TITLE, f"Remix failed:\n{e}")
             return None
+        composition.tracks = [
+            t for t in composition.tracks if t.name != REMIX_END_NAME
+        ]
         instruments = self._load_composition(
             arranger, composition, options, False, REMIX_TITLE
         )
         if not instruments:
             return None
+        extras = [
+            text
+            for text in (
+                "the vocal sings a new tune" if choice.new_tune else "",
+                "a lead melody answers it" if choice.lead else "",
+                plan_summary(plan),
+            )
+            if text
+        ]
         publish(
             Event.STATUS_UPDATE,
             text=(
                 f"Remixed in {composition.style} at {root} {scale}, "
                 f"{bpm:.0f} BPM: {len(instruments)} new tracks follow the "
                 "vocal and the old backing is muted"
+                + "".join(f"; {text}" for text in extras)
             ),
         )
         return composition

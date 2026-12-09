@@ -612,6 +612,11 @@ def shift_song(existing, offset):
                     n.end - offset,
                 )
             )
+        copy.control_changes = [
+            pretty_midi.ControlChange(c.number, c.value, c.time - offset)
+            for c in inst.control_changes
+            if c.time - offset > 0
+        ]
         out.instruments.append(copy)
     return out
 

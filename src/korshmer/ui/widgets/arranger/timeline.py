@@ -104,6 +104,10 @@ CLIP_GLITCH_LABEL = "Make a Glitch Version"
 CLIP_SCRATCH_LABEL = "Make a Scratch Version"
 CLIP_REMIX_LABEL = "Make a Remix"
 REMIX_NO_VOCAL = "no vocal was found to keep, so there is nothing to remix"
+REMIX_TAKE = "remix"
+REMIX_TUNE_STAGE = "Singing a new tune"
+REMIX_STRUCTURE_STAGE = "Planning the new structure"
+REMIX_TUNE_NAME = "new tune"
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
@@ -393,7 +397,7 @@ class ArrangerTimeline(QWidget):
     export_clip_requested = Signal()
     tracks_changed = Signal()
     clip_edit_status = Signal(str)
-    remix_ready = Signal(int)
+    remix_ready = Signal(int, object, object)
     time_signature_changed = Signal(int)
 
     def __init__(self, parent=None):
@@ -1041,27 +1045,71 @@ class ArrangerTimeline(QWidget):
 
         return self._start_clip_version(clip_id, CLIP_SCRATCH_LABEL, SCRATCH)
 
-    def make_remix(self, clip_id):
+    def _ask_remix_choice(self):
+        from korshmer.midi_generation.composer import STYLE_CHOICES
+        from korshmer.ui.widgets.dialogs.remix import RemixDialog
+
+        dialog = RemixDialog(STYLE_CHOICES, parent=self)
+        if dialog.exec() != RemixDialog.DialogCode.Accepted:
+            return None
+        return dialog.choice()
+
+    def make_remix(self, clip_id, choice=None):
         from korshmer.audio_processing.clip_stems import VOCALS
 
         self.piano_roll.sync_model_from_scene()
         clip = self.model.clip_by_id(clip_id)
         if clip is None or self.clip_edit_running(clip_id):
             return None
-        if clip.kind == VOCALS:
-            self.remix_ready.emit(clip.id)
+        if choice is None:
+            choice = self._ask_remix_choice()
+            if choice is None:
+                return None
+        changes_vocal = choice.new_tune or choice.structure
+        if clip.kind == VOCALS and not changes_vocal:
+            self.remix_ready.emit(clip.id, choice, None)
             return True
         return self._start_clip_edit(
-            clip_id, CLIP_REMIX_LABEL, ("remix",), self._remix_job(clip)
+            clip_id,
+            CLIP_REMIX_LABEL,
+            ("remix",),
+            self._remix_job(clip, choice, self._remix_seed(clip)),
         )
 
-    @staticmethod
-    def _remix_job(clip):
-        from korshmer.audio_processing import clip_polish, clip_stems
+    def _remix_seed(self, clip):
+        from korshmer.audio_processing.clip_versions import version_seed
+
+        take = self._version_takes.get((clip.id, REMIX_TAKE), 0) + 1
+        self._version_takes[(clip.id, REMIX_TAKE)] = take
+        return version_seed(clip.path, REMIX_TAKE, take)
+
+    def _remix_bars(self):
+        bar_s = 60.0 * self.piano_roll.beats_per_bar / float(self.model.tempo)
+        return bar_s, float(self.model.grid_offset)
+
+    def _remix_job(self, clip, choice, seed):
+        from korshmer.audio_processing import (
+            clip_polish,
+            clip_stems,
+            new_tune as tunes,
+            remix_structure as structure,
+        )
 
         audio = clip_polish.ClipAudio(
             clip.path, clip.start, clip.offset, clip.duration
         )
+        already_vocal = clip.kind == clip_stems.VOCALS
+        bar_s, origin = self._remix_bars()
+
+        def separate(cancelled, progress):
+            if already_vocal:
+                return [(clip_stems.VOCALS, audio.path)]
+            try:
+                return clip_stems.separate_clip_file(
+                    audio.path, progress=progress, should_stop=cancelled
+                )
+            except clip_stems.ClipSeparationUnavailable:
+                return []
 
         def job(report, cancelled):
             def progress(fraction, _text):
@@ -1070,20 +1118,38 @@ class ArrangerTimeline(QWidget):
                 report(CLIP_SPLIT_STAGE, int(100 * fraction), 100)
 
             report(CLIP_SPLIT_STAGE, 0, 100)
-            try:
-                parts = clip_stems.separate_clip_file(
-                    audio.path, progress=progress, should_stop=cancelled
-                )
-            except clip_stems.ClipSeparationUnavailable:
-                parts = []
-            made = [path for _kind, path in parts]
-            kinds = [kind for kind, _path in parts]
-            if clip_stems.VOCALS not in kinds:
+            parts = separate(cancelled, progress)
+            made = [path for _kind, path in parts if path != audio.path]
+            found = dict(parts)
+            if clip_stems.VOCALS not in found:
                 return {"remix": False, "made": made}
-            if len(parts) < 2:
-                return {"remix": True, "made": made}
-            split = [(kind, path, {"path": path}) for kind, path in parts]
-            return {"remix": True, "split": split, "made": made}
+            result = {"remix": True, "made": made, "choice": choice}
+            if len(parts) > 1:
+                result["split"] = [
+                    (kind, path, {"path": path}) for kind, path in parts
+                ]
+            vocal = found[clip_stems.VOCALS]
+            if choice.new_tune:
+                report(REMIX_TUNE_STAGE, 0, 1)
+                path, tune = tunes.sing_new_tune_file(vocal, seed, cancelled)
+                if cancelled():
+                    raise clip_polish.ClipFixCancelled(REMIX_TUNE_STAGE)
+                if path is not None:
+                    made.append(path)
+                    result["tune"] = (path, tune)
+                    vocal = path
+            if choice.structure:
+                report(REMIX_STRUCTURE_STAGE, 0, 1)
+                spans = structure.placed_spans(
+                    structure.file_spans(vocal),
+                    audio.start,
+                    audio.offset,
+                    audio.duration
+                    if audio.duration is not None
+                    else float("inf"),
+                )
+                result["plan"] = structure.plan_structure(spans, bar_s, origin)
+            return result
 
         return job
 
@@ -1106,12 +1172,38 @@ class ArrangerTimeline(QWidget):
         for part in parts:
             if part.kind != VOCALS:
                 part.muted = True
+        vocal = next(part for part in parts if part.kind == VOCALS)
+        if "tune" in result:
+            path, _tune = result["tune"]
+            vocal.path = path
+            vocal.tempo_base = None
+            vocal.name = f"{vocal.name} ({REMIX_TUNE_NAME})"
+            self._queue_waveform(vocal)
+        plan = result.get("plan")
+        if plan is not None:
+            parts = self._restructured(parts, plan)
         self.piano_roll.sync_with_model()
+        self._start_visible_waveforms()
         self._on_model_changed()
         self._drop_unused_clip_files()
         self._refresh_clip_edit_bar()
-        vocal = next(part for part in parts if part.kind == VOCALS)
-        self.remix_ready.emit(vocal.id)
+        self.remix_ready.emit(vocal.id, result.get("choice"), plan)
+
+    def _restructured(self, parts, plan):
+        pieces = []
+        for part in parts:
+            pieces.append(part)
+            if plan.cut_at is None or not part.start < plan.cut_at < part.end:
+                continue
+            later = part.copy()
+            later.id = self.model._allocate_clip_id()
+            later.trim(plan.cut_at, part.end)
+            part.trim(part.start, plan.cut_at)
+            self.model.clips.append(later)
+            pieces.append(later)
+        for piece in pieces:
+            piece.start = plan.moved(piece.start)
+        return pieces
 
     def _start_clip_version(self, clip_id, label, style):
         self.piano_roll.sync_model_from_scene()
