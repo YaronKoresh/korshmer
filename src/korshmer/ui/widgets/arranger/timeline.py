@@ -1,3 +1,4 @@
+import atexit
 import logging
 import os
 import queue
@@ -111,6 +112,8 @@ REMIX_TUNE_NAME = "new tune"
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
+CLIP_TEMPO_LABEL = "Finding the tempo"
+SAME_BPM = 0.01
 STEMS_FOLDER = "Stems"
 SNAP_HELP = (
     "Snaps note edits to the current grid. Hold Alt while dragging to bypass."
@@ -329,12 +332,44 @@ class AudioRecorderThread(QThread):
         self.is_recording = False
 
 
-class ClipWaveformWorker(QThread):
+_UNFINISHED_THREADS: set["BackgroundThread"] = set()
+
+
+def wait_for_unfinished_threads():
+    for worker in list(_UNFINISHED_THREADS):
+        try:
+            worker.stop_soon()
+            worker.wait()
+        except RuntimeError:
+            continue
+    _UNFINISHED_THREADS.clear()
+
+
+atexit.register(wait_for_unfinished_threads)
+
+
+class BackgroundThread(QThread):
+    def __init__(self):
+        super().__init__()
+        self.finished.connect(self._forget)
+
+    def start(self):
+        _UNFINISHED_THREADS.add(self)
+        super().start()
+
+    def stop_soon(self):
+        self.requestInterruption()
+
+    def _forget(self):
+        _UNFINISHED_THREADS.discard(self)
+
+
+class ClipWaveformWorker(BackgroundThread):
     waveform_ready = Signal(int, object, float)
     decode_slots = QSemaphore(WAVEFORM_DECODE_SLOTS)
 
-    def __init__(self, clip_id, path, points=512, parent=None):
-        super().__init__(parent)
+    def __init__(self, clip_id, path, points=512):
+        super().__init__()
         self.clip_id = clip_id
         self.path = path
         self.points = points
@@ -342,6 +377,9 @@ class ClipWaveformWorker(QThread):
 
     def cancel(self):
         self.cancelled = True
+
+    def stop_soon(self):
+        self.cancel()
 
     def run(self):
         self.decode_slots.acquire()
@@ -355,14 +393,14 @@ class ClipWaveformWorker(QThread):
             self.waveform_ready.emit(self.clip_id, waveform, duration)
 
 
-class ClipEditWorker(QThread):
+class ClipEditWorker(BackgroundThread):
     edit_ready = Signal(int, str, object)
     edit_failed = Signal(int, str, str)
     edit_cancelled = Signal(int, str)
     edit_progress = Signal(int, str, str, int)
 
-    def __init__(self, clip_id, label, job, parent=None):
-        super().__init__(parent)
+    def __init__(self, clip_id, label, job):
+        super().__init__()
         self.clip_id = clip_id
         self.label = label
         self.job = job
@@ -727,7 +765,7 @@ class ArrangerTimeline(QWidget):
 
     def _on_audio_dropped(self, path):
         try:
-            self.add_audio_clip(path)
+            self.add_audio_clip(path, find_tempo=True)
         except AudioFormatError as e:
             QMessageBox.warning(self, "Audio Clip", str(e))
 
@@ -995,7 +1033,13 @@ class ArrangerTimeline(QWidget):
         return path
 
     def add_audio_clip(
-        self, path, start_sec=0.0, name=None, kind="audio", gain=1.0
+        self,
+        path,
+        start_sec=0.0,
+        name=None,
+        kind="audio",
+        gain=1.0,
+        find_tempo=False,
     ):
         sanitize_path(path)
         path = usable_audio_path(path)
@@ -1013,7 +1057,67 @@ class ArrangerTimeline(QWidget):
         self._queue_waveform(clip)
         self._start_visible_waveforms()
         self._on_model_changed()
+        if find_tempo:
+            self.find_clip_tempo(clip.id)
         return clip
+
+    def _follows_one_tempo(self):
+        return self.model.tempo_map is None and self.model.normalized is None
+
+    def find_clip_tempo(self, clip_id):
+        from korshmer.audio_processing import clip_polish
+
+        clip = self.model.clip_by_id(clip_id)
+        if clip is None or not self._follows_one_tempo():
+            return None
+        path = clip.path
+
+        def job(report, cancelled):
+            if cancelled():
+                raise clip_polish.ClipFixCancelled(CLIP_TEMPO_LABEL)
+            report(CLIP_TEMPO_LABEL, 0, 1)
+            return {
+                "tempo_found": clip_polish.clip_file_tempo(path),
+                "tempo_path": path,
+                "made": [],
+            }
+
+        return self._start_clip_edit(clip_id, CLIP_TEMPO_LABEL, ("tempo",), job)
+
+    def _plays_alone(self, clip):
+        return not self.model.notes and all(
+            other.id == clip.id for other in self.model.clips
+        )
+
+    def _apply_found_tempo(self, clip, result):
+        bpm = result["tempo_found"]
+        path = result["tempo_path"]
+        self._refresh_clip_edit_bar()
+        if (
+            bpm is None
+            or clip.source is not None
+            or not self._follows_one_tempo()
+            or (clip.tempo_base is not None and clip.tempo_base[0] != path)
+        ):
+            return
+        bpm = validate_bpm(bpm)
+        clip.tempo_base = (path, bpm)
+        song_bpm = float(self.model.tempo)
+        if abs(bpm - song_bpm) < SAME_BPM:
+            return
+        if self._plays_alone(clip):
+            self.piano_roll.set_tempo(bpm)
+            self.tempo_changed.emit(float(self.piano_roll.tempo))
+            self.clip_edit_status.emit(
+                f"'{clip.name}' plays at {bpm:g} BPM, "
+                "so the editor now runs at its tempo"
+            )
+            return
+        self.clip_edit_status.emit(
+            f"'{clip.name}' plays at {bpm:g} BPM, so it follows "
+            f"the editor's {song_bpm:g} BPM"
+        )
+        self.stretch_clips_to_tempo()
 
     def clip_menu_actions(self, position=None):
         clip_id = self.piano_roll.clip_id_for_menu(position)
@@ -1402,7 +1506,7 @@ class ArrangerTimeline(QWidget):
             return None
         if job is None:
             job = self._clip_edit_job(clip, steps)
-        worker = ClipEditWorker(clip_id, label, job, parent=self)
+        worker = ClipEditWorker(clip_id, label, job)
         worker.edit_ready.connect(self._on_clip_edit_ready)
         worker.edit_failed.connect(self._on_clip_edit_failed)
         worker.edit_cancelled.connect(self._on_clip_edit_cancelled)
@@ -1495,9 +1599,7 @@ class ArrangerTimeline(QWidget):
                     "made": [path] if path != base_path else [],
                 }
 
-            worker = ClipEditWorker(
-                clip.id, CLIP_FOLLOW_LABEL, job, parent=self
-            )
+            worker = ClipEditWorker(clip.id, CLIP_FOLLOW_LABEL, job)
             worker.edit_ready.connect(self._on_clip_edit_ready)
             worker.edit_failed.connect(self._on_clip_edit_failed)
             worker.edit_progress.connect(self._on_clip_edit_progress)
@@ -1730,6 +1832,9 @@ class ArrangerTimeline(QWidget):
         if "split" in result:
             self._apply_split(clip, result)
             return
+        if "tempo_found" in result:
+            self._apply_found_tempo(clip, result)
+            return
         kind = result.get("kind", clip.kind)
         if "parts" in result:
             self._replace_with_parts(clip, label, result, kind)
@@ -1870,7 +1975,7 @@ class ArrangerTimeline(QWidget):
 
     def _start_waveform_worker(self, clip):
         self._prune_finished_workers()
-        worker = ClipWaveformWorker(clip.id, clip.path, parent=self)
+        worker = ClipWaveformWorker(clip.id, clip.path)
         worker.waveform_ready.connect(self._on_waveform_ready)
         worker.finished.connect(self._prune_finished_workers)
         self._waveform_workers.append(worker)
@@ -1905,10 +2010,17 @@ class ArrangerTimeline(QWidget):
         self.track_panel.update_status()
 
     def stop_workers(self, timeout_ms=10000):
+        self._tempo_follow_timer.stop()
         self.cancel_waveforms()
         self.cancel_clip_edits()
         for worker in [*self._waveform_workers, *self._clip_edit_workers]:
-            worker.wait(timeout_ms)
+            if worker.wait(timeout_ms):
+                continue
+            logging.getLogger(__name__).warning(
+                f"Waiting for '{getattr(worker, 'label', 'a waveform')}' "
+                "to finish before the editor closes"
+            )
+            worker.wait()
 
     def closeEvent(self, event):
         self.stop_workers()

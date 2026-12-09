@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Converted notes and drums stay audible in quiet sections.
 - Editor playback levels notes like exports, so vocals stay balanced.
 - Skipping non-music parts leaves no silent gaps and keeps notes in time.
+- Imported audio clips keep their own tempo when the BPM changes.
 - Audio to MIDI snaps to the key found in its notes, not a guess.
 - Audio to MIDI hears more guitar notes and keeps parts two stems share.
 - Audio to MIDI joins split held notes and drops leaked stem notes.
