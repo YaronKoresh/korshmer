@@ -50,7 +50,7 @@ class CleanupOptions:
     ghost_ratio: float = 0.75
     ghost_offsets: tuple = HARMONIC_OFFSETS
     remove_sub_octaves: bool = True
-    sub_octave_ratio: float = 0.9
+    sub_octave_ratio: float = 0.85
     remove_neighbours: bool = False
     neighbour_ratio: float = 0.6
     velocity_floor: float = 0.0
