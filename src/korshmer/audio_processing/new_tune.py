@@ -21,13 +21,14 @@ PHRASE_GAP_S = 0.45
 STABLE_DEGREES = (0, 2, 4)
 CHANGED_SHARE = 0.4
 DRAWS = 24
-GLIDE_S = 0.12
+GLIDE_S = 0.04
+HELD_REACH = 1.0
 BRIDGE_S = 0.09
 EDGE_S = 0.03
 PERIODIC_MIN = 0.78
 ANCHOR_S = 0.25
 PERIOD_REACH = 0.03
-FINAL_SMOOTH_S = 0.05
+FINAL_SMOOTH_S = 0.03
 WALK_STEPS = (-2, -1, -1, 1, 1, 2)
 START_MOVES = (-2, -1, 1, 2)
 TRANSFORMS = ("invert", "walk")
@@ -197,7 +198,13 @@ def tune_shift(length, notes, targets, glide, centre=None):
     shift = np.zeros(length)
     voiced = np.zeros(length, dtype=bool)
     for note, target in zip(notes, targets, strict=True):
-        held = note.pitch if centre is None else centre[note.first : note.last]
+        held = note.pitch
+        if centre is not None:
+            held = np.clip(
+                centre[note.first : note.last],
+                note.pitch - HELD_REACH,
+                note.pitch + HELD_REACH,
+            )
         shift[note.first : note.last] = target - held
         voiced[note.first : note.last] = True
     smoothed = uniform_filter1d(shift, max(glide, 1), mode="nearest")
