@@ -1,5 +1,6 @@
 import random
 from dataclasses import dataclass
+from statistics import median
 
 import librosa
 import numpy as np
@@ -11,16 +12,21 @@ from korshmer.audio_processing.vocal_melody import (
     _smooth_contour,
     _track_pitch,
 )
+from korshmer.midi_generation import genre_feel, hooks, moods
 
-MAX_SHIFT = 3
-PULL_FROM = 2
-MAX_LEAP = 5
+MAX_SHIFT = 4
 SHORTEST_NOTE_S = 0.22
 NOTE_CHANGE = 0.9
 PHRASE_GAP_S = 0.45
 STABLE_DEGREES = (0, 2, 4)
 CHANGED_SHARE = 0.4
-DRAWS = 24
+DEFAULT_STYLE = "Pop"
+SIXTEENTH_S = 0.125
+OCTAVE_DEGREES = 7
+CALL_ENDS = (2, 4, -3)
+ANSWER_END = 0
+FIT_WEIGHT = 1.5
+UNCHANGED_PENALTY = 50.0
 GLIDE_S = 0.04
 HELD_REACH = 1.0
 BRIDGE_S = 0.09
@@ -29,9 +35,6 @@ PERIODIC_MIN = 0.78
 ANCHOR_S = 0.25
 PERIOD_REACH = 0.03
 FINAL_SMOOTH_S = 0.03
-WALK_STEPS = (-2, -1, -1, 1, 1, 2)
-START_MOVES = (-2, -1, 1, 2)
-TRANSFORMS = ("invert", "walk")
 
 
 @dataclass(frozen=True)
@@ -82,29 +85,6 @@ def _stable(ladder, degree, original, stable):
     return min(candidates, key=lambda index: abs(index - degree))
 
 
-def phrase_line(originals, ladder, stable, rng, transform):
-    degrees = [_degree(ladder, pitch) for pitch in originals]
-    new = [_within(ladder, degrees[0] + rng.choice(START_MOVES), originals[0])]
-    for index in range(1, len(degrees)):
-        step = degrees[index] - degrees[index - 1]
-        if step == 0:
-            move = 0
-        elif transform == "invert":
-            move = -step
-        else:
-            move = rng.choice(WALK_STEPS)
-        wanted = new[-1] + move
-        apart = ladder[min(max(wanted, 0), len(ladder) - 1)] - originals[index]
-        if abs(apart) > PULL_FROM:
-            wanted -= int(np.sign(apart))
-        chosen = _within(ladder, wanted, originals[index])
-        if abs(ladder[chosen] - ladder[new[-1]]) > MAX_LEAP:
-            chosen = _within(ladder, new[-1], originals[index])
-        new.append(chosen)
-    new[-1] = _stable(ladder, new[-1], originals[-1], stable)
-    return [int(ladder[degree]) for degree in new]
-
-
 def phrases_of(notes, gap_frames):
     groups = [[0]] if notes else []
     for index in range(1, len(notes)):
@@ -114,29 +94,121 @@ def phrases_of(notes, gap_frames):
     return groups
 
 
-def new_pitches(notes, pitches, tonic, seed, gap_frames):
+def phrase_rhythm(notes, group, hop_s):
+    first = notes[group[0]].first
+    rhythm = []
+    for index in group:
+        note = notes[index]
+        onset = round((note.first - first) * hop_s / SIXTEENTH_S)
+        length = round((note.last - note.first) * hop_s / SIXTEENTH_S)
+        rhythm.append((onset % hooks.STEPS, max(1, length)))
+    return rhythm
+
+
+def home_degree(ladder, tonic, originals):
+    centre = median(originals)
+    homes = [i for i in range(len(ladder)) if ladder[i] % 12 == tonic]
+    return min(homes, key=lambda i: abs(ladder[i] - centre))
+
+
+def placed(steps, line, ladder, home):
+    best = None
+    for octave in (-OCTAVE_DEGREES, 0, OCTAVE_DEGREES):
+        wanted = [
+            min(max(home + octave + step, 0), len(ladder) - 1) for step in steps
+        ]
+        kept = [
+            _within(ladder, degree, original)
+            for degree, original in zip(wanted, line, strict=True)
+        ]
+        miss = sum(abs(a - b) for a, b in zip(wanted, kept, strict=True)) / len(
+            steps
+        )
+        if best is None or miss < best[0]:
+            best = (miss, [int(ladder[degree]) for degree in kept])
+    return best
+
+
+def _drawn(rng, rhythm, spec, feel, head, end):
+    if head:
+        tail = hooks._draw(rng, rhythm[len(head) :], spec, feel, head[-1])
+        steps = list(head) + tail
+    else:
+        steps = hooks._draw(rng, rhythm, spec, feel)
+    if end is not None:
+        steps[-1] = min(end, key=lambda c: (abs(c - steps[-1]), c))
+    return steps
+
+
+def compose_phrase(rng, line, rhythm, ladder, home, plan):
+    spec, feel, mood, shape, head, end = plan
+    best, best_score = None, None
+    for _ in range(hooks.CANDIDATES):
+        steps = _drawn(rng, rhythm, spec, feel, head, end)
+        miss, pitches = placed(steps, line, ladder, home)
+        score = hooks.score_hook(rhythm, steps, spec, mood)
+        if not head:
+            score += hooks.SHAPE_WEIGHT * hooks.shape_fit(shape, steps)
+        if not hooks.sticks(steps, spec):
+            score -= hooks.BROKEN_HOOK
+        score -= FIT_WEIGHT * miss
+        if changed_share(line, pitches) < CHANGED_SHARE:
+            score -= UNCHANGED_PENALTY
+        score += rng.random() * 0.4
+        if best_score is None or score > best_score:
+            best, best_score = (steps, pitches), score
+    return best
+
+
+def new_pitches(
+    notes, pitches, tonic, seed, gap_frames, style=DEFAULT_STYLE, hop_s=None
+):
+    hop_s = hop_s or tuning.HOP / tuning.ANALYSIS_RATE
     ladder = scale_ladder(pitches)
     stable = stable_classes(pitches, tonic)
     originals = [note.pitch for note in notes]
+    if not originals:
+        return []
+    rng = random.Random(f"tune:{seed}:{style}")
+    spec = genre_feel.feel_for(style).hook
+    mood = rng.choice(sorted(moods.MOOD_FEELS))
+    feel = moods.mood_for(mood)
+    shape = rng.choice(feel.shapes)
+    home = home_degree(ladder, tonic, originals)
+    out = list(originals)
+    made, hook, composed = {}, None, 0
     groups = phrases_of(notes, gap_frames)
-    best, best_share = list(originals), 0.0
-    for draw in range(DRAWS):
-        rng = random.Random(f"tune:{seed}:{draw}")
-        made = {}
-        out = list(originals)
-        for group in groups:
-            line = tuple(originals[index] for index in group)
-            if line not in made:
-                transform = rng.choice(TRANSFORMS)
-                made[line] = phrase_line(line, ladder, stable, rng, transform)
-            for index, pitch in zip(group, made[line], strict=True):
-                out[index] = pitch
-        share = changed_share(originals, out)
-        if share >= CHANGED_SHARE:
-            return out
-        if share > best_share:
-            best, best_share = out, share
-    return best
+    for number, group in enumerate(groups):
+        line = tuple(originals[index] for index in group)
+        if line not in made:
+            if len(group) < 2:
+                degree = _degree(ladder, line[0])
+                made[line] = [
+                    int(ladder[_stable(ladder, degree, line[0], stable)])
+                ]
+            else:
+                head = ()
+                if hook is not None:
+                    head = tuple(hook[: min(len(hook), len(group)) // 2])
+                answers = composed % 2 == 1
+                last = number == len(groups) - 1
+                end = (ANSWER_END,) if last or answers else CALL_ENDS
+                rhythm = phrase_rhythm(notes, group, hop_s)
+                steps, placed_line = compose_phrase(
+                    rng,
+                    line,
+                    rhythm,
+                    ladder,
+                    home,
+                    (spec, feel, mood, shape, head, end),
+                )
+                if hook is None:
+                    hook = steps
+                composed += 1
+                made[line] = placed_line
+        for index, pitch in zip(group, made[line], strict=True):
+            out[index] = pitch
+    return out
 
 
 def follow_anchors(notes, targets, pitches, longest, gap_frames):
@@ -333,7 +405,14 @@ def _analysis(mono, should_stop):
     return smooth, runs
 
 
-def sing_new_tune(data, sample_rate, seed=0, key=None, should_stop=None):
+def sing_new_tune(
+    data,
+    sample_rate,
+    seed=0,
+    key=None,
+    should_stop=None,
+    style=DEFAULT_STYLE,
+):
     data = np.asarray(data, dtype=np.float64)
     channels = data if data.ndim == 2 else data[:, None]
     mono = channels.mean(axis=1)
@@ -358,7 +437,7 @@ def sing_new_tune(data, sample_rate, seed=0, key=None, should_stop=None):
     name, pitches = key
     tonic = tonic_of(name)
     phrase_gap = int(PHRASE_GAP_S / hop_s)
-    targets = new_pitches(notes, pitches, tonic, seed, phrase_gap)
+    targets = new_pitches(notes, pitches, tonic, seed, phrase_gap, style, hop_s)
     targets = follow_anchors(
         notes, targets, pitches, int(ANCHOR_S / hop_s), phrase_gap
     )
@@ -392,11 +471,13 @@ def tonic_of(name):
     return NOTE_NAMES.index(root) if root in NOTE_NAMES else 0
 
 
-def sing_new_tune_file(path, seed=0, should_stop=None):
+def sing_new_tune_file(path, seed=0, should_stop=None, style=DEFAULT_STYLE):
     from korshmer.audio_processing import clip_polish
 
     data, sample_rate = clip_polish._read(path)
-    sung, tune = sing_new_tune(data, sample_rate, seed, should_stop=should_stop)
+    sung, tune = sing_new_tune(
+        data, sample_rate, seed, should_stop=should_stop, style=style
+    )
     if tune is None:
         return None, None
     target = clip_polish.fixed_clip_path(path, f"newtune{seed % 10000}")

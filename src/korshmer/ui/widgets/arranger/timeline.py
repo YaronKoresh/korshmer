@@ -1256,7 +1256,9 @@ class ArrangerTimeline(QWidget):
             sung = vocal
             if choice.new_tune:
                 report(REMIX_TUNE_STAGE, 0, 1)
-                path, tune = tunes.sing_new_tune_file(vocal, seed, cancelled)
+                path, tune = tunes.sing_new_tune_file(
+                    vocal, seed, cancelled, choice.style
+                )
                 if cancelled():
                     raise clip_polish.ClipFixCancelled(REMIX_TUNE_STAGE)
                 if path is not None:
