@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Remix new tunes use the MIDI Generator's hook and answer melodies.
+
 ### Fixed
 
 - New-tune vocals change notes cleanly, without wavy swoops.

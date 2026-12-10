@@ -157,7 +157,7 @@ def test_the_vocal_can_sing_a_new_tune(
     retuned = _wav(tmp_path / "retuned.wav")
     seeds = []
 
-    def sing(path, seed, _stop=None):
+    def sing(path, seed, _stop=None, _style=None):
         seeds.append(seed)
         return retuned, new_tune.NewTune("C Major", (), (), 0.8, 3)
 
