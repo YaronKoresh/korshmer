@@ -111,6 +111,14 @@ REMIX_STRUCTURE_STAGE = "Planning the new structure"
 REMIX_TUNE_NAME = "new tune"
 REMIX_VOCAL_LIFT_DB = 4.0
 REMIX_SHORTEST_PIECE_S = 0.05
+CLIP_MASHUP_LABEL = "Make a Mashup"
+MASHUP_LISTEN_STAGE = "Finding the best matching song"
+MASHUP_MIX_STAGE = "Mixing the mashup"
+MASHUP_NAME = "mashup"
+MASHUP_NO_PARTNER = "add a second song as an audio clip to mash this vocal with"
+MASHUP_NO_FIT = "no other song is close enough in tempo to sing over"
+MASHUP_NO_VOCAL = "no vocal was found in this clip to sing over another song"
+MASHUP_NO_MUSIC = "no backing music was found in the matching song"
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
@@ -1263,6 +1271,7 @@ class ArrangerTimeline(QWidget):
                 (CLIP_GLITCH_LABEL, self.make_glitch_version),
                 (CLIP_SCRATCH_LABEL, self.make_scratch_version),
                 (CLIP_REMIX_LABEL, self.make_remix),
+                (CLIP_MASHUP_LABEL, self.make_mashup),
             )
         ]
 
@@ -1307,6 +1316,125 @@ class ArrangerTimeline(QWidget):
             CLIP_REMIX_LABEL,
             ("remix",),
             self._remix_job(clip, choice, self._remix_seed(clip)),
+        )
+
+    def make_mashup(self, clip_id):
+        self.piano_roll.sync_model_from_scene()
+        clip = self.model.clip_by_id(clip_id)
+        if clip is None or self.clip_edit_running(clip_id):
+            return None
+        partners = [
+            other
+            for other in self.model.clips
+            if other.id != clip.id
+            and other.path != clip.path
+            and os.path.isfile(other.path)
+        ]
+        if not partners:
+            self.clip_edit_status.emit(
+                f"{CLIP_MASHUP_LABEL}: {MASHUP_NO_PARTNER} '{clip.name}'"
+            )
+            return False
+        return self._start_clip_edit(
+            clip_id,
+            CLIP_MASHUP_LABEL,
+            (MASHUP_NAME,),
+            self._mashup_job(clip, partners),
+        )
+
+    def _mashup_job(self, clip, partners):
+        from korshmer.audio_processing import (
+            clip_polish,
+            clip_stems,
+            mashup,
+        )
+
+        vocal_side = (clip.path, clip.kind)
+        others = [
+            (other.id, other.path, other.kind, other.name) for other in partners
+        ]
+
+        def part_of(path, kind, wanted, cancelled, made):
+            if kind == wanted:
+                return path
+            try:
+                parts = clip_stems.separate_clip_file(
+                    path, should_stop=cancelled
+                )
+            except clip_stems.ClipSeparationUnavailable:
+                return None
+            made.extend(found for _kind, found in parts if found != path)
+            return dict(parts).get(wanted)
+
+        def job(report, cancelled):
+            def step(stage, done, total):
+                if cancelled():
+                    raise clip_polish.ClipFixCancelled(stage)
+                report(stage, done, total)
+
+            total = len(others) + 1
+            step(MASHUP_LISTEN_STAGE, 0, total)
+            vocal_song = mashup.song_of(vocal_side[0])
+            songs = []
+            for number, (_id, path, _kind, _name) in enumerate(others, 1):
+                step(MASHUP_LISTEN_STAGE, number, total)
+                songs.append(mashup.song_of(path))
+            index, plan = mashup.best_partner(vocal_song, songs)
+            made = []
+            if index is None:
+                return {"mashup": None, "made": made, "why": MASHUP_NO_FIT}
+            partner_id, partner_path, partner_kind, partner_name = others[index]
+            step(CLIP_SPLIT_STAGE, 0, 1)
+            vocal = part_of(*vocal_side, clip_stems.VOCALS, cancelled, made)
+            if vocal is None:
+                return {"mashup": None, "made": made, "why": MASHUP_NO_VOCAL}
+            music = part_of(
+                partner_path, partner_kind, clip_stems.MUSIC, cancelled, made
+            )
+            if music is None:
+                return {"mashup": None, "made": made, "why": MASHUP_NO_MUSIC}
+            step(MASHUP_MIX_STAGE, 0, 1)
+            path = mashup.make_mashup_file(vocal, music, plan)
+            made.append(path)
+            return {
+                "mashup": path,
+                "made": made,
+                "partner": partner_id,
+                "summary": mashup.summary(plan, partner_name),
+            }
+
+        return job
+
+    def _apply_mashup(self, clip, result):
+        path = result["mashup"]
+        if path is None:
+            self.clip_edit_status.emit(
+                f"{CLIP_MASHUP_LABEL}: {result['why']} for '{clip.name}'"
+            )
+            self._drop_unused_clip_files()
+            self._refresh_clip_edit_bar()
+            return
+        partner = self.model.clip_by_id(result["partner"])
+        self.model.snapshot()
+        start = partner.start if partner is not None else clip.start
+        name = clip.name
+        if partner is not None:
+            name = f"{clip.name} x {partner.name}"
+            partner.muted = True
+        clip.muted = True
+        made = self.model.add_clip(
+            path, start=start, name=f"{name} ({MASHUP_NAME})"
+        )
+        made.color = clip.color
+        self._queue_waveform(made)
+        self.piano_roll.sync_with_model()
+        self._start_visible_waveforms()
+        self._on_model_changed()
+        self._drop_unused_clip_files()
+        self._refresh_clip_edit_bar()
+        self.clip_edit_status.emit(
+            f"{CLIP_MASHUP_LABEL}: '{made.name}' is ready: "
+            f"{result['summary']}; the original clips are muted"
         )
 
     def _remix_seed(self, clip):
@@ -1978,6 +2106,9 @@ class ArrangerTimeline(QWidget):
             return
         if "follow" in result:
             self._apply_tempo_follow(clip, result)
+            return
+        if "mashup" in result:
+            self._apply_mashup(clip, result)
             return
         if "remix" in result:
             self._apply_remix(clip, result)

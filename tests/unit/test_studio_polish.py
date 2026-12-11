@@ -38,6 +38,7 @@ from korshmer.ui.widgets.arranger.track_panel import (
     TrackPanel,
     TrackRow,
 )
+from korshmer.ui.widgets.audio import peak_meter
 from korshmer.ui.widgets.audio.live_meters import LiveMeters, format_reading
 
 SR = 22050
@@ -299,7 +300,7 @@ def test_meters_only_follow_audio_that_is_playing():
     meters.refresh()
     assert meters.values["peak_db"].text() == "-6.0"
     assert meters.values["correlation"].text() == "+1.00"
-    assert 0 < meters.bar.value() <= 100
+    assert 0 < meters.meter.lit_segments() <= peak_meter.SEGMENTS
     assert format_reading("rms_db", SILENCE_DB) == "-inf"
     assert set(meters.values) >= {"momentary_lufs", "short_term_lufs", "rms_db"}
 
