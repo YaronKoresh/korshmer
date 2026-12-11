@@ -333,6 +333,75 @@ def test_a_part_never_jumps_in_from_the_middle_of_a_line():
     assert _strength(sung[_at(1.4) : _at(2.0)], 440) > 0.05
 
 
+def _levels(*values):
+    return tuple(None if v is None else float(v) for v in values)
+
+
+def test_calm_vocals_get_calm_music_and_strong_vocals_strong_music():
+    singer = Material(_levels(None, -30, -30, -30, -30, -18, -18, -18, -18), ())
+    player = Material(
+        (),
+        _levels(-30, -30, -30, -30, -30, -30, -18, -18, -18, -18, -30, -30),
+    )
+
+    turns = mashup.arrange([singer, player], budget=8)
+    played = mashup.energies(player.played)
+
+    for turn in turns:
+        if not turn.voices:
+            continue
+        song, first = turn.voices[0]
+        sung = mashup.energies(singer.sung)[first : first + turn.length]
+        under = [played[i] for i in turn.backing_phrases]
+        assert np.mean(np.abs(np.subtract(sung, under))) < 0.2
+
+
+def test_energy_is_relative_to_each_song():
+    assert mashup.energies((-30.0, None, -20.0)) == (0.0, None, 1.0)
+    assert mashup.energies((-20.0, -21.0)) == pytest.approx(
+        (0.583, 0.417), abs=0.01
+    )
+
+
+def test_bleed_of_the_music_is_cleaned_out_of_the_vocal():
+    t = np.arange(2 * RATE) / RATE
+    voice = 0.3 * np.sin(2 * np.pi * 440 * t)
+    band = 0.3 * np.sin(2 * np.pi * 1500 * t)
+    vocal = (voice + 0.1 * band).astype(np.float32)[:, None]
+    music = (0.9 * band).astype(np.float32)[:, None]
+
+    cleaned, rest = mashup.cleaner_stems(vocal, music)
+
+    middle = slice(RATE // 2, 3 * RATE // 2)
+    assert _strength(cleaned[middle, 0], 1500) < 0.2 * _strength(
+        vocal[middle, 0], 1500
+    )
+    assert _strength(cleaned[middle, 0], 440) == pytest.approx(
+        _strength(vocal[middle, 0], 440), rel=0.1
+    )
+    assert np.allclose(cleaned + rest, vocal + music, atol=1e-5)
+
+
+def test_clip_separation_passes_the_asked_quality(
+    tmp_path, edits_folder, monkeypatch
+):
+    asked = []
+    monkeypatch.setattr(
+        clip_stems,
+        "vocals_of",
+        lambda mix, **kwargs: (
+            asked.append(kwargs.get("quality", clip_stems.CLIP_QUALITY))
+            or mix * 0.5
+        ),
+    )
+    song = _wav(tmp_path / "song.wav")
+
+    clip_stems.separate_clip_file(song, quality="best")
+    clip_stems.separate_clip_file(song)
+
+    assert asked == ["best", clip_stems.CLIP_QUALITY]
+
+
 def test_a_mashup_file_mixes_every_selected_song(tmp_path, edits_folder):
     takes = []
     for number, (bpm, hz, root) in enumerate(
@@ -370,10 +439,13 @@ def _run_mashup(timeline, clip, monkeypatch, tmp_path, made):
     monkeypatch.setattr(
         clip_stems,
         "separate_clip_file",
-        lambda *a, **k: [
-            (clip_stems.VOCALS, _wav(tmp_path / "v.wav")),
-            (clip_stems.MUSIC, _wav(tmp_path / "m.wav")),
-        ],
+        lambda *a, **k: (
+            made.append(k.get("quality"))
+            or [
+                (clip_stems.VOCALS, _wav(tmp_path / "v.wav")),
+                (clip_stems.MUSIC, _wav(tmp_path / "m.wav")),
+            ]
+        ),
     )
     monkeypatch.setattr(mashup, "song_of", lambda path: Song(120.0))
     asked = []
@@ -417,7 +489,8 @@ def test_a_mashup_uses_every_selected_clip(
     said = _run_mashup(timeline, clips[1], monkeypatch, tmp_path, asked)
 
     made = timeline.model.clips[-1]
-    assert [take.name for take in asked[0]] == [c.name for c in clips[:3]]
+    assert asked[:3] == [mashup.STEM_QUALITY] * 3
+    assert [take.name for take in asked[3]] == [c.name for c in clips[:3]]
     assert made.name == " x ".join(c.name for c in clips[:3]) + " (mashup)"
     assert made.start == clips[0].start and not made.muted
     assert all(c.muted for c in clips[:3]) and not clips[3].muted

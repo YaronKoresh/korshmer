@@ -14,7 +14,6 @@ STRETCH_WEIGHT = 12.0
 SLOWEST_RATE = 0.8
 FASTEST_RATE = 1.25
 RELATIVE_MAJOR_STEPS = 3
-LOUD_TIE_DB = 1.0
 BAR_BEATS = 4
 PHRASE_BARS = 4
 TURN_PHRASES = 4
@@ -49,6 +48,15 @@ SHORTEST_SECTION = 2
 PEAK_LIMIT = 0.98
 SILENT_DB = -120.0
 TAG = "mashup"
+STEM_QUALITY = "best"
+CLEAN_FFT = 2048
+CLEAN_HOP = 512
+CLEAN_SMOOTH_FRAMES = 3
+ENERGY_RANGE_DB = 6.0
+ENERGY_JUMP_COST = 0.15
+ENERGY_REUSE_COST = 0.1
+ENERGY_USE_COST = 0.2
+ENERGY_SAME_COST = 0.1
 
 
 @dataclass(frozen=True)
@@ -248,6 +256,47 @@ def leveled(audio, target_db=LEVEL_TARGET_DB):
     return (audio * 10.0 ** (lift / 20.0)).astype(np.float32)
 
 
+def energies(levels):
+    known = [level for level in levels if level is not None]
+    if not known:
+        return tuple(None for _ in levels)
+    middle = (min(known) + max(known)) / 2.0
+    span = max(max(known) - min(known), ENERGY_RANGE_DB)
+    return tuple(
+        None if level is None else 0.5 + (level - middle) / span
+        for level in levels
+    )
+
+
+def cleaner_stems(vocal, music):
+    from scipy.ndimage import uniform_filter1d
+
+    channels = max(vocal.shape[1], music.shape[1])
+    vocal, music = _channels(vocal, channels), _channels(music, channels)
+    length = min(len(vocal), len(music))
+    vocal, music = vocal[:length], music[:length]
+    if length < CLEAN_FFT:
+        return vocal, music
+    cleaned = np.empty_like(vocal)
+    for c in range(channels):
+        sung = librosa.stft(vocal[:, c], n_fft=CLEAN_FFT, hop_length=CLEAN_HOP)
+        played = librosa.stft(
+            music[:, c], n_fft=CLEAN_FFT, hop_length=CLEAN_HOP
+        )
+        sung_power = uniform_filter1d(
+            np.abs(sung) ** 2, CLEAN_SMOOTH_FRAMES, axis=1
+        )
+        played_power = uniform_filter1d(
+            np.abs(played) ** 2, CLEAN_SMOOTH_FRAMES, axis=1
+        )
+        mask = sung_power / (sung_power + played_power + 1e-12)
+        cleaned[:, c] = librosa.istft(
+            mask * (sung + played), hop_length=CLEAN_HOP, length=length
+        )
+    mix = vocal + music
+    return cleaned, (mix - cleaned).astype(np.float32)
+
+
 def phrase_levels(audio, origin, phrase, share):
     levels = frame_levels(audio)
     active, _loud = _active(levels)
@@ -386,63 +435,70 @@ def _played(material):
     return [i for i, level in enumerate(material.played) if level is not None]
 
 
-def _loudest_start(material, length, cursor=0):
-    played = material.played
-    scores = {}
-    for start in range(len(played)):
-        span = played[start : start + length]
-        if len(span) == length and all(level is not None for level in span):
-            scores[start] = float(np.mean(span))
-    if not scores:
-        return None
-    loudest = max(scores.values())
-    near = [s for s, score in scores.items() if score >= loudest - LOUD_TIE_DB]
-    fresh = [s for s in near if s >= cursor]
-    return fresh[0] if fresh else max(near, key=scores.__getitem__)
-
-
 class _Backings:
     def __init__(self, materials, players):
         self.materials = materials
         self.players = players
-        self.cursor = dict.fromkeys(players, 0)
+        self.energy = {s: energies(materials[s].played) for s in players}
+        self.cursor = dict.fromkeys(players, INTRO_PHRASES)
         self.uses = dict.fromkeys(players, 0)
+        self.used = {s: set() for s in players}
         self.last = None
 
     def free(self, singers):
         return [song for song in self.players if song not in singers]
 
-    def pick(self, singers):
-        pool = self.free(singers) or list(self.players)
-        song = min(
-            pool,
-            key=lambda s: (
-                self.uses[s],
-                s == self.last and len(pool) > 1,
-                pool.index(s),
-            ),
-        )
-        self.uses[song] += 1
-        self.last = song
-        return song
-
-    def phrases(self, song, length, loud=False):
-        material = self.materials[song]
-        played = _played(material)
-        start = None
-        if loud:
-            start = _loudest_start(material, length, self.cursor[song])
-        if start is not None:
-            self.cursor[song] = start + length
-            return tuple(range(start, start + length))
+    def _following(self, song, length):
+        played = _played(self.materials[song])
         found, at = [], self.cursor[song]
         for _ in range(length):
             after = [i for i in played if i >= at]
             index = after[0] if after else played[0]
             found.append(index)
             at = index + 1
-        self.cursor[song] = at
         return tuple(found)
+
+    def _cost(self, song, phrases, targets):
+        energy = self.energy[song]
+        gap = np.mean(
+            [abs(energy[i] - t) for i, t in zip(phrases, targets, strict=False)]
+        )
+        if phrases[0] != self.cursor[song]:
+            gap += ENERGY_JUMP_COST
+        reused = sum(i in self.used[song] for i in phrases) / len(phrases)
+        return float(gap + ENERGY_REUSE_COST * reused)
+
+    def best(self, song, targets, earliest=0):
+        length = len(targets)
+        energy = self.energy[song]
+        options = [self._following(song, length)]
+        for start in range(earliest, len(energy) - length + 1):
+            span = energy[start : start + length]
+            if all(level is not None for level in span):
+                options.append(tuple(range(start, start + length)))
+        return min(
+            (self._cost(song, phrases, targets), phrases) for phrases in options
+        )
+
+    def pick(self, singers, targets, earliest=0):
+        pool = self.free(singers) or list(self.players)
+        scored = []
+        for song in pool:
+            cost, phrases = self.best(song, targets, earliest)
+            cost += ENERGY_USE_COST * self.uses[song]
+            if song == self.last and len(pool) > 1:
+                cost += ENERGY_SAME_COST
+            scored.append((cost, pool.index(song), song, phrases))
+        _cost, _order, song, phrases = min(scored)
+        self.uses[song] += 1
+        self.used[song].update(phrases)
+        self.cursor[song] = phrases[-1] + 1
+        self.last = song
+        return song, phrases
+
+    def first_phrases(self, song, length):
+        played = _played(self.materials[song])
+        return tuple(played[i % len(played)] for i in range(length))
 
     def lead_in(self, song, first, length):
         played = set(_played(self.materials[song]))
@@ -511,31 +567,38 @@ def arrange(materials, budget=None):
         duet = (last, partner)
         length = min(len(hooks[s]) for s in duet)
         sung.append(Turn(tuple((s, hooks[s][0]) for s in duet), length, -1, ()))
-    hook_starts = {(song, hooks[song][0]) for song in singers}
+    sung_energy = {s: energies(materials[s].sung) for s in singers}
+
+    def target(song, index):
+        energy = sung_energy[song]
+        found = energy[index] if index < len(energy) else None
+        return 0.5 if found is None else found
+
     backings = _Backings(materials, players)
-    turns, previous = [], None
+    turns = []
     for span in _spans(sung, backings):
-        backing = backings.pick(span["singers"])
-        length = sum(turn.length for turn in span["turns"])
-        loud = backing != previous and any(
-            voice in hook_starts
+        targets = [
+            float(
+                np.mean(
+                    [target(song, index + j) for song, index in turn.voices]
+                )
+            )
             for turn in span["turns"]
-            for voice in turn.voices
+            for j in range(turn.length)
+        ]
+        backing, phrases = backings.pick(
+            span["singers"], targets, 0 if turns else INTRO_PHRASES
         )
-        phrases = backings.phrases(backing, length, loud)
         if not turns:
             intro = backings.lead_in(backing, phrases[0], INTRO_PHRASES)
             if intro is None:
-                backings.cursor[backing] = 0
-                intro = backings.phrases(backing, INTRO_PHRASES)
-                phrases = backings.phrases(backing, length, loud)
-            turns.append(Turn((), INTRO_PHRASES, backing, intro))
+                intro = backings.first_phrases(backing, INTRO_PHRASES)
+            turns.append(Turn((), len(intro), backing, intro))
         for turn in span["turns"]:
             turns.append(
                 Turn(turn.voices, turn.length, backing, phrases[: turn.length])
             )
             phrases = phrases[turn.length :]
-        previous = backing
     last = turns[-1]
     outro = backings.ending(
         last.backing, last.backing_phrases[-1], OUTRO_PHRASES
@@ -833,13 +896,15 @@ def build_mashup(takes, bar_beats=BAR_BEATS, folder=None, step=None):
     for number, i in enumerate(kept):
         take, plan = takes[i], plans[i]
         step(number, len(kept))
-        parts = [
-            None
-            if path is None
-            else leveled(
-                fitted(_read_part(path, take, sample_rate), sample_rate, plan)
-            )
+        raw = [
+            None if path is None else _read_part(path, take, sample_rate)
             for path in (take.vocal, take.music)
+        ]
+        if raw[0] is not None and raw[1] is not None:
+            raw = list(cleaner_stems(*raw))
+        parts = [
+            None if part is None else leveled(fitted(part, sample_rate, plan))
+            for part in raw
         ]
         vocal, music = parts
         grid = music if music is not None else vocal

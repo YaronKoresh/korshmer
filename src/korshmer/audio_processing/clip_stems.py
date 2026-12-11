@@ -34,7 +34,7 @@ class ClipSeparationUnavailable(RuntimeError):
     pass
 
 
-def vocals_of(mix, progress=None, should_stop=None):
+def vocals_of(mix, progress=None, should_stop=None, quality=CLIP_QUALITY):
     from korshmer.audio_processing.separation_engine import (
         SeparationOptions,
         vocals_of as split,
@@ -42,7 +42,7 @@ def vocals_of(mix, progress=None, should_stop=None):
 
     return split(
         mix,
-        SeparationOptions(quality=CLIP_QUALITY),
+        SeparationOptions(quality=quality),
         progress=progress,
         should_stop=should_stop,
     )
@@ -167,7 +167,9 @@ def _fitted(vocals, frames):
     return vocals
 
 
-def separate_clip_file(path, folder=None, progress=None, should_stop=None):
+def separate_clip_file(
+    path, folder=None, progress=None, should_stop=None, quality=CLIP_QUALITY
+):
     from korshmer.audio_processing.clip_polish import fixed_clip_path
     from korshmer.audio_processing.separation_engine import (
         SAMPLE_RATE,
@@ -175,7 +177,8 @@ def separate_clip_file(path, folder=None, progress=None, should_stop=None):
     )
 
     mix = read_stereo(path).astype(np.float32)
-    vocals = vocals_of(mix, progress=progress, should_stop=should_stop)
+    asked = {} if quality == CLIP_QUALITY else {"quality": quality}
+    vocals = vocals_of(mix, progress=progress, should_stop=should_stop, **asked)
     if vocals is None:
         raise ClipSeparationUnavailable(
             "No vocal separation model could be loaded, so the clip was "

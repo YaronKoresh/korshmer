@@ -1377,7 +1377,7 @@ class ArrangerTimeline(QWidget):
                 return {kind: path}
             try:
                 parts = clip_stems.separate_clip_file(
-                    path, should_stop=cancelled
+                    path, should_stop=cancelled, quality=mashup.STEM_QUALITY
                 )
             except clip_stems.ClipSeparationUnavailable:
                 return {}
