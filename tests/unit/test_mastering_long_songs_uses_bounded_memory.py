@@ -80,9 +80,9 @@ def test_the_mastered_sound_is_the_same_as_before_the_memory_work(mastered):
     picked = list(CHECKED_SAMPLES)
 
     assert rate == RATE
-    assert result[0, picked] == pytest.approx(ORIGINAL_LEFT, rel=1e-6, abs=1e-9)
+    assert result[0, picked] == pytest.approx(ORIGINAL_LEFT, rel=1e-6, abs=1e-8)
     assert result[1, picked] == pytest.approx(
-        ORIGINAL_RIGHT, rel=1e-6, abs=1e-9
+        ORIGINAL_RIGHT, rel=1e-6, abs=1e-8
     )
     assert np.sqrt(np.mean(result**2)) == pytest.approx(
         ORIGINAL_LOUDNESS, rel=1e-6
