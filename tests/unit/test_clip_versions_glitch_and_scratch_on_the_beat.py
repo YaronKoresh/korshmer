@@ -20,13 +20,17 @@ def beats_at(seconds):
     return seconds / BEAT
 
 
-def _loop(path, bars=8, rate=RATE):
+def _loop(path, bars=8, rate=RATE, levels=None, pauses=()):
     time = np.arange(int(rate * BAR * bars)) / rate
     audio = 0.2 * np.sin(2 * np.pi * 220 * time)
     hit = 0.6 * np.hanning(3000) * np.sin(np.arange(3000) * 0.15)
     for beat in range(4 * bars):
         first = int(beat * BEAT * rate)
         audio[first : first + 3000] += hit
+    if levels is not None:
+        audio *= np.repeat(levels, int(rate * BAR))[: audio.size]
+    for beat in pauses:
+        audio[int(beat * BEAT * rate) : int((beat + 1) * BEAT * rate)] = 0.0
     audio = audio.astype(np.float32)
     sf.write(str(path), audio, rate, subtype="FLOAT")
     return str(path), audio
@@ -55,7 +59,7 @@ def test_a_version_changes_only_the_spots_it_plans_and_keeps_the_original(
     assert result["path"] != path and result["made"] == [result["path"]]
     assert np.array_equal(sf.read(path, dtype="float32")[0], before)
     planned = np.zeros(before.shape[0], dtype=bool)
-    for _kind, first, last in result["events"]:
+    for _kind, first, last, _mix in result["events"]:
         planned[first:last] = True
     changed = _changed(before, after)
     assert changed.size and planned[changed].all()
@@ -63,48 +67,117 @@ def test_a_version_changes_only_the_spots_it_plans_and_keeps_the_original(
 
 
 def _span(event):
-    _kind, first, last = event
+    _kind, first, last, _mix = event
     return round(first / RATE, 3), round(last / RATE, 3)
 
 
-def test_glitches_fall_on_the_beat_and_build_into_each_phrase(tmp_path):
+def test_glitches_fall_on_the_beat_and_close_the_clip(tmp_path):
     path, _before = _loop(tmp_path / "loop.wav")
 
     events = _version(path, "glitch", folder=tmp_path)["events"]
 
     sixteenth = BEAT / 4 * RATE
-    for _kind, first, _last in events:
+    for _kind, first, _last, _mix in events:
         assert first / sixteenth == pytest.approx(
             round(first / sixteenth), abs=0.01
         )
-    spans = {_span(event): event[0] for event in events}
-    assert spans[(15.0, 16.0)] in clip_versions.BIG_GLITCHES
-    assert spans[(14.0, 15.0)] == "gate"
-    assert spans[(7.5, 8.0)] in clip_versions.MIDDLE_GLITCHES
-    assert spans[(3.5, 4.0)] == "gate"
+    assert _span(events[-1])[1] == 16.0
+    assert events[-1][0] in clip_versions.SPOT_GLITCHES["end"]
 
 
-def test_a_glitch_version_changes_enough_to_be_heard(tmp_path):
-    path, before = _loop(tmp_path / "loop.wav")
+def test_a_glitch_version_is_heard_but_leaves_most_of_the_song_alone(
+    tmp_path,
+):
+    path, before = _loop(tmp_path / "loop.wav", bars=32)
 
     after = sf.read(_version(path, "glitch", folder=tmp_path)["path"])[0]
 
-    assert _changed(before, after).size > 0.15 * before.size
+    changed = _changed(before, after).size
+    assert 0.01 * before.size < changed < 0.3 * before.size
 
 
-def test_scratches_are_cut_in_rarely_at_the_end_of_each_phrase(tmp_path):
+def _takes(path, style, folder, seeds=range(1, 9)):
+    return [
+        _version(path, style, seed=seed, folder=folder / f"{style}{seed}")
+        for seed in seeds
+    ]
+
+
+@pytest.mark.parametrize("style", clip_versions.STYLES)
+def test_effects_do_not_come_back_on_a_fixed_rhythm(tmp_path, style):
+    path, _before = _loop(tmp_path / "loop.wav", bars=32)
+
+    takes = _takes(path, style, tmp_path)
+
+    lengths = set()
+    for take in takes:
+        starts = sorted({event[1] for event in take["events"]})
+        assert len(set(np.diff(starts).tolist())) > 1
+        lengths |= {event[2] - event[1] for event in take["events"]}
+        kinds = [event[0] for event in take["events"]]
+        assert (
+            all(len(set(kinds[k : k + 3])) > 1 for k in range(len(kinds) - 2))
+            or style == clip_versions.SCRATCH
+        )
+        assert len({event[3] for event in take["events"]}) > 1
+    assert len(lengths) >= 3
+
+
+def test_glitches_mark_the_drop_and_the_break(tmp_path):
+    levels = np.array([0.25] * 8 + [1.0] * 8 + [0.25] * 8 + [1.0] * 8)
+    path, _before = _loop(tmp_path / "song.wav", bars=32, levels=levels)
+    rising = set(clip_versions.SPOT_GLITCHES["rise"]) | {"dropout"}
+    falling = set(clip_versions.SPOT_GLITCHES["fall"])
+
+    for take in _takes(path, "glitch", tmp_path, range(1, 6)):
+        ends = {_span(event)[1]: event[0] for event in take["events"]}
+        assert ends[16.0] in rising and ends[48.0] in rising
+        assert ends[32.0] in falling
+
+
+def test_scratches_lead_into_the_drop(tmp_path):
+    levels = np.array([0.25] * 8 + [1.0] * 8)
+    path, _before = _loop(tmp_path / "song.wav", bars=16, levels=levels)
+
+    for take in _takes(path, "scratch", tmp_path, range(1, 6)):
+        assert 16.0 in {_span(event)[1] for event in take["events"]}
+
+
+def test_a_pause_in_the_music_can_get_an_echo_fill(tmp_path):
+    pauses = [4 * bar + 2 for bar in range(1, 16, 2)]
+    path, before = _loop(tmp_path / "loop.wav", bars=16, pauses=pauses)
+
+    filled = []
+    for take in _takes(path, "glitch", tmp_path):
+        after = sf.read(take["path"])[0]
+        for kind, first, last, _mix in take["events"]:
+            if kind == "echo":
+                assert round(first / RATE / BEAT) in pauses
+                assert not np.any(before[first:last])
+                filled.append(np.abs(after[first:last]).max())
+    assert filled and min(filled) > 0.01
+
+
+def test_effects_build_through_the_song_and_ease_off(tmp_path):
+    path, _before = _loop(tmp_path / "loop.wav", bars=32)
+
+    takes = _takes(path, "glitch", tmp_path, range(1, 13))
+
+    quarters = np.zeros(4)
+    for take in takes:
+        for event in take["events"][:-1]:
+            quarters[min(3, int(event[1] / RATE / (8 * BAR)))] += 1
+    assert quarters[0] < quarters[2]
+
+
+def test_scratches_are_cut_in_rarely_and_close_the_clip(tmp_path):
     path, before = _loop(tmp_path / "loop.wav")
 
     result = _version(path, "scratch", folder=tmp_path)
 
     spans = [_span(event) for event in result["events"]]
-    assert spans[-4:] == [
-        (15.0, 15.25),
-        (15.25, 15.5),
-        (15.5, 15.75),
-        (15.75, 16.0),
-    ]
-    assert len(spans) <= 5
+    assert spans[-1][1] == 16.0
+    assert len(spans) <= 12
     after = sf.read(result["path"])[0]
     assert _changed(before, after).size < 0.12 * before.size
 
@@ -115,7 +188,7 @@ def test_scratches_sit_under_the_music_instead_of_over_it(tmp_path):
     result = _version(path, "scratch", folder=tmp_path)
 
     after = sf.read(result["path"])[0]
-    for _fill, first, last in result["events"]:
+    for _fill, first, last, _mix in result["events"]:
         level = np.mean(after[first:last] ** 2) / np.mean(
             before[first:last] ** 2
         )
