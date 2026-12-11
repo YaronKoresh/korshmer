@@ -46,6 +46,17 @@ jobs:
             since=$(date -u -d "-$1 minutes" +%Y-%m-%dT%H:%M:%SZ)
             gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&sort=updated&direction=desc&per_page=100" --jq ".[] | select(.updated_at >= \"$since\") | .number"
           }
+          if [ "$(jq -r '.workflow_run.name + " " + .workflow_run.event' "$E")" = "pr-events pull_request" ]; then
+            sha=$(jq -r .workflow_run.head_sha "$E")
+            case "$sha" in *[!0-9a-f]*) sha="" ;; esac
+            run="$(jq -r .workflow_run.id "$E")-$(jq -r .workflow_run.run_attempt "$E")"
+            if [ -n "$sha" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&sort=updated&direction=desc&per_page=100" > pulls.json
+              jq -c --arg sha "$sha" 'first(.[] | select(.head.sha == $sha)) | {action: "snapshot", number,
+                pull_request: {number, title, user: {login: .user.login}, head: {ref: .head.ref, sha: .head.sha}, merged: (.merged_at != null), state}}' pulls.json > event.json
+              if [ -s event.json ]; then record "$run" pull_request; fi
+            fi
+          fi
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
             prs=$(updated_since 390)
           else

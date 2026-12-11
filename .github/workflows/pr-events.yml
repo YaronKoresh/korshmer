@@ -1,6 +1,6 @@
 name: pr-events
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, closed, reopened, synchronize]
   issues:
     types: [opened, edited, closed, reopened]
@@ -54,7 +54,7 @@ jobs:
               jq .review "$E" | save review "$(jq .pull_request.number "$E")" ;;
             pull_request_review_comment)
               jq .comment "$E" | save review_comment "$(jq .pull_request.number "$E")" ;;
-            pull_request_target|workflow_run)
+            pull_request|workflow_run)
               jq -c '{action, number, before, after, changes,
                 pull_request: (.pull_request | if . then {number, title, user: {login: .user.login}, head: {ref: .head.ref, sha: .head.sha}, merged} else null end),
                 workflow_run: (.workflow_run | if . then {name, head_sha, conclusion} else null end)}

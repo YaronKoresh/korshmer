@@ -1,4 +1,5 @@
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -37,6 +38,7 @@ TICKS_PER_BEAT = 480
 DEFAULT_TEMPO = 120.0
 DEFAULT_BEATS_PER_BAR = 4
 TIME_LABEL_SLACK = 6
+LCD_STYLE = "color: #7CF2A4; background: #141619; font-weight: bold;"
 
 
 def format_clock(ms, with_hours, with_millis):
@@ -59,6 +61,14 @@ def format_bars(beats, beats_per_bar):
 
 class TimeLabel(QLabel):
     clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        font.setPointSizeF(self.font().pointSizeF())
+        self.setFont(font)
+        self.setStyleSheet(LCD_STYLE)
+        self.setAlignment(Qt.AlignCenter)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self.rect().contains(
