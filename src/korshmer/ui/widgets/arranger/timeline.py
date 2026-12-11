@@ -112,13 +112,18 @@ REMIX_TUNE_NAME = "new tune"
 REMIX_VOCAL_LIFT_DB = 4.0
 REMIX_SHORTEST_PIECE_S = 0.05
 CLIP_MASHUP_LABEL = "Make a Mashup"
-MASHUP_LISTEN_STAGE = "Finding the best matching song"
-MASHUP_MIX_STAGE = "Mixing the mashup"
+MASHUP_LISTEN_STAGE = "Listening to the tempo and key of each song"
+MASHUP_MATCH_STAGE = "Matching the songs and finding their bars"
+MASHUP_MIX_STAGE = "Arranging and mixing the mashup"
 MASHUP_NAME = "mashup"
-MASHUP_NO_PARTNER = "add a second song as an audio clip to mash this vocal with"
-MASHUP_NO_FIT = "no other song is close enough in tempo to sing over"
-MASHUP_NO_VOCAL = "no vocal was found in this clip to sing over another song"
-MASHUP_NO_MUSIC = "no backing music was found in the matching song"
+MASHUP_SELECT_MORE = (
+    "select two or more song clips, then right-click one of them"
+)
+MASHUP_PROBLEMS = {
+    "tempo": "no two selected songs are close enough in tempo",
+    "vocal": "no vocal was found in the selected songs",
+    "music": "no backing music was found in the selected songs",
+}
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
@@ -1320,53 +1325,64 @@ class ArrangerTimeline(QWidget):
             self._remix_job(clip, choice, self._remix_seed(clip)),
         )
 
+    def mashup_clip_ids(self, clip_id):
+        for chosen in (
+            self.track_panel.selected_clip_ids(),
+            self.piano_roll._selected_clip_ids(),
+        ):
+            if clip_id in chosen and len(chosen) > 1:
+                return list(chosen)
+        return [clip_id]
+
     def make_mashup(self, clip_id):
         self.piano_roll.sync_model_from_scene()
         clip = self.model.clip_by_id(clip_id)
         if clip is None or self.clip_edit_running(clip_id):
             return None
-        partners = [
-            other
-            for other in self.model.clips
-            if other.id != clip.id
-            and other.path != clip.path
-            and os.path.isfile(other.path)
+        chosen = [
+            self.model.clip_by_id(ident)
+            for ident in self.mashup_clip_ids(clip_id)
         ]
-        if not partners:
+        clips = sorted(
+            (c for c in chosen if c is not None and os.path.isfile(c.path)),
+            key=lambda c: (c.start, c.id),
+        )
+        if len(clips) < 2:
             self.clip_edit_status.emit(
-                f"{CLIP_MASHUP_LABEL}: {MASHUP_NO_PARTNER} '{clip.name}'"
+                f"{CLIP_MASHUP_LABEL}: {MASHUP_SELECT_MORE} "
+                f"(only '{clip.name}' is selected)"
             )
             return False
         return self._start_clip_edit(
             clip_id,
             CLIP_MASHUP_LABEL,
             (MASHUP_NAME,),
-            self._mashup_job(clip, partners),
+            self._mashup_job(clips),
         )
 
-    def _mashup_job(self, clip, partners):
+    def _mashup_job(self, clips):
         from korshmer.audio_processing import (
             clip_polish,
             clip_stems,
             mashup,
         )
 
-        vocal_side = (clip.path, clip.kind)
-        others = [
-            (other.id, other.path, other.kind, other.name) for other in partners
+        sources = [
+            (c.id, c.path, c.kind, c.name, c.offset, c.duration) for c in clips
         ]
+        bar_beats = self.piano_roll.beats_per_bar
 
-        def part_of(path, kind, wanted, cancelled, made):
-            if kind == wanted:
-                return path
+        def parts_of(path, kind, cancelled, made):
+            if kind in clip_stems.KINDS:
+                return {kind: path}
             try:
                 parts = clip_stems.separate_clip_file(
                     path, should_stop=cancelled
                 )
             except clip_stems.ClipSeparationUnavailable:
-                return None
+                return {}
             made.extend(found for _kind, found in parts if found != path)
-            return dict(parts).get(wanted)
+            return dict(parts)
 
         def job(report, cancelled):
             def step(stage, done, total):
@@ -1374,35 +1390,39 @@ class ArrangerTimeline(QWidget):
                     raise clip_polish.ClipFixCancelled(stage)
                 report(stage, done, total)
 
-            total = len(others) + 1
-            step(MASHUP_LISTEN_STAGE, 0, total)
-            vocal_song = mashup.song_of(vocal_side[0])
-            songs = []
-            for number, (_id, path, _kind, _name) in enumerate(others, 1):
+            total = len(sources)
+            made, takes = [], []
+            for number, (_id, path, kind, name, offset, length) in enumerate(
+                sources
+            ):
                 step(MASHUP_LISTEN_STAGE, number, total)
-                songs.append(mashup.song_of(path))
-            index, plan = mashup.best_partner(vocal_song, songs)
-            made = []
-            if index is None:
-                return {"mashup": None, "made": made, "why": MASHUP_NO_FIT}
-            partner_id, partner_path, partner_kind, partner_name = others[index]
-            step(CLIP_SPLIT_STAGE, 0, 1)
-            vocal = part_of(*vocal_side, clip_stems.VOCALS, cancelled, made)
-            if vocal is None:
-                return {"mashup": None, "made": made, "why": MASHUP_NO_VOCAL}
-            music = part_of(
-                partner_path, partner_kind, clip_stems.MUSIC, cancelled, made
+                song = mashup.song_of(path)
+                step(CLIP_SPLIT_STAGE, number, total)
+                parts = parts_of(path, kind, cancelled, made)
+                takes.append(
+                    mashup.Take(
+                        name,
+                        song,
+                        parts.get(clip_stems.VOCALS),
+                        parts.get(clip_stems.MUSIC),
+                        offset,
+                        length,
+                    )
+                )
+            result = mashup.build_mashup(
+                takes,
+                bar_beats,
+                step=lambda done, count: step(MASHUP_MATCH_STAGE, done, count),
             )
-            if music is None:
-                return {"mashup": None, "made": made, "why": MASHUP_NO_MUSIC}
-            step(MASHUP_MIX_STAGE, 0, 1)
-            path = mashup.make_mashup_file(vocal, music, plan)
-            made.append(path)
+            step(MASHUP_MIX_STAGE, 1, 1)
+            if result.path is None:
+                return {"mashup": None, "made": made, "why": result.why}
+            made.append(result.path)
             return {
-                "mashup": path,
+                "mashup": result.path,
                 "made": made,
-                "partner": partner_id,
-                "summary": mashup.summary(plan, partner_name),
+                "clips": [ident for ident, *_rest in sources],
+                "summary": mashup.summary(result),
             }
 
         return job
@@ -1410,22 +1430,24 @@ class ArrangerTimeline(QWidget):
     def _apply_mashup(self, clip, result):
         path = result["mashup"]
         if path is None:
-            self.clip_edit_status.emit(
-                f"{CLIP_MASHUP_LABEL}: {result['why']} for '{clip.name}'"
-            )
+            why = MASHUP_PROBLEMS.get(result["why"], result["why"])
+            self.clip_edit_status.emit(f"{CLIP_MASHUP_LABEL}: {why}")
             self._drop_unused_clip_files()
             self._refresh_clip_edit_bar()
             return
-        partner = self.model.clip_by_id(result["partner"])
+        used = [
+            found
+            for found in map(self.model.clip_by_id, result["clips"])
+            if found is not None
+        ] or [clip]
         self.model.snapshot()
-        start = partner.start if partner is not None else clip.start
-        name = clip.name
-        if partner is not None:
-            name = f"{clip.name} x {partner.name}"
-            partner.muted = True
-        clip.muted = True
+        for original in used:
+            original.muted = True
+        name = " x ".join(original.name for original in used)
         made = self.model.add_clip(
-            path, start=start, name=f"{name} ({MASHUP_NAME})"
+            path,
+            start=min(original.start for original in used),
+            name=f"{name} ({MASHUP_NAME})",
         )
         made.color = clip.color
         self._queue_waveform(made)

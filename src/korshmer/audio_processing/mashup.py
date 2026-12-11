@@ -13,9 +13,28 @@ SEMITONES_PER_OCTAVE = 12
 STRETCH_WEIGHT = 12.0
 SLOWEST_RATE = 0.8
 FASTEST_RATE = 1.25
-VOCAL_LIFT_DB = 3.0
-PEAK_LIMIT = 0.98
 RELATIVE_MAJOR_STEPS = 3
+LOUD_TIE_DB = 1.0
+BAR_BEATS = 4
+PHRASE_BARS = 4
+TURN_PHRASES = 4
+INTRO_PHRASES = 2
+OUTRO_PHRASES = 2
+ONSET_HOP = 512
+LEVEL_FRAME = 2048
+LOUD_PERCENTILE = 95.0
+ACTIVE_BELOW_LOUD_DB = 30.0
+SUNG_SHARE = 0.35
+PLAYED_SHARE = 0.6
+LEVEL_TARGET_DB = -20.0
+MOST_LIFT_DB = 12.0
+VOCAL_LIFT_DB = 3.0
+DUET_DROP_DB = 3.0
+PICKUP_BEATS = 1.0
+SWAP_FADE_BEATS = 0.5
+VOCAL_RELEASE_S = 0.15
+PEAK_LIMIT = 0.98
+SILENT_DB = -120.0
 TAG = "mashup"
 
 
@@ -27,10 +46,44 @@ class Song:
 
 
 @dataclass(frozen=True)
-class MashupPlan:
+class Fit:
     rate: float
     semitones: int
     cost: float
+
+
+@dataclass(frozen=True)
+class Take:
+    name: str
+    song: Song
+    vocal: str | None = None
+    music: str | None = None
+    offset: float = 0.0
+    duration: float | None = None
+
+
+@dataclass(frozen=True)
+class Material:
+    sung: tuple
+    played: tuple
+
+
+@dataclass(frozen=True)
+class Turn:
+    voices: tuple
+    length: int
+    backing: int
+    backing_phrases: tuple
+
+
+@dataclass(frozen=True)
+class MashupResult:
+    path: str | None
+    singers: tuple = ()
+    players: tuple = ()
+    left_out: tuple = ()
+    turns: int = 0
+    why: str | None = None
 
 
 def home_class(song):
@@ -40,36 +93,42 @@ def home_class(song):
     return root % SEMITONES_PER_OCTAVE
 
 
-def key_shift(vocal, backing):
-    steps = (home_class(backing) - home_class(vocal)) % SEMITONES_PER_OCTAVE
+def key_shift(song, target):
+    steps = (home_class(target) - home_class(song)) % SEMITONES_PER_OCTAVE
     return steps - SEMITONES_PER_OCTAVE if steps > 6 else steps
 
 
-def stretch_rate(vocal_bpm, backing_bpm):
-    if vocal_bpm <= 0 or backing_bpm <= 0:
+def stretch_rate(song_bpm, target_bpm):
+    if song_bpm <= 0 or target_bpm <= 0:
         return 1.0
-    rates = [backing_bpm / (vocal_bpm * fold) for fold in TEMPO_FOLDS]
+    rates = [target_bpm / (song_bpm * fold) for fold in TEMPO_FOLDS]
     return min(rates, key=lambda rate: abs(math.log2(rate)))
 
 
-def plan_mashup(vocal, backing):
-    rate = stretch_rate(vocal.bpm, backing.bpm)
-    semitones = key_shift(vocal, backing)
+def plan_fit(song, target):
+    rate = stretch_rate(song.bpm, target.bpm)
+    semitones = key_shift(song, target)
     cost = STRETCH_WEIGHT * abs(math.log2(rate)) + abs(semitones)
-    return MashupPlan(rate, semitones, cost)
+    return Fit(rate, semitones, cost)
 
 
-def fits(plan):
-    return SLOWEST_RATE <= plan.rate <= FASTEST_RATE
+def fits(fit):
+    return SLOWEST_RATE <= fit.rate <= FASTEST_RATE
 
 
-def best_partner(vocal, backings):
-    plans = [plan_mashup(vocal, backing) for backing in backings]
-    usable = [i for i, plan in enumerate(plans) if fits(plan)]
-    if not usable:
-        return None, None
-    best = min(usable, key=lambda i: plans[i].cost)
-    return best, plans[best]
+def common_ground(songs):
+    best = None
+    for anchor, target in enumerate(songs):
+        plans = [plan_fit(song, target) for song in songs]
+        usable = [plan if fits(plan) else None for plan in plans]
+        count = sum(plan is not None for plan in usable)
+        cost = sum(plan.cost for plan in usable if plan is not None)
+        score = (-count, cost, anchor)
+        if best is None or score < best[0]:
+            best = (score, anchor, usable)
+    if best is None:
+        return None, []
+    return best[1], best[2]
 
 
 def _per_channel(audio, change):
@@ -82,43 +141,363 @@ def _per_channel(audio, change):
     )
 
 
-def fitted_vocal(vocal, sample_rate, plan):
-    out = np.asarray(vocal, dtype=np.float32)
+def fitted(audio, sample_rate, fit):
+    out = np.asarray(audio, dtype=np.float32)
     if out.ndim == 1:
         out = out[:, None]
-    if abs(plan.rate - 1.0) > 1e-3:
+    if abs(fit.rate - 1.0) > 1e-3:
         out = _per_channel(
-            out, lambda x: librosa.effects.time_stretch(x, rate=plan.rate)
+            out, lambda x: librosa.effects.time_stretch(x, rate=fit.rate)
         )
-    if plan.semitones:
+    if fit.semitones:
         out = _per_channel(
             out,
             lambda x: librosa.effects.pitch_shift(
-                x, sr=sample_rate, n_steps=plan.semitones
+                x, sr=sample_rate, n_steps=fit.semitones
             ),
         )
+    return out.astype(np.float32, copy=False)
+
+
+def _mono(audio):
+    audio = np.asarray(audio, dtype=np.float32)
+    return audio if audio.ndim == 1 else audio.mean(axis=1)
+
+
+def bar_origin(audio, sample_rate, bpm, bar_beats=BAR_BEATS):
+    mono = _mono(audio)
+    if bpm <= 0 or mono.size < 2 * ONSET_HOP:
+        return 0.0
+    from scipy.ndimage import maximum_filter1d
+
+    pulse = maximum_filter1d(
+        librosa.onset.onset_strength(
+            y=mono, sr=sample_rate, hop_length=ONSET_HOP
+        ),
+        3,
+    )
+    beat = 60.0 / bpm * sample_rate / ONSET_HOP
+    if not pulse.size or not np.any(pulse > 0) or beat < 1.0:
+        return 0.0
+
+    def comb(start, step):
+        spots = np.round(np.arange(start, pulse.size, step)).astype(int)
+        spots = spots[spots < pulse.size]
+        return float(pulse[spots].mean()) if spots.size else 0.0
+
+    beat_phase = max(range(int(math.ceil(beat))), key=lambda p: comb(p, beat))
+    bar_phase = max(
+        (beat_phase + k * beat for k in range(bar_beats)),
+        key=lambda p: comb(p, beat * bar_beats),
+    )
+    bar_phase %= beat * bar_beats
+    return float(bar_phase * ONSET_HOP / sample_rate)
+
+
+def frame_levels(audio):
+    mono = _mono(audio)
+    count = mono.size // LEVEL_FRAME
+    if not count:
+        return np.full(0, SILENT_DB)
+    frames = mono[: count * LEVEL_FRAME].reshape(count, LEVEL_FRAME)
+    power = np.mean(frames.astype(np.float64) ** 2, axis=1)
+    return np.maximum(10.0 * np.log10(power + 1e-20), SILENT_DB)
+
+
+def _active(levels):
+    if not levels.size:
+        return levels > 0, SILENT_DB
+    loud = float(np.percentile(levels, LOUD_PERCENTILE))
+    if loud <= SILENT_DB:
+        return levels > 0, SILENT_DB
+    return levels > loud - ACTIVE_BELOW_LOUD_DB, loud
+
+
+def active_level_db(audio):
+    levels = frame_levels(audio)
+    active, _loud = _active(levels)
+    if not np.any(active):
+        return None
+    power = np.mean(10.0 ** (levels[active] / 10.0))
+    return float(10.0 * np.log10(power))
+
+
+def leveled(audio, target_db=LEVEL_TARGET_DB):
+    level = active_level_db(audio)
+    if level is None:
+        return audio
+    lift = min(MOST_LIFT_DB, target_db - level)
+    return (audio * 10.0 ** (lift / 20.0)).astype(np.float32)
+
+
+def phrase_levels(audio, origin, phrase, share):
+    levels = frame_levels(audio)
+    active, _loud = _active(levels)
+    found = []
+    first = origin
+    while first + phrase <= len(audio):
+        low = first // LEVEL_FRAME
+        high = max(low + 1, (first + phrase) // LEVEL_FRAME)
+        part = active[low:high]
+        if part.size and float(part.mean()) >= share:
+            found.append(float(levels[low:high][part].mean()))
+        else:
+            found.append(None)
+        first += phrase
+    return tuple(found)
+
+
+def _sections(sung):
+    sections, run = [], []
+    for index, level in enumerate(sung):
+        if level is None:
+            if run:
+                sections.append(tuple(run))
+            run = []
+            continue
+        run.append(index)
+        if len(run) == TURN_PHRASES:
+            sections.append(tuple(run))
+            run = []
+    if run:
+        sections.append(tuple(run))
+    return sections
+
+
+def _hook(sung, sections):
+    return max(
+        sections,
+        key=lambda section: (
+            len(section) == TURN_PHRASES,
+            np.mean([sung[i] for i in section]),
+        ),
+    )
+
+
+def _chosen_sections(materials, singers, budget):
+    queues = {song: _sections(materials[song].sung) for song in singers}
+    hooks = {
+        song: _hook(materials[song].sung, queues[song]) for song in singers
+    }
+    chosen = {song: [] for song in singers}
+    order, used = [], 0
+    while True:
+        added = False
+        for song in singers:
+            left = [s for s in queues[song] if s not in chosen[song]]
+            if not left or (used >= budget and chosen[song]):
+                continue
+            chosen[song].append(left[0])
+            order.append((song, left[0]))
+            used += len(left[0])
+            added = True
+        if not added or used >= budget:
+            break
+    for song in singers:
+        if hooks[song] in chosen[song]:
+            continue
+        last = max(i for i, (who, _s) in enumerate(order) if who == song)
+        order[last] = (song, hooks[song])
+    return order, hooks
+
+
+def _played(material):
+    return [i for i, level in enumerate(material.played) if level is not None]
+
+
+def _loudest_start(material, length, cursor=0):
+    played = material.played
+    scores = {}
+    for start in range(len(played)):
+        span = played[start : start + length]
+        if len(span) == length and all(level is not None for level in span):
+            scores[start] = float(np.mean(span))
+    if not scores:
+        return None
+    loudest = max(scores.values())
+    near = [s for s, score in scores.items() if score >= loudest - LOUD_TIE_DB]
+    fresh = [s for s in near if s >= cursor]
+    return fresh[0] if fresh else max(near, key=scores.__getitem__)
+
+
+class _Backings:
+    def __init__(self, materials, players):
+        self.materials = materials
+        self.players = players
+        self.cursor = dict.fromkeys(players, 0)
+        self.uses = dict.fromkeys(players, 0)
+        self.last = None
+
+    def freshest(self, singers=()):
+        others = [song for song in self.players if song not in singers]
+        pool = others or list(self.players)
+        return min(
+            pool,
+            key=lambda s: (
+                self.uses[s],
+                s == self.last and len(pool) > 1,
+                pool.index(s),
+            ),
+        )
+
+    def pick(self, singers=(), song=None):
+        song = self.freshest(singers) if song is None else song
+        self.uses[song] += 1
+        self.last = song
+        return song
+
+    def phrases(self, song, length, loud=False):
+        material = self.materials[song]
+        played = _played(material)
+        start = None
+        if loud:
+            start = _loudest_start(material, length, self.cursor[song])
+        if start is not None:
+            self.cursor[song] = start + length
+            return tuple(range(start, start + length))
+        found, at = [], self.cursor[song]
+        for _ in range(length):
+            after = [i for i in played if i >= at]
+            index = after[0] if after else played[0]
+            found.append(index)
+            at = index + 1
+        self.cursor[song] = at
+        return tuple(found)
+
+    def ending(self, song, after, length):
+        played = _played(self.materials[song])
+        later = [i for i in played if i > after]
+        if len(later) >= length:
+            return tuple(later[:length])
+        return tuple(played[(i - length) % len(played)] for i in range(length))
+
+
+def _hook_level(materials, hooks, song):
+    return float(np.mean([materials[song].sung[i] for i in hooks[song]]))
+
+
+def arrange(materials, budget=None):
+    singers = [i for i, m in enumerate(materials) if any(m.sung)]
+    players = [i for i, m in enumerate(materials) if any(m.played)]
+    if not singers or not players:
+        return []
+    if budget is None:
+        longest = max(max(len(m.sung), len(m.played)) for m in materials)
+        budget = max(TURN_PHRASES, longest - INTRO_PHRASES - OUTRO_PHRASES)
+    order, hooks = _chosen_sections(materials, singers, budget)
+    backings = _Backings(materials, players)
+    first = backings.pick({order[0][0]})
+    turns = [
+        Turn((), INTRO_PHRASES, first, backings.phrases(first, INTRO_PHRASES))
+    ]
+    for number, (song, section) in enumerate(order):
+        backing = backings.pick({song}) if number else first
+        loud = section == hooks[song]
+        turns.append(
+            Turn(
+                ((song, section[0]),),
+                len(section),
+                backing,
+                backings.phrases(backing, len(section), loud),
+            )
+        )
+    if len(singers) > 1:
+        backing = backings.freshest()
+        voices = [s for s in singers if s != backing]
+        if len(voices) < 2:
+            voices = list(singers)
+        duet = sorted(voices, key=lambda s: -_hook_level(materials, hooks, s))[
+            :2
+        ]
+        if backing in duet:
+            backing = backings.freshest(set(duet))
+        backings.pick(song=backing)
+        length = min(len(hooks[s]) for s in duet)
+        turns.append(
+            Turn(
+                tuple((s, hooks[s][0]) for s in duet),
+                length,
+                backing,
+                backings.phrases(backing, length, loud=True),
+            )
+        )
+    last = turns[-1]
+    outro = backings.ending(
+        last.backing, last.backing_phrases[-1], OUTRO_PHRASES
+    )
+    return [*turns, Turn((), OUTRO_PHRASES, last.backing, outro)]
+
+
+def _fade(length, rising):
+    if length <= 0:
+        return np.ones(0, dtype=np.float32)
+    curve = np.sin(0.5 * np.pi * (np.arange(length) + 0.5) / length)
+    curve = curve if rising else curve[::-1]
+    return curve.astype(np.float32)[:, None]
+
+
+def _take(audio, first, length):
+    out = np.zeros((length, audio.shape[1]), dtype=np.float32)
+    low, high = max(0, first), min(len(audio), first + length)
+    if high > low:
+        out[low - first : high - first] = audio[low:high]
     return out
 
 
-def _channels(audio, count):
-    if audio.shape[1] == count:
-        return audio
-    return np.repeat(audio.mean(axis=1, keepdims=True), count, axis=1)
+def _backing_runs(turns, phrase):
+    runs, at = [], 0
+    for turn in turns:
+        for index in turn.backing_phrases:
+            last = runs[-1] if runs else None
+            if (
+                last is not None
+                and last[0] == turn.backing
+                and last[1] + last[2] == index
+            ):
+                last[2] += 1
+            else:
+                runs.append([turn.backing, index, 1, at])
+            at += phrase
+    return runs
 
 
-def mix_mashup(vocal, music, sample_rate, plan, lead_in=0):
-    vocal = fitted_vocal(vocal, sample_rate, plan)
-    music = np.asarray(music, dtype=np.float32)
-    if music.ndim == 1:
-        music = music[:, None]
-    channels = max(vocal.shape[1], music.shape[1])
-    vocal, music = _channels(vocal, channels), _channels(music, channels)
-    length = max(len(music), lead_in + len(vocal))
-    out = np.zeros((length, channels), dtype=np.float32)
-    out[: len(music)] += music
-    out[lead_in : lead_in + len(vocal)] += vocal * 10.0 ** (
-        VOCAL_LIFT_DB / 20.0
-    )
+def render(turns, vocals, musics, origins, phrase, beat, sample_rate):
+    channels = max(audio.shape[1] for audio in (*vocals, *musics))
+    total = phrase * sum(turn.length for turn in turns)
+    out = np.zeros((total, channels), dtype=np.float32)
+    swap = max(1, int(round(SWAP_FADE_BEATS * beat)))
+    runs = _backing_runs(turns, phrase)
+    for number, (song, index, count, at) in enumerate(runs):
+        music = musics[song]
+        length = count * phrase
+        tail = swap if number + 1 < len(runs) else 0
+        piece = _take(music, origins[song] + index * phrase, length + tail)
+        if number:
+            piece[:swap] *= _fade(swap, True)
+        if tail:
+            piece[-tail:] *= _fade(tail, False)
+        end = min(total, at + len(piece))
+        out[at:end] += piece[: end - at]
+    outro = turns[-1].length * phrase
+    out[total - outro :] *= np.linspace(1.0, 0.0, outro, dtype=np.float32)[
+        :, None
+    ]
+    pickup = int(round(PICKUP_BEATS * beat))
+    at = 0
+    for turn in turns:
+        gain = 10.0 ** (VOCAL_LIFT_DB / 20.0)
+        if len(turn.voices) > 1:
+            gain *= 10.0 ** (-DUET_DROP_DB / 20.0)
+        for song, index in turn.voices:
+            lead = min(pickup, at)
+            length = turn.length * phrase
+            first = origins[song] + index * phrase - lead
+            piece = _take(vocals[song], first, lead + length)
+            piece[:lead] *= _fade(lead, True)
+            release = min(length, int(VOCAL_RELEASE_S * sample_rate))
+            piece[len(piece) - release :] *= _fade(release, False)
+            out[at - lead : at + length] += gain * piece
+        at += turn.length * phrase
     peak = float(np.max(np.abs(out))) if out.size else 0.0
     if peak > PEAK_LIMIT:
         out *= PEAK_LIMIT / peak
@@ -135,33 +514,122 @@ def song_of(path):
     return Song(float(detect_session_tempo(path)), root, scale)
 
 
-def summary(plan, partner):
-    said = [f"the vocal now sings over '{partner}'"]
-    if abs(plan.rate - 1.0) > 1e-3:
-        said.append(f"it was stretched to {plan.rate:.0%} speed")
-    if plan.semitones:
-        said.append(f"moved {plan.semitones:+d} semitones into its key")
-    return ", ".join(said)
-
-
-def make_mashup_file(vocal_path, music_path, plan, folder=None):
+def _read_part(path, take, sample_rate):
     from korshmer.audio_processing import clip_polish
 
-    vocal, vocal_rate = clip_polish._read(vocal_path)
-    music, music_rate = clip_polish._read(music_path)
-    if vocal_rate != music_rate:
-        vocal = _per_channel(
-            vocal,
-            lambda x: librosa.resample(
-                x, orig_sr=vocal_rate, target_sr=music_rate
-            ),
+    audio, rate = clip_polish._read(path)
+    first = int(round(take.offset * rate))
+    last = len(audio)
+    if take.duration is not None:
+        last = min(last, first + int(round(take.duration * rate)))
+    audio = audio[first:last]
+    if rate != sample_rate:
+        audio = _per_channel(
+            audio,
+            lambda x: librosa.resample(x, orig_sr=rate, target_sr=sample_rate),
         )
-    out = mix_mashup(vocal, music, music_rate, plan)
-    vocal_mark = hashlib.sha1(
-        f"{os.path.abspath(vocal_path)}|{plan}".encode()
+    return audio
+
+
+def _channels(audio, count):
+    if audio is None or audio.shape[1] == count:
+        return audio
+    return np.repeat(audio.mean(axis=1, keepdims=True), count, axis=1)
+
+
+def build_mashup(takes, bar_beats=BAR_BEATS, folder=None, step=None):
+    from korshmer.audio_processing import clip_polish
+
+    step = step or (lambda done, total: None)
+    anchor, plans = common_ground([take.song for take in takes])
+    kept = [i for i, plan in enumerate(plans) if plan is not None]
+    left_out = tuple(takes[i].name for i in range(len(takes)) if i not in kept)
+    if anchor is None or len(kept) < 2:
+        return MashupResult(None, left_out=left_out, why="tempo")
+    target = takes[anchor].song
+    paths = [p for i in kept for p in (takes[i].vocal, takes[i].music) if p]
+    sample_rate = clip_polish._read(paths[0])[1]
+    beat_s = 60.0 / target.bpm
+    phrase = int(round(PHRASE_BARS * bar_beats * beat_s * sample_rate))
+    vocals, musics, origins, materials = [], [], [], []
+    channels = 1
+    for number, i in enumerate(kept):
+        take, plan = takes[i], plans[i]
+        step(number, len(kept))
+        parts = [
+            None
+            if path is None
+            else leveled(
+                fitted(_read_part(path, take, sample_rate), sample_rate, plan)
+            )
+            for path in (take.vocal, take.music)
+        ]
+        vocal, music = parts
+        grid = music if music is not None else vocal
+        origin = int(
+            round(
+                bar_origin(grid, sample_rate, target.bpm, bar_beats)
+                * sample_rate
+            )
+        )
+        materials.append(
+            Material(
+                ()
+                if vocal is None
+                else phrase_levels(vocal, origin, phrase, SUNG_SHARE),
+                ()
+                if music is None
+                else phrase_levels(music, origin, phrase, PLAYED_SHARE),
+            )
+        )
+        channels = max(channels, *(p.shape[1] for p in parts if p is not None))
+        vocals.append(vocal)
+        musics.append(music)
+        origins.append(origin)
+    step(len(kept), len(kept))
+    turns = arrange(materials)
+    if not turns:
+        why = "vocal" if not any(any(m.sung) for m in materials) else "music"
+        return MashupResult(None, left_out=left_out, why=why)
+    silent = np.zeros((phrase, channels), dtype=np.float32)
+    vocals = [
+        _channels(v, channels) if v is not None else silent for v in vocals
+    ]
+    musics = [
+        _channels(m, channels) if m is not None else silent for m in musics
+    ]
+    beat = beat_s * sample_rate
+    out = render(turns, vocals, musics, origins, phrase, beat, sample_rate)
+    mark = hashlib.sha1(
+        "|".join(os.path.abspath(p) for p in paths).encode()
     ).hexdigest()[:6]
-    target = clip_polish.fixed_clip_path(
-        music_path, f"{TAG}{vocal_mark}", folder
+    target_path = clip_polish.fixed_clip_path(paths[0], f"{TAG}{mark}", folder)
+    clip_polish._write(target_path, out, sample_rate)
+    singers = sorted({kept[s] for turn in turns for s, _i in turn.voices})
+    players = sorted({kept[turn.backing] for turn in turns})
+    return MashupResult(
+        target_path,
+        tuple(takes[i].name for i in singers),
+        tuple(takes[i].name for i in players),
+        left_out,
+        len(turns),
     )
-    clip_polish._write(target, out, music_rate)
-    return target
+
+
+def _listed(names):
+    quoted = [f"'{name}'" for name in names]
+    if len(quoted) < 2:
+        return "".join(quoted)
+    return f"{', '.join(quoted[:-1])} and {quoted[-1]}"
+
+
+def summary(result):
+    said = [
+        f"vocals of {_listed(result.singers)} take turns over the music of "
+        f"{_listed(result.players)} in {result.turns} parts"
+    ]
+    if len(result.singers) > 1:
+        said.append("the last hook is sung together")
+    if result.left_out:
+        said.append(f"{_listed(result.left_out)} left out, too far in tempo")
+    return ", ".join(said)

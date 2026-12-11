@@ -6,7 +6,7 @@ import soundfile as sf
 from PySide6.QtWidgets import QApplication
 
 from korshmer.audio_processing import clip_polish, clip_stems, mashup
-from korshmer.audio_processing.mashup import MashupPlan, Song
+from korshmer.audio_processing.mashup import Fit, Material, Song, Turn
 from korshmer.ui.managers.context_menu import ContextMenuManager
 from korshmer.ui.widgets.arranger.timeline import ArrangerTimeline
 
@@ -30,6 +30,29 @@ def _wav(path, seconds=2.0, hz=220.0, level=0.3):
     return str(path)
 
 
+def _song(bpm, seconds, hz, sung):
+    t = np.arange(int(RATE * seconds)) / RATE
+    beat = 60.0 / bpm
+    music = 0.05 * np.sin(2 * np.pi * hz / 2 * t)
+    noise = np.random.default_rng(int(bpm))
+    for number in range(int(seconds / beat)):
+        first = int(number * beat * RATE)
+        hit = np.arange(min(len(t) - first, int(0.08 * RATE)))
+        level = 0.8 if number % 4 == 0 else 0.4
+        music[first : first + hit.size] += (
+            level * noise.uniform(-1, 1, hit.size) * np.exp(-hit / 400)
+        )
+    vocal = 0.2 * np.sin(2 * np.pi * hz * t) * ((t > sung[0]) & (t < sung[1]))
+    return vocal.astype(np.float32), music.astype(np.float32)
+
+
+def _material(sung, played):
+    return Material(
+        tuple(-20.0 if on else None for on in sung),
+        tuple(-20.0 if on else None for on in played),
+    )
+
+
 def test_the_key_moves_the_shortest_way():
     assert mashup.key_shift(Song(120, "C"), Song(120, "D")) == 2
     assert mashup.key_shift(Song(120, "C"), Song(120, "A#")) == -2
@@ -42,62 +65,139 @@ def test_half_and_double_time_count_as_close_tempos():
     assert mashup.stretch_rate(160, 80) == pytest.approx(1.0)
 
 
-def test_the_closest_song_in_tempo_and_key_is_picked():
-    vocal = Song(100, "C")
-    backings = [Song(130, "F#"), Song(102, "D"), Song(101, "C")]
+def test_the_song_closest_to_all_others_sets_tempo_and_key():
+    songs = [Song(100, "C"), Song(104, "D"), Song(108, "E")]
 
-    index, plan = mashup.best_partner(vocal, backings)
+    anchor, plans = mashup.common_ground(songs)
 
-    assert index == 2
-    assert plan.semitones == 0
-    assert plan.rate == pytest.approx(1.01)
-
-
-def test_no_partner_is_picked_when_every_tempo_is_too_far():
-    index, plan = mashup.best_partner(Song(100), [Song(150), Song(66)])
-
-    assert index is None and plan is None
+    assert anchor == 1
+    assert [plan.semitones for plan in plans] == [2, 0, -2]
+    assert plans[1].rate == pytest.approx(1.0)
 
 
-def test_the_mix_holds_both_songs_without_clipping():
-    vocal = np.full((RATE, 1), 0.6, dtype=np.float32)
-    music = np.full((2 * RATE, 2), 0.6, dtype=np.float32)
+def test_a_song_too_far_in_tempo_is_left_out():
+    anchor, plans = mashup.common_ground([Song(100), Song(102), Song(150)])
 
-    out = mashup.mix_mashup(vocal, music, RATE, MashupPlan(1.0, 0, 0.0))
-
-    assert out.shape == (2 * RATE, 2)
-    assert np.max(np.abs(out)) <= mashup.PEAK_LIMIT + 1e-6
-    assert out[0, 0] > out[-1, 0] > 0
+    assert anchor in (0, 1)
+    assert plans[2] is None
+    assert plans[0] is not None and plans[1] is not None
 
 
-def test_a_stretched_vocal_gets_shorter(tmp_path):
-    vocal = np.random.default_rng(0).normal(0, 0.1, (RATE, 1))
+def test_a_stretched_part_gets_shorter():
+    audio = np.random.default_rng(0).normal(0, 0.1, (RATE, 1))
 
-    fitted = mashup.fitted_vocal(vocal, RATE, MashupPlan(1.25, 0, 0.0))
+    fitted = mashup.fitted(audio, RATE, Fit(1.25, 0, 0.0))
 
     assert len(fitted) == pytest.approx(RATE / 1.25, rel=0.02)
 
 
-def _mashup(timeline, songs, parts, monkeypatch, tmp_path):
-    made = {kind: _wav(tmp_path / f"{kind}.wav") for kind in parts}
-    monkeypatch.setattr(
-        clip_stems,
-        "separate_clip_file",
-        lambda *a, **k: list(made.items()),
+def test_the_bar_grid_starts_on_the_first_downbeat():
+    _vocal, music = _song(120, 12.0, 220.0, (0, 0))
+    late = np.concatenate([np.zeros(int(0.25 * RATE)), music])
+
+    origin = mashup.bar_origin(late, RATE, 120.0)
+
+    assert origin == pytest.approx(0.25, abs=0.03)
+
+
+def test_vocals_take_turns_over_the_music_of_other_songs():
+    sung = [False] + [True] * 8 + [False]
+    materials = [_material(sung, [True] * 10) for _ in range(3)]
+
+    turns = mashup.arrange(materials, budget=24)
+    sung_turns = [turn for turn in turns if len(turn.voices) == 1]
+
+    singers = [turn.voices[0][0] for turn in sung_turns]
+    assert set(singers) == {0, 1, 2}
+    assert all(a != b for a, b in zip(singers, singers[1:], strict=False))
+    assert all(turn.backing != turn.voices[0][0] for turn in sung_turns)
+    assert {turn.backing for turn in turns} == {0, 1, 2}
+
+
+def test_the_mashup_opens_and_closes_on_music_and_ends_on_a_duet():
+    sung = [False] + [True] * 8 + [False]
+    materials = [_material(sung, [True] * 10) for _ in range(2)]
+
+    turns = mashup.arrange(materials)
+
+    assert turns[0].voices == () and turns[-1].voices == ()
+    duet = turns[-2]
+    assert {song for song, _phrase in duet.voices} == {0, 1}
+    every_part = [turn for turn in turns if turn.voices]
+    assert all(len(turn.backing_phrases) == turn.length for turn in turns)
+    assert all(
+        materials[turn.backing].played[index] is not None
+        for turn in every_part
+        for index in turn.backing_phrases
     )
-    monkeypatch.setattr(mashup, "song_of", lambda path: songs[path])
-    said = []
-    timeline.clip_edit_status.connect(said.append)
-    clip = timeline.model.clips[0]
-    item = timeline.piano_roll._clip_items[clip.id]
-    spot = timeline.piano_roll.mapFromScene(item.sceneBoundingRect().center())
-    menu = ContextMenuManager().create_piano_roll_menu(
-        None, timeline.clip_menu_actions(spot)
-    )
-    next(a for a in menu.actions() if a.text() == "Make a Mashup").trigger()
-    timeline.wait_for_clip_edits()
-    QApplication.processEvents()
-    return said
+
+
+def test_a_cappella_and_instrumental_songs_still_make_a_mashup():
+    a_cappella = _material([True] * 8, [])
+    instrumental = _material([], [True] * 8)
+
+    turns = mashup.arrange([a_cappella, instrumental])
+
+    assert any(turn.voices for turn in turns)
+    assert all(turn.backing == 1 for turn in turns)
+
+
+def test_no_mashup_without_any_vocal_or_any_music():
+    assert mashup.arrange([_material([], [True] * 4)] * 2) == []
+    assert mashup.arrange([_material([True] * 4, [])] * 2) == []
+
+
+def test_every_vocal_moment_has_music_under_it():
+    phrase, beat = RATE, RATE // 16
+    tone = np.sin(2 * np.pi * 440 * np.arange(6 * phrase) / RATE)
+    voice = (0.3 * tone).astype(np.float32)[:, None]
+    band = np.full((6 * phrase, 1), 0.2, dtype=np.float32)
+    silent = np.zeros_like(band)
+    turns = [
+        Turn((), 1, 1, (0,)),
+        Turn(((0, 1),), 2, 1, (1, 2)),
+        Turn(((1, 0), (0, 3)), 2, 0, (4, 5)),
+        Turn((), 1, 0, (5,)),
+    ]
+
+    def mix(vocals, musics):
+        return mashup.render(turns, vocals, musics, [0, 0], phrase, beat, RATE)[
+            :, 0
+        ]
+
+    sung = np.abs(mix([voice, voice], [silent, silent]))
+    played = np.abs(mix([silent, silent], [band, band]))
+
+    blocks = len(sung) // beat
+    for block in range(blocks):
+        part = slice(block * beat, (block + 1) * beat)
+        if sung[part].max() > 1e-3:
+            assert played[part].max() > 0.05
+    assert sung[-phrase:].max() < 1e-6
+    assert len(sung) == 6 * phrase
+
+
+def test_a_mashup_file_mixes_every_selected_song(tmp_path, edits_folder):
+    takes = []
+    for number, (bpm, hz, root) in enumerate(
+        ((120, 440.0, "C"), (124, 494.0, "D"), (118, 330.0, "A"))
+    ):
+        vocal, music = _song(bpm, 40.0, hz, (4.0, 36.0))
+        paths = []
+        for kind, audio in (("vocal", vocal), ("music", music)):
+            path = tmp_path / f"{kind}{number}.wav"
+            sf.write(str(path), audio, RATE)
+            paths.append(str(path))
+        takes.append(mashup.Take(f"Song {number}", Song(bpm, root), *paths))
+
+    result = mashup.build_mashup(takes)
+    audio, rate = sf.read(result.path)
+
+    assert rate == RATE
+    assert set(result.singers) == {"Song 0", "Song 1", "Song 2"}
+    assert len(result.players) >= 2
+    assert np.max(np.abs(audio)) <= mashup.PEAK_LIMIT + 1e-6
+    assert "take turns" in mashup.summary(result)
 
 
 def _timeline(qapp):
@@ -110,63 +210,88 @@ def _timeline(qapp):
     return timeline
 
 
-def test_a_mashup_sings_the_vocal_over_the_best_matching_song(
+def _run_mashup(timeline, clip, monkeypatch, tmp_path, made):
+    monkeypatch.setattr(
+        clip_stems,
+        "separate_clip_file",
+        lambda *a, **k: [
+            (clip_stems.VOCALS, _wav(tmp_path / "v.wav")),
+            (clip_stems.MUSIC, _wav(tmp_path / "m.wav")),
+        ],
+    )
+    monkeypatch.setattr(mashup, "song_of", lambda path: Song(120.0))
+    asked = []
+
+    def build(takes, bar_beats, step=None):
+        asked.append(takes)
+        target = clip_polish.fixed_clip_path(takes[0].vocal, "mashup")
+        sf.write(target, np.zeros((RATE, 2)), RATE)
+        return mashup.MashupResult(
+            target, tuple(t.name for t in takes), ("x",), (), 4
+        )
+
+    monkeypatch.setattr(mashup, "build_mashup", build)
+    said = []
+    timeline.clip_edit_status.connect(said.append)
+    item = timeline.piano_roll._clip_items[clip.id]
+    spot = timeline.piano_roll.mapFromScene(item.sceneBoundingRect().center())
+    menu = ContextMenuManager().create_piano_roll_menu(
+        None, timeline.clip_menu_actions(spot)
+    )
+    next(a for a in menu.actions() if a.text() == "Make a Mashup").trigger()
+    timeline.wait_for_clip_edits()
+    QApplication.processEvents()
+    made.extend(asked)
+    return said
+
+
+def test_a_mashup_uses_every_selected_clip(
     qapp, tmp_path, edits_folder, monkeypatch
 ):
     timeline = _timeline(qapp)
-    singer = _wav(tmp_path / "singer.wav")
-    far = _wav(tmp_path / "far.wav", hz=330.0)
-    near = _wav(tmp_path / "near.wav", hz=440.0)
-    vocal = timeline.add_audio_clip(singer, 0.0)
-    timeline.add_audio_clip(far, 4.0)
-    partner = timeline.add_audio_clip(near, 8.0)
-    songs = {singer: Song(120, "C"), far: Song(150, "F#"), near: Song(121, "C")}
+    clips = [
+        timeline.add_audio_clip(_wav(tmp_path / f"s{n}.wav"), 3.0 * n + 1.0)
+        for n in range(4)
+    ]
+    timeline.piano_roll.scene.clearSelection()
+    for clip in clips[:3]:
+        timeline.piano_roll._clip_items[clip.id].setSelected(True)
+    asked = []
 
-    said = _mashup(timeline, songs, ("vocals", "music"), monkeypatch, tmp_path)
+    said = _run_mashup(timeline, clips[1], monkeypatch, tmp_path, asked)
 
     made = timeline.model.clips[-1]
-    assert "mashup" in made.name and partner.name in made.name
-    assert made.start == partner.start and not made.muted
-    assert vocal.muted and partner.muted
+    assert [take.name for take in asked[0]] == [c.name for c in clips[:3]]
+    assert made.name == " x ".join(c.name for c in clips[:3]) + " (mashup)"
+    assert made.start == clips[0].start and not made.muted
+    assert all(c.muted for c in clips[:3]) and not clips[3].muted
     assert "is ready" in said[-1]
 
-    timeline.undo()
-    assert len(timeline.model.clips) == 3
-    assert not any(c.muted for c in timeline.model.clips)
+
+def test_track_list_selection_chooses_the_mashup_songs(qapp, tmp_path):
+    timeline = _timeline(qapp)
+    clips = [
+        timeline.add_audio_clip(_wav(tmp_path / f"s{n}.wav"), 3.0 * n)
+        for n in range(3)
+    ]
+    panel = timeline.track_panel
+    panel._set_selection([("clip", clips[0].id), ("clip", clips[2].id)])
+
+    assert timeline.mashup_clip_ids(clips[2].id) == [clips[0].id, clips[2].id]
+    assert timeline.mashup_clip_ids(clips[1].id) == [clips[1].id]
 
 
-def test_a_lone_clip_asks_for_a_second_song(
+def test_one_selected_clip_asks_for_more_songs(
     qapp, tmp_path, edits_folder, monkeypatch
 ):
     timeline = _timeline(qapp)
-    path = _wav(tmp_path / "singer.wav")
-    timeline.add_audio_clip(path, 0.0)
+    clip = timeline.add_audio_clip(_wav(tmp_path / "solo.wav"), 0.0)
+    timeline.add_audio_clip(_wav(tmp_path / "other.wav"), 4.0)
+    timeline.piano_roll.scene.clearSelection()
+    asked = []
 
-    said = _mashup(
-        timeline, {path: Song(120)}, ("vocals",), monkeypatch, tmp_path
-    )
+    said = _run_mashup(timeline, clip, monkeypatch, tmp_path, asked)
 
-    assert len(timeline.model.clips) == 1
-    assert "second song" in said[-1]
-
-
-def test_songs_too_far_in_tempo_are_left_alone(
-    qapp, tmp_path, edits_folder, monkeypatch
-):
-    timeline = _timeline(qapp)
-    singer = _wav(tmp_path / "singer.wav")
-    other = _wav(tmp_path / "other.wav", hz=330.0)
-    timeline.add_audio_clip(singer, 0.0)
-    timeline.add_audio_clip(other, 4.0)
-
-    said = _mashup(
-        timeline,
-        {singer: Song(100), other: Song(150)},
-        ("vocals", "music"),
-        monkeypatch,
-        tmp_path,
-    )
-
+    assert asked == []
+    assert "select two or more" in said[-1]
     assert len(timeline.model.clips) == 2
-    assert not any(c.muted for c in timeline.model.clips)
-    assert "close enough in tempo" in said[-1]
