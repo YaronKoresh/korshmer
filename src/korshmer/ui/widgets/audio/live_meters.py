@@ -29,8 +29,7 @@ READOUTS = (
 )
 VALUE_STYLE = (
     "font-family: 'Consolas', monospace; font-size: 11px; "
-    "font-weight: bold; color: #7CF2A4; background: #141619; "
-    "border: 1px solid #2B2F36; border-radius: 2px; padding: 0 4px;"
+    "font-weight: bold; color: #7CF2A4; background: #141619;"
 )
 READOUT_COLUMNS = 3
 READOUT_GAP = 12
