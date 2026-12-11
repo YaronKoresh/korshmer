@@ -137,6 +137,7 @@ If signing or its verification fails, the build fails.
 | Change the tempo | Use the BPM box or **Tap tempo** in the **THEORY** tab. Decimals are allowed. |
 | Save, open, export | Ctrl+S saves, Ctrl+O opens, Ctrl+E exports. Each song gets its own folder. |
 | Select many tracks | Ctrl-click, Shift-click or Ctrl+A in the track list. Mute, solo, delete, colour, instrument, level and pan then apply to all of them as one undo step. |
+| Act on one clip or track from the list | Right-click a clip in the track list for the same actions as right-clicking it in the editor, even when clips overlap. Right-click a track for **Notes of** its name: quantize, humanize, transpose, change octave, remove slides, duplicate or copy all its notes. |
 
 # Features
 

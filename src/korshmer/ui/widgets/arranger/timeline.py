@@ -1254,7 +1254,9 @@ class ArrangerTimeline(QWidget):
         self.stretch_clips_to_tempo()
 
     def clip_menu_actions(self, position=None):
-        clip_id = self.piano_roll.clip_id_for_menu(position)
+        return self.clip_actions(self.piano_roll.clip_id_for_menu(position))
+
+    def clip_actions(self, clip_id):
         if clip_id is None or self.model.clip_by_id(clip_id) is None:
             return []
         return [

@@ -497,6 +497,8 @@ class TrackPanel(QWidget):
         self._gesture_step = None
         self._selection = []
         self._anchor = None
+        self.clip_actions = None
+        self.note_actions = None
         self.mix_changed.connect(self.refresh)
         self.setFocusPolicy(Qt.ClickFocus)
 
@@ -927,8 +929,35 @@ class TrackPanel(QWidget):
         if tracks:
             self.set_track_visible(tracks[0], visible)
 
-    def selection_menu(self):
+    def _add_row_actions(self, menu, key):
+        if key is None or not self._key_exists(key):
+            return
+        kind, ident = key
+        if kind == CLIP:
+            actions = self.clip_actions(ident) if self.clip_actions else []
+            for label, run in actions:
+                menu.addAction(label, run)
+            if actions:
+                menu.addSeparator()
+            return
+        if self.note_actions is None:
+            return
+        tracks = self._target_tracks(key)
+        if len(tracks) == 1:
+            owner = self.model.tracks[ident].name
+        else:
+            owner = counted_text(len(tracks), "track")
+        notes = menu.addMenu(f"Notes of {owner}")
+        notes.setEnabled(
+            any(self.model.notes_for_track(track) for track in tracks)
+        )
+        for label, run in self.note_actions(tracks):
+            notes.addAction(label, run)
+        menu.addSeparator()
+
+    def selection_menu(self, key=None):
         menu = QMenu(self)
+        self._add_row_actions(menu, key)
         tracks = self.selected_track_ids()
         clips = self.selected_clip_ids()
         if tracks or clips:
@@ -968,7 +997,7 @@ class TrackPanel(QWidget):
     def show_selection_menu(self, key, position):
         if key not in self._selection:
             self.click_row(key)
-        self.selection_menu().exec(position)
+        self.selection_menu(key).exec(position)
 
     def _key_action(self, event):
         key = event.key()
