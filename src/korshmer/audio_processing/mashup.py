@@ -38,6 +38,14 @@ QUIET_FRAME = 512
 ECHO_TONE_HZ = 3000.0
 ECHO_REPEATS = 3
 ECHO_FEEDBACK = 0.35
+REST_BELOW_LOUD_DB = 35.0
+REST_S = 0.2
+LINE_RUN_ON_BARS = 2
+LINE_LEAD_IN_BARS = 2
+LINE_SWELL_BEATS = 1
+LINE_RELEASE_S = 0.12
+LINE_ATTACK_S = 0.04
+SHORTEST_SECTION = 2
 PEAK_LIMIT = 0.98
 SILENT_DB = -120.0
 TAG = "mashup"
@@ -71,6 +79,7 @@ class Take:
 class Material:
     sung: tuple
     played: tuple
+    rests: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -200,11 +209,15 @@ def bar_origin(audio, sample_rate, bpm, bar_beats=BAR_BEATS):
 
 
 def frame_levels(audio):
+    return frame_levels_of(audio, LEVEL_FRAME)
+
+
+def frame_levels_of(audio, size):
     mono = _mono(audio)
-    count = mono.size // LEVEL_FRAME
+    count = mono.size // size
     if not count:
         return np.full(0, SILENT_DB)
-    frames = mono[: count * LEVEL_FRAME].reshape(count, LEVEL_FRAME)
+    frames = mono[: count * size].reshape(count, size)
     power = np.mean(frames.astype(np.float64) ** 2, axis=1)
     return np.maximum(10.0 * np.log10(power + 1e-20), SILENT_DB)
 
@@ -252,20 +265,64 @@ def phrase_levels(audio, origin, phrase, share):
     return tuple(found)
 
 
-def _sections(sung):
-    sections, run = [], []
+def _runs(sung):
+    runs, run = [], []
     for index, level in enumerate(sung):
         if level is None:
             if run:
-                sections.append(tuple(run))
+                runs.append(run)
             run = []
             continue
         run.append(index)
-        if len(run) == TURN_PHRASES:
-            sections.append(tuple(run))
-            run = []
     if run:
-        sections.append(tuple(run))
+        runs.append(run)
+    return runs
+
+
+def vocal_rests(audio, sample_rate):
+    levels = frame_levels_of(audio, QUIET_FRAME)
+    if not levels.size:
+        return []
+    loud = float(np.percentile(levels, LOUD_PERCENTILE))
+    quiet = levels < loud - REST_BELOW_LOUD_DB
+    shortest = max(1, int(REST_S * sample_rate / QUIET_FRAME))
+    rests, first = [], None
+    for index, still in enumerate([*quiet, False]):
+        if still and first is None:
+            first = index
+        elif not still and first is not None:
+            if index - first >= shortest:
+                rests.append((first * QUIET_FRAME, index * QUIET_FRAME))
+            first = None
+    return rests
+
+
+def boundary_rests(rests, origin, phrase, count, beat):
+    reach = beat / 2.0
+    return tuple(
+        any(
+            low - reach <= origin + k * phrase <= high + reach
+            for low, high in rests
+        )
+        for k in range(count + 1)
+    )
+
+
+def _sections(sung, rests=()):
+    def rest(index):
+        return index < len(rests) and rests[index]
+
+    sections = []
+    for run in _runs(sung):
+        first, end = run[0], run[-1] + 1
+        while end - first > TURN_PHRASES:
+            low = first + SHORTEST_SECTION
+            high = min(first + TURN_PHRASES, end - SHORTEST_SECTION)
+            cuts = list(range(low, high + 1)) or [first + TURN_PHRASES]
+            cut = max(cuts, key=lambda c: (rest(c), c))
+            sections.append(tuple(range(first, cut)))
+            first = cut
+        sections.append(tuple(range(first, end)))
     return sections
 
 
@@ -300,7 +357,10 @@ def _next_block(sections, used):
 
 
 def _chosen_sections(materials, singers, budget):
-    queues = {song: _sections(materials[song].sung) for song in singers}
+    queues = {
+        song: _sections(materials[song].sung, materials[song].rests)
+        for song in singers
+    }
     hooks = {
         song: _hook(materials[song].sung, queues[song]) for song in singers
     }
@@ -615,31 +675,88 @@ def _echo(piece, beat, sample_rate):
     return out
 
 
+def _line_end(rests, nominal, latest, beat):
+    for low, high in rests:
+        if high < nominal - beat:
+            continue
+        if low > latest:
+            return None
+        return nominal if low <= nominal <= high else low
+    return None
+
+
+def _line_start(rests, nominal, earliest, not_before, beat, latest):
+    starts = [0, *(high for _low, high in rests)]
+    lowest = max(earliest, not_before)
+    before = [high for high in starts if lowest <= high <= nominal + beat]
+    if before:
+        return max(before)
+    first = max(nominal, not_before)
+    after = [high for high in starts if first <= high < latest]
+    return min(after) if after else None
+
+
 def _vocals(turns, vocals, origins, phrase, beat, sample_rate, total):
     channels = vocals[0].shape[1]
     out = np.zeros((total, channels), dtype=np.float32)
     beat = int(round(beat))
-    fade = max(1, int(VOCAL_EDGE_S * sample_rate))
-    music_end = total - turns[-1].length * phrase
+    bar = beat * BAR_BEATS
+    attack = max(1, int(LINE_ATTACK_S * sample_rate))
+    release = max(1, int(LINE_RELEASE_S * sample_rate))
+    edge = max(1, int(VOCAL_EDGE_S * sample_rate))
+    swell = max(1, int(LINE_SWELL_BEATS * beat))
+    rests_of = {}
+    busy, busy_at = 0, -1
+    ended_at = {}
     for song, index, count, at, gain in _vocal_runs(turns, phrase):
         audio = vocals[song]
+        if song not in rests_of:
+            rests_of[song] = [
+                *vocal_rests(audio, sample_rate),
+                (len(audio), len(audio)),
+            ]
+        rests = rests_of[song]
+        if at != busy_at:
+            busy = max(ended_at.values(), default=0)
+            busy_at = at
         source = origins[song] + index * phrase
+        shift = at - source
         length = count * phrase
-        begin = _quiet_spot(audio, source - beat, source + 1)
-        end = _quiet_spot(audio, source + length - beat, source + length + beat)
-        end = min(end, source + (music_end - at))
-        if end - begin <= 2 * fade:
+        nominal = source + length
+        begin = _line_start(
+            rests,
+            source,
+            source - LINE_LEAD_IN_BARS * bar,
+            busy - shift,
+            beat,
+            min(nominal, source + LINE_RUN_ON_BARS * bar),
+        )
+        fade_in = attack
+        if begin is None:
+            begin = _quiet_spot(audio, source - beat, source + 1)
+            fade_in = swell
+        if begin < busy - shift:
+            begin, fade_in = busy - shift, swell
+        end = _line_end(rests, nominal, nominal + LINE_RUN_ON_BARS * bar, beat)
+        fade_out, cut = release, False
+        if end is None:
+            end = _quiet_spot(audio, nominal - beat, nominal + beat)
+            fade_out, cut = edge, True
+        end = min(end, total - shift, len(audio))
+        if end - begin <= fade_in + fade_out:
             continue
         piece = _take(audio, begin, end - begin) * gain
-        piece[:fade] *= _fade(fade, True)[:, None]
-        piece[-fade:] *= _fade(fade, False)[:, None]
-        last = piece[-min(len(piece), beat) :]
-        tail = _echo(last * _fade(len(last), False)[:, None], beat, sample_rate)
-        start = at + begin - source
-        for part, place in (
-            (piece, start),
-            (tail, start + len(piece) - len(last)),
-        ):
+        piece[:fade_in] *= _fade(fade_in, True)[:, None]
+        piece[-fade_out:] *= _fade(fade_out, False)[:, None]
+        parts = [(piece, begin + shift)]
+        if cut:
+            last = piece[-min(len(piece), beat) :]
+            tail = _echo(
+                last * _fade(len(last), False)[:, None], beat, sample_rate
+            )
+            parts.append((tail, end + shift - len(last)))
+        ended_at[(song, at)] = end + shift
+        for part, place in parts:
             low, high = max(0, place), min(total, place + len(part))
             if high > low:
                 out[low:high] += part[low - place : high - place]
@@ -732,14 +849,26 @@ def build_mashup(takes, bar_beats=BAR_BEATS, folder=None, step=None):
                 * sample_rate
             )
         )
+        sung = (
+            ()
+            if vocal is None
+            else phrase_levels(vocal, origin, phrase, SUNG_SHARE)
+        )
         materials.append(
             Material(
-                ()
-                if vocal is None
-                else phrase_levels(vocal, origin, phrase, SUNG_SHARE),
+                sung,
                 ()
                 if music is None
                 else phrase_levels(music, origin, phrase, PLAYED_SHARE),
+                ()
+                if vocal is None
+                else boundary_rests(
+                    vocal_rests(vocal, sample_rate),
+                    origin,
+                    phrase,
+                    len(sung),
+                    beat_s * sample_rate,
+                ),
             )
         )
         channels = max(channels, *(p.shape[1] for p in parts if p is not None))

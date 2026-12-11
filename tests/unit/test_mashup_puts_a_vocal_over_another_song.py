@@ -242,6 +242,97 @@ def test_a_vocal_that_hands_over_rings_out_as_an_echo():
     assert np.abs(sung[ended + 5 * beat :]).max() < 1e-6
 
 
+def _lines(hz, *spans, seconds=6.0):
+    t = np.arange(int(RATE * seconds)) / RATE
+    on = np.zeros_like(t, dtype=bool)
+    for low, high in spans:
+        on |= (t >= low) & (t < high)
+    return (0.3 * np.sin(2 * np.pi * hz * t) * on).astype(np.float32)[:, None]
+
+
+def _at(seconds):
+    return int(seconds * RATE)
+
+
+def test_sections_end_where_the_singer_rests():
+    sung = [False] + [True] * 8 + [False]
+    rests = [False] * 11
+    rests[3] = rests[7] = True
+
+    sections = mashup._sections(_material(sung, []).sung, tuple(rests))
+
+    assert sections == [(1, 2), (3, 4, 5, 6), (7, 8)]
+
+
+def test_a_line_sung_across_the_section_end_is_finished():
+    phrase, beat = RATE, RATE // 16
+    voice = _lines(440, (1.0, 2.3), (2.6, 5.0))
+    band = np.full((6 * RATE, 1), 0.2, dtype=np.float32)
+    turns = [
+        Turn((), 1, 0, (0,)),
+        Turn(((0, 1),), 1, 0, (1,)),
+        Turn((), 2, 0, (2, 3)),
+        Turn((), 1, 0, (4,)),
+    ]
+
+    sung = mashup.render(
+        turns, [voice], [np.zeros_like(band)], [0], phrase, beat, RATE
+    )[:, 0]
+
+    assert _strength(sung[_at(2.0) : _at(2.25)], 440) > 0.05
+    assert np.abs(sung[_at(2.35) :]).max() < 1e-6
+
+
+def test_the_next_singer_waits_for_the_last_line_to_end():
+    phrase, beat = RATE, RATE // 16
+    first = _lines(440, (1.0, 2.3))
+    second = _lines(660, (1.9, 2.2), (2.5, 3.9))
+    silent = np.zeros((6 * RATE, 1), dtype=np.float32)
+    turns = [
+        Turn((), 1, 0, (0,)),
+        Turn(((0, 1),), 1, 0, (1,)),
+        Turn(((1, 2),), 2, 0, (2, 3)),
+        Turn((), 1, 0, (4,)),
+    ]
+
+    sung = mashup.render(
+        turns, [first, second], [silent, silent], [0, 0], phrase, beat, RATE
+    )[:, 0]
+
+    handover = sung[_at(2.0) : _at(2.25)]
+    assert _strength(handover, 440) > 0.05
+    assert _strength(handover, 660) < 1e-3
+    assert np.abs(sung[_at(2.35) : _at(2.45)]).max() < 1e-6
+    assert _strength(sung[_at(2.6) : _at(3.8)], 660) > 0.05
+
+
+def _sing_from_second_one(voice):
+    phrase, beat = RATE, RATE // 16
+    silent = np.zeros((6 * RATE, 1), dtype=np.float32)
+    turns = [
+        Turn((), 1, 0, (0,)),
+        Turn(((0, 1),), 2, 0, (1, 2)),
+        Turn((), 2, 0, (3, 4)),
+    ]
+    return mashup.render(turns, [voice], [silent], [0], phrase, beat, RATE)[
+        :, 0
+    ]
+
+
+def test_a_part_starts_with_the_line_sung_just_before_it():
+    sung = _sing_from_second_one(_lines(440, (0.7, 1.8), (2.1, 2.9)))
+
+    assert _strength(sung[_at(0.75) : _at(0.95)], 440) > 0.05
+    assert np.abs(sung[: _at(0.65)]).max() < 1e-6
+
+
+def test_a_part_never_jumps_in_from_the_middle_of_a_line():
+    sung = _sing_from_second_one(_lines(440, (0.2, 1.1), (1.35, 2.9)))
+
+    assert np.abs(sung[: _at(1.3)]).max() < 1e-6
+    assert _strength(sung[_at(1.4) : _at(2.0)], 440) > 0.05
+
+
 def test_a_mashup_file_mixes_every_selected_song(tmp_path, edits_folder):
     takes = []
     for number, (bpm, hz, root) in enumerate(
