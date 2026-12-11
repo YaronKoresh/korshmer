@@ -87,7 +87,7 @@ def test_every_report_names_the_current_step_in_plain_words(reported):
 
     assert steps == [
         "Preparing the song",
-        "Healing hollow and thin sound",
+        "Healing damaged sound",
         "Balancing the tone",
         "Warming the bass",
         "Adding treble harmonics",
