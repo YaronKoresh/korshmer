@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The transport clock reads like an LCD with steady-width digits.
 - Glitch and scratch versions vary their effects and target song transitions.
 - Glitch versions use tempo-locked builds, reverse swells and delay throws.
+- Scratch versions sound like a hand-moved turntable record.
 
 ### Fixed
 

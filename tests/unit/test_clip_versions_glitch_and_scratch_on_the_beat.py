@@ -311,6 +311,47 @@ def test_a_slow_scratch_sounds_darker_than_a_fast_one():
     assert np.sqrt(np.mean(slow**2)) < 0.5 * np.sqrt(np.mean(fast**2))
 
 
+@pytest.mark.parametrize("fill", clip_versions.SCRATCH_FILLS)
+@pytest.mark.parametrize("length", [1378, 5512, 22050])
+def test_a_scratch_hand_moves_the_record_at_a_turntable_speed(fill, length):
+    rng = np.random.default_rng(4)
+
+    offsets, _fader = clip_versions.scratch_motion(fill, length, rng=rng)
+
+    fastest = np.abs(np.gradient(offsets)).max()
+    assert 1.0 < fastest < 4.0
+
+
+def test_two_strokes_by_hand_are_not_identical():
+    rng = np.random.default_rng(2)
+
+    first, _ = clip_versions.scratch_motion("baby", 8000, rng=rng)
+    second, _ = clip_versions.scratch_motion("baby", 8000, rng=rng)
+
+    assert not np.allclose(first, second)
+
+
+def test_a_fast_scratch_does_not_fold_highs_into_digital_whistles():
+    time = np.arange(RATE) / RATE
+    high = np.sin(2 * np.pi * 15000 * time).astype(np.float32)[:, None]
+    positions = 1000 + 2.0 * np.arange(8000, dtype=np.float64)
+
+    needle = clip_versions._needle(high, positions, RATE)
+    plain = clip_versions._read_at(high, positions)
+
+    assert np.sqrt(np.mean(needle**2)) < 0.2 * np.sqrt(np.mean(plain**2))
+
+
+def test_a_scratch_routine_is_played_as_one_continuous_take(tmp_path):
+    path, _before = _loop(tmp_path / "loop.wav", bars=16)
+
+    for take in _takes(path, "scratch", tmp_path, range(1, 4)):
+        after = sf.read(take["path"])[0]
+        for _fill, first, _last, _mix in take["events"]:
+            edge = after[first - 8 : first + 8]
+            assert np.abs(np.diff(edge)).max() < 0.5
+
+
 def test_a_stutter_build_rises_in_pitch_toward_the_drop():
     time = np.arange(RATE) / RATE
     tone = np.sin(2 * np.pi * 440 * time).astype(np.float32)[:, None]

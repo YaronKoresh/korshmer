@@ -90,7 +90,16 @@ SCRATCH_BED = 0.7
 SCRATCH_LEVEL = 0.8
 SCRATCH_GAP_LEVEL = 0.6
 SCRATCH_SAMPLES = 3
-SCRATCH_REACH_BEATS = 0.25
+SCRATCH_REACH_SHARE = 0.6
+SCRATCH_REACH_MOST_BEATS = 0.5
+SCRATCH_HAND_REACH = (0.8, 1.15)
+SCRATCH_HAND_SKEW = (0.05, 0.3)
+SCRATCH_PAD = 64
+SCRATCH_ALIAS_SHARE = 0.45
+SCRATCH_ALIAS_ORDER = 8
+SCRATCH_HISS = 0.06
+SCRATCH_HISS_HZ = (1500.0, 7000.0)
+SCRATCH_SUSTAIN_FLOOR = 0.5
 SCRATCH_DULL_HZ = 900.0
 SCRATCH_LOW_CUT_HZ = 90.0
 SCRATCH_DRIVE = 1.6
@@ -749,21 +758,62 @@ def _fader(fill, phase):
     return np.ones_like(phase, dtype=np.float32)
 
 
-def scratch_piece(record, start, length, sample_rate, fill, reach=None):
-    cycle = max(2, length // 2 if fill in ("transformer",) else length)
+def scratch_motion(fill, length, reach=None, rng=None):
+    cycle = max(2, length // 2 if fill == "transformer" else length)
     phase = (np.arange(length) % cycle) / cycle
-    reach = SCRATCH_STROKE_SHARE * cycle if reach is None else reach
-    positions = start + reach * _stroke(fill, phase)
+    if reach is None:
+        reach = SCRATCH_REACH_SHARE * cycle
+    if rng is not None:
+        reach *= float(rng.uniform(*SCRATCH_HAND_REACH))
+        skew = float(rng.uniform(*SCRATCH_HAND_SKEW))
+        phase = phase + skew * np.sin(2 * np.pi * phase) / (2 * np.pi)
+    return reach * _stroke(fill, phase), _fader(fill, phase)
+
+
+def _needle(record, positions, sample_rate):
+    speed = np.abs(np.gradient(positions)) if positions.size > 1 else None
+    fastest = float(speed.max()) if speed is not None else 1.0
+    low = max(0, int(np.floor(positions.min())) - SCRATCH_PAD)
+    high = min(record.shape[0], int(np.ceil(positions.max())) + SCRATCH_PAD)
+    groove = record[low:high]
+    if fastest > 1.0 and groove.shape[0] > SCRATCH_PAD:
+        hz = SCRATCH_ALIAS_SHARE * sample_rate / fastest
+        sos = signal.butter(
+            SCRATCH_ALIAS_ORDER,
+            hz,
+            btype="lowpass",
+            fs=sample_rate,
+            output="sos",
+        )
+        groove = signal.sosfiltfilt(sos, groove, axis=0).astype(np.float32)
+    return _read_at(groove, positions - low)
+
+
+def _render(record, start, offsets, fader, sample_rate, rng=None):
+    positions = start + offsets
     speed = np.abs(np.gradient(positions))
     moving = np.clip(speed / SCRATCH_FULL_SPEED, 0.0, 1.0)
-    gain = np.sqrt(moving) * _fader(fill, phase)
+    gain = np.sqrt(moving) * fader
     ramp = max(1, int(GATE_RAMP_S * sample_rate))
     gain = np.convolve(gain, np.ones(ramp) / ramp, mode="same")
-    heard = _read_at(record, positions)
+    heard = _needle(record, positions, sample_rate)
     dull = _filtered(heard, sample_rate, "lowpass", SCRATCH_DULL_HZ)
     bright = moving[:, None].astype(np.float32)
     heard = dull + (heard - dull) * bright
+    if rng is not None and heard.size:
+        hiss = rng.standard_normal(heard.shape).astype(np.float32)
+        hiss = _filtered(hiss, sample_rate, "highpass", SCRATCH_HISS_HZ[0])
+        hiss = _filtered(hiss, sample_rate, "lowpass", SCRATCH_HISS_HZ[1])
+        rubbing = np.clip(speed / SCRATCH_FULL_SPEED, 0.0, 3.0) ** 1.5
+        loud = _rms(heard) / max(_rms(hiss), 1e-9)
+        hiss *= np.float32(SCRATCH_HISS * loud) * rubbing[:, None]
+        heard = heard + hiss.astype(np.float32)
     return heard * gain[:, None].astype(np.float32)
+
+
+def scratch_piece(record, start, length, sample_rate, fill, reach=None):
+    offsets, fader = scratch_motion(fill, length, reach)
+    return _render(record, start, offsets, fader, sample_rate)
 
 
 def scratch_samples(mono, sample_rate, first, last, beat_length):
@@ -771,16 +821,18 @@ def scratch_samples(mono, sample_rate, first, last, beat_length):
     if region.shape[0] < beat_length or not np.any(region):
         return []
     seconds, weights = clip_tempo.onsets(region, sample_rate)
-    order = np.argsort(-weights)
-    starts = []
-    for index in order:
-        if weights[index] <= 0:
-            break
-        start = first + int(seconds[index] * sample_rate)
-        if start + beat_length <= last:
-            starts.append(start)
-        if len(starts) == SCRATCH_SAMPLES:
-            break
+    hit = max(1, beat_length // 8)
+    scores = []
+    for second, weight in zip(seconds, weights, strict=True):
+        start = first + int(second * sample_rate)
+        if weight <= 0 or start + beat_length > last:
+            continue
+        attack = _rms(mono[start : start + hit])
+        body = _rms(mono[start + hit : start + beat_length // 2])
+        sustain = min(1.0, body / attack) if attack > 0 else 0.0
+        scores.append((weight * (SCRATCH_SUSTAIN_FLOOR + sustain), start))
+    starts = [start for _score, start in sorted(scores, reverse=True)]
+    starts = starts[:SCRATCH_SAMPLES]
     if not starts:
         rms = [
             float(np.sqrt(np.mean(region[a : a + beat_length] ** 2)))
@@ -795,24 +847,48 @@ def _vinyl(piece, sample_rate):
     return (np.tanh(SCRATCH_DRIVE * piece) / SCRATCH_DRIVE).astype(np.float32)
 
 
-def _scratch(source, out, events, sample_rate, starts, beat_length, enter):
+def _routines(events):
+    groups = []
+    for event in events:
+        if groups and groups[-1][-1][2] == event[1]:
+            groups[-1].append(event)
+        else:
+            groups.append([event])
+    return groups
+
+
+def _scratch(
+    source, out, events, sample_rate, starts, beat_length, enter, rng=None
+):
     ceiling = max(float(np.max(np.abs(source))) if source.size else 0.0, 1e-6)
-    reach = SCRATCH_REACH_BEATS * beat_length
-    record = -1
-    last_end = None
-    for fill, a, b, mix in events:
-        enter()
-        if a != last_end:
-            record += 1
-        last_end = b
+    most = SCRATCH_REACH_MOST_BEATS * beat_length
+    rng = rng if rng is not None else np.random.default_rng(0)
+    for record, routine in enumerate(_routines(events)):
         sample = starts[record % len(starts)]
-        length = b - a
-        piece = scratch_piece(source, sample, length, sample_rate, fill, reach)
+        a, b = routine[0][1], routine[-1][2]
+        moves, faders = [], []
+        for fill, first, last, _mix in routine:
+            enter()
+            length = last - first
+            reach = min(most, SCRATCH_REACH_SHARE * length)
+            offsets, fader = scratch_motion(fill, length, reach, rng)
+            moves.append(offsets)
+            faders.append(fader)
+        piece = _render(
+            source,
+            sample,
+            np.concatenate(moves),
+            np.concatenate(faders),
+            sample_rate,
+            rng,
+        )
         piece = _vinyl(piece, sample_rate)
         bed = source[a:b] * np.float32(SCRATCH_BED)
         level = _rms(piece)
+        length = b - a
         around = SCRATCH_GAP_LEVEL * _rms(source[max(0, a - 2 * length) : a])
         if level > 0:
+            mix = routine[0][3]
             target = SCRATCH_LEVEL * mix * max(_rms(source[a:b]), around)
             piece *= np.float32(target / level)
         mixed = bed + piece
@@ -896,6 +972,7 @@ def make_version(
             starts,
             beat_length,
             lambda: enter(stage),
+            rng,
         )
     if cancelled is not None and cancelled():
         raise clip_polish.ClipFixCancelled(stage)
