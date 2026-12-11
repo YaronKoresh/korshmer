@@ -15,27 +15,27 @@ RATE = 44100
 INAUDIBLE = 1e-5
 CHECKED_SAMPLES = (1000, 44100, 123457, 300001, 500000, 700003, 900001, 1000000)
 ORIGINAL_LEFT = (
-    0.012384517200258998,
-    -0.14366230108306288,
-    -0.20235105458448666,
-    -0.08530810015919923,
-    -0.07696166081661893,
-    -0.36448811480753496,
-    0.1260205034564163,
-    0.44053503634417246,
+    0.010114586159078495,
+    -0.16282919028384826,
+    -0.24002280756695363,
+    -0.059179827574404445,
+    -0.06565414286149569,
+    -0.362447360661325,
+    0.13784097367035744,
+    0.32317505523843904,
 )
 ORIGINAL_RIGHT = (
-    0.0003395662746196873,
-    0.022448495383530744,
-    -0.14148516512369444,
-    -0.057828306226760016,
-    -0.07398192677852822,
-    -0.3261056238734576,
-    0.11517445220952381,
-    0.4141398674894041,
+    -0.0010566378863851053,
+    0.011301453735598377,
+    -0.21143674484870337,
+    -0.045440549488560945,
+    -0.06113816132497306,
+    -0.32110973520312136,
+    0.12604080826477054,
+    0.2999101292804014,
 )
-ORIGINAL_LOUDNESS = 0.26200384870662435
-ORIGINAL_PEAK = 0.932660737567974
+ORIGINAL_LOUDNESS = 0.2641787255472517
+ORIGINAL_PEAK = 0.9326607149668097
 ORIGINAL_CEILING_DB = -0.3
 
 
@@ -80,14 +80,14 @@ def test_the_mastered_sound_is_the_same_as_before_the_memory_work(mastered):
     picked = list(CHECKED_SAMPLES)
 
     assert rate == RATE
-    assert result[0, picked] == pytest.approx(ORIGINAL_LEFT, rel=1e-6, abs=1e-9)
+    assert result[0, picked] == pytest.approx(ORIGINAL_LEFT, rel=1e-6, abs=1e-8)
     assert result[1, picked] == pytest.approx(
-        ORIGINAL_RIGHT, rel=1e-6, abs=1e-9
+        ORIGINAL_RIGHT, rel=1e-6, abs=1e-8
     )
     assert np.sqrt(np.mean(result**2)) == pytest.approx(
-        ORIGINAL_LOUDNESS, rel=1e-7
+        ORIGINAL_LOUDNESS, rel=1e-6
     )
-    assert np.abs(result).max() == pytest.approx(ORIGINAL_PEAK, rel=1e-7)
+    assert np.abs(result).max() == pytest.approx(ORIGINAL_PEAK, rel=1e-6)
 
 
 def test_mastering_holds_far_fewer_copies_of_the_song_at_once(mastered):

@@ -148,7 +148,7 @@ If signing or its verification fails, the build fails.
 - **Conversion**: audio-to-MIDI uses basic-pitch, and stem separation uses Demucs in stereo plus an MDX vocal model and the bass model of htdemucs_ft. Drums are detected hit by hit into a General MIDI drum track.
 - **Song generator**: rule-based and needs no download. It builds sections, key and mode, chord movement, mood and instrument changes from a seed, and can layer new tracks over an existing song.
 - **Key detection**: names modes and other scales, such as Dorian or Maqam Hijaz, from where the music rests.
-- **Mixing and export**: pan per track and per clip, new audio clips that start balanced against the notes (vocals a little above), BS.1770 loudness, a true-peak ceiling (-1 dBTP by default for loudness and RMS targets), TPDF dither for 16-bit files, and Smart Mastering that heals hollow or thin sound and that you can cancel.
+- **Mixing and export**: pan per track and per clip, new audio clips that start balanced against the notes (vocals a little above), BS.1770 loudness, a true-peak ceiling (-1 dBTP by default for loudness and RMS targets), TPDF dither for 16-bit files, and Smart Mastering that heals damaged sound (clicks, stem-separation warble, steady hiss, harsh bursts, phasey stereo, hollow or thin spots) and that you can cancel.
 - **Converted levels**: each converted part plays as loud as its stem was in the song, and no note drops below hearing.
 - **Songs**: each song has a folder with its clips, MIDI, versions, backups, recordings and exports. Paths inside it are relative, so you can move the folder. A damaged song opens from its backups.
 

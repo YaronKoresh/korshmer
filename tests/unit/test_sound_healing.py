@@ -119,6 +119,14 @@ def test_a_hollow_scoop_in_the_spectrum_is_filled():
     assert _scoop_db(untouched[0]) == pytest.approx(_scoop_db(pink), abs=0.3)
 
 
+def test_a_deep_scoop_in_the_spectrum_is_mostly_filled():
+    pink = _pink()
+    scooped = pink - 0.9 * _band(pink, 400, 800)
+    healed = sound_healing.fill_dips(np.stack([scooped, scooped]), RATE)
+    assert _scoop_db(scooped) - _scoop_db(pink) > 15.0
+    assert _scoop_db(healed[0]) - _scoop_db(pink) < 9.0
+
+
 def test_a_phasey_band_is_pulled_back_toward_the_middle():
     noise = np.random.default_rng(1).normal(0, 1, 10 * RATE)
     mid = 0.1 * _pink()
@@ -139,3 +147,134 @@ def test_healing_does_nothing_when_turned_off_or_too_short():
     assert np.array_equal(sound_healing.heal(audio, RATE, 0.0), audio)
     short = audio[:, :100]
     assert np.array_equal(sound_healing.heal(short, RATE), short)
+
+
+def _vocal_with_gaps(seconds=6):
+    time = _time(seconds)
+    phrases = uniform_filter1d(((time % 1.5) < 1.0).astype(float), 441)
+    pitch = 220 * (1 + 0.01 * np.sin(2 * np.pi * 5 * time))
+    phase = 2 * np.pi * np.cumsum(pitch) / RATE
+    voice = 0.2 * phrases * sum(np.sin(k * phase) / k for k in range(1, 12))
+    pad = 0.03 * sum(np.sin(2 * np.pi * f * time) for f in (110, 165))
+    return voice + pad, phrases < 0.01
+
+
+def _with_warble(audio):
+    rng = np.random.default_rng(7)
+    _f, _t, spectrum = stft(audio, RATE, nperseg=FRAME, noverlap=OVERLAP)
+    islands = rng.random(spectrum.shape) < 0.003
+    islands[:6] = False
+    level = np.abs(spectrum).max() * 0.03
+    phases = np.exp(1j * rng.uniform(0, 2 * np.pi, spectrum.shape))
+    _t, back = istft(
+        spectrum + islands * level * phases,
+        RATE,
+        nperseg=FRAME,
+        noverlap=OVERLAP,
+    )
+    return back[: len(audio)]
+
+
+def _drums(seconds=4):
+    time = _time(seconds)
+    noise = np.random.default_rng(2).normal(0, 1, len(time))
+    hats = np.exp(-(time % 0.125) * 80) * ((time % 0.125) < 0.05)
+    hats = 0.08 * _band(noise, 6000, 16000) * hats
+    beat = time % 0.5
+    kick = np.sin(2 * np.pi * (50 + 80 * np.exp(-beat * 30)) * beat)
+    kick *= 0.4 * np.exp(-beat * 15) * (beat < 0.2)
+    return hats + kick + _tone(time) * 0.5
+
+
+def test_clicks_are_patched_over():
+    clean = _tone(_time()) + _pad(_time())
+    clicky = clean.copy()
+    spots = np.random.default_rng(3).integers(RATE, 3 * RATE, 20)
+    for spot in spots:
+        clicky[spot : spot + 3] += 0.4
+    fixed, found = sound_healing.remove_clicks(clicky, RATE)
+    around = np.concatenate([np.arange(s - 20, s + 25) for s in spots])
+    assert found >= 15
+    assert _db((fixed - clean)[around]) < _db((clicky - clean)[around]) - 12.0
+
+
+def test_drum_hits_are_not_mistaken_for_clicks():
+    drums = _drums()
+    fixed, found = sound_healing.remove_clicks(drums, RATE)
+    assert found == 0
+    assert np.array_equal(fixed, drums)
+
+
+def test_separation_warble_is_quieted_in_vocal_gaps():
+    clean, gaps = _vocal_with_gaps()
+    warbly = _with_warble(clean)
+    fixed = sound_healing.suppress_warble(warbly, RATE)
+    left = fixed - clean
+    assert _db(left[gaps]) < _db((warbly - clean)[gaps]) - 6.0
+    assert _db(sound_healing.suppress_warble(clean, RATE) - clean) < (
+        _db(clean) - 30.0
+    )
+
+
+def test_warble_damage_is_told_apart_from_clean_singing():
+    clean, _gaps = _vocal_with_gaps()
+    warbly = _with_warble(clean)
+    chunks = sound_healing._sampled_chunks
+    assert not sound_healing.warble_damaged(chunks(clean), RATE)
+    assert sound_healing.warble_damaged(chunks(warbly), RATE)
+
+
+def test_steady_hiss_is_reduced_and_clean_music_is_left_alone():
+    clean, _gaps = _vocal_with_gaps(8)
+    hiss = 0.003 * np.random.default_rng(5).normal(0, 1, len(clean))
+    fixed = sound_healing.reduce_noise(clean + hiss, RATE)
+    assert _db(_band(fixed, 8000, 16000)) < _db(_band(hiss, 8000, 16000)) - 6.0
+    voice = _band(clean, 200, 1000)
+    assert _db(_band(fixed, 200, 1000)) == pytest.approx(_db(voice), abs=0.5)
+    assert np.array_equal(sound_healing.reduce_noise(clean, RATE), clean)
+
+
+def test_harsh_bursts_are_softened_and_steady_brightness_is_kept():
+    time = _time(8)
+    clean = _drums(8)
+    burst = _band(np.random.default_rng(9).normal(0, 1, len(time)), 3000, 7000)
+    gate = uniform_filter1d(
+        (((time % 4) > 1.2) & ((time % 4) < 1.5)) * 1.0, 441
+    )
+    harsh = clean + 0.15 * burst * gate
+    fixed = sound_healing.tame_harshness(harsh, RATE)
+    loud = gate > 0.5
+    before = _db(_band(harsh, 3000, 7000)[loud])
+    assert _db(_band(fixed, 3000, 7000)[loud]) < before - 3.0
+    untouched = sound_healing.tame_harshness(clean, RATE)
+    assert _db(untouched - clean) < _db(clean) - 60.0
+
+
+def test_a_short_phasey_burst_is_pulled_back_toward_the_middle():
+    time = _time(10)
+    mid = 0.1 * _pink()
+    noise = np.random.default_rng(4).normal(0, 1, len(time))
+    burst = (time > 4) & (time < 5.5)
+    side = 0.25 * _band(noise, 600, 2400) * burst + 0.15 * _band(mid, 600, 2400)
+    stereo = np.stack([mid + side, mid - side])
+    repaired = sound_healing.repair_phasey_bands(stereo, RATE)
+
+    def side_to_mid(x, part):
+        band_side = _band((x[0] - x[1]) / 2, 600, 2400)[part]
+        band_mid = _band((x[0] + x[1]) / 2, 600, 2400)[part]
+        return np.sqrt(np.mean(band_side**2) / np.mean(band_mid**2))
+
+    calm = (time < 3.5) | (time > 6)
+    assert side_to_mid(repaired, burst) < side_to_mid(stereo, burst) / 1.8
+    assert side_to_mid(repaired, calm) == pytest.approx(
+        side_to_mid(stereo, calm), rel=0.05
+    )
+
+
+def test_healing_reports_what_it_found():
+    clean = _tone(_time()) + _pad(_time())
+    clicky = clean.copy()
+    clicky[RATE : RATE + 3] += 0.4
+    findings = {}
+    sound_healing.heal(np.stack([clicky, clicky]), RATE, findings=findings)
+    assert findings == {"clicks": 2, "warble": False, "noise": False}

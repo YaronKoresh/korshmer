@@ -149,7 +149,7 @@ MASTERING_STAGE_SHARES = {
 }
 MASTERING_STAGE_NAMES = {
     STAGE_PREPARE: "Preparing the song",
-    STAGE_HEAL: "Healing hollow and thin sound",
+    STAGE_HEAL: "Healing damaged sound",
     STAGE_TONE: "Balancing the tone",
     STAGE_DYNAMICS: "Evening out loud and quiet parts",
     STAGE_BASS: "Warming the bass",
@@ -2653,6 +2653,7 @@ class SmartMastering:
 
         if self.heal_strength > 0.0:
             progress.begin(STAGE_HEAL)
+            findings: dict = {}
             work = self._timed(
                 "healing",
                 heal,
@@ -2660,7 +2661,9 @@ class SmartMastering:
                 self.sr,
                 self.heal_strength,
                 progress.advance,
+                findings,
             )
+            logger.info("Healing found %s", findings)
 
         progress.begin(STAGE_TONE)
         work = self._timed("eq", self._phase, work, self.phase_type)
