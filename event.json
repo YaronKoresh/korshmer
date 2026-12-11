@@ -1,0 +1,1 @@
+{"action":"synchronize","number":68,"before":"f6a2a50ebd028dbdcc44019c306e377a7524112b","after":"9352a365bb49e8c7c1869bfb58559f07d26d623e","pull_request":{"number":68,"title":"Mash up all selected songs together","user":{"login":"YaronKoresh"},"head":{"ref":"feat/multi-song-mashup","sha":"9352a365bb49e8c7c1869bfb58559f07d26d623e"},"merged":false}}
