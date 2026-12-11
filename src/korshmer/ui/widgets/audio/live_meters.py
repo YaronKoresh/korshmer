@@ -3,7 +3,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QWidget,
 )
 
@@ -12,10 +11,10 @@ from korshmer.audio_processing.live_levels import (
     Levels,
     measure_levels,
 )
+from korshmer.ui.widgets.audio.peak_meter import PeakMeter
 
 REFRESH_MS = 120
 PLAYING = 1
-METER_FLOOR_DB = -60.0
 READOUTS = (
     ("momentary_lufs", "LUFS-M", "Loudness of the last 0.4 seconds"),
     ("short_term_lufs", "LUFS-S", "Loudness of the last 3 seconds"),
@@ -30,19 +29,12 @@ READOUTS = (
 )
 VALUE_STYLE = (
     "font-family: 'Consolas', monospace; font-size: 11px; "
-    "font-weight: bold; color: #202124;"
+    "font-weight: bold; color: #7CF2A4; background: #141619;"
 )
 READOUT_COLUMNS = 3
 READOUT_GAP = 12
 PAIR_GAP = 3
 NAME_STYLE = "font-size: 10px; color: #5F6368;"
-BAR_STYLE = """
-    QProgressBar { border: 1px solid #DADCE0; border-radius: 3px;
-        background: #F1F3F4; }
-    QProgressBar::chunk { background: %s; border-radius: 2px; }
-"""
-BAR_OK = "#34A853"
-BAR_HOT = "#EA4335"
 
 
 def format_reading(name, value):
@@ -63,13 +55,8 @@ class LiveMeters(QWidget):
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setVerticalSpacing(1)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 100)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(6)
-        self.bar_colour = BAR_OK
-        self.bar.setStyleSheet(BAR_STYLE % self.bar_colour)
-        layout.addWidget(self.bar, 0, 0, 1, READOUT_COLUMNS)
+        self.meter = PeakMeter()
+        layout.addWidget(self.meter, 0, 0, 1, READOUT_COLUMNS)
         layout.setHorizontalSpacing(READOUT_GAP)
         for index, (name, label, tip) in enumerate(READOUTS):
             cell = QWidget()
@@ -146,10 +133,4 @@ class LiveMeters(QWidget):
         self.levels = levels
         for name, label in self.values.items():
             label.setText(format_reading(name, getattr(levels, name)))
-        span = -METER_FLOOR_DB
-        fill = (max(METER_FLOOR_DB, levels.peak_db) - METER_FLOOR_DB) / span
-        self.bar.setValue(int(round(100 * min(1.0, fill))))
-        colour = BAR_HOT if levels.clipping else BAR_OK
-        if colour != self.bar_colour:
-            self.bar_colour = colour
-            self.bar.setStyleSheet(BAR_STYLE % colour)
+        self.meter.show_peak(levels.peak_db, levels.clipping)

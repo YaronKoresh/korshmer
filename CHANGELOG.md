@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Make a Mashup sings a clip's vocal over the best-matching song.
+- A studio LED peak meter holds peaks and latches clipping.
 
 ### Changed
 
