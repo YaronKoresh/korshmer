@@ -318,6 +318,10 @@ class MainWindowUiSetupMixin:
             self.arranger.piano_roll.customContextMenuRequested.connect(
                 self._show_piano_roll_context_menu
             )
+        panel = getattr(getattr(self, "arranger", None), "track_panel", None)
+        if panel is not None:
+            panel.clip_actions = self._track_panel_clip_actions
+            panel.note_actions = self._track_panel_note_actions
 
     def _setup_tooltips(self):
         if hasattr(self, "control_bar"):

@@ -586,6 +586,17 @@ class MainWindow(
         )
         menu.exec(self.arranger.piano_roll.mapToGlobal(position))
 
+    def _track_panel_clip_actions(self, clip_id):
+        return self.context_menu_manager.guarded_clip_actions(
+            self, self.arranger.clip_actions(clip_id)
+        )
+
+    def _track_panel_note_actions(self, track_ids):
+        roll = self.arranger.piano_roll
+        return self.context_menu_manager.track_note_actions(
+            self, lambda: roll.select_tracks_notes(track_ids)
+        )
+
     def record_undo_action(self, description, data):
         self.undo_redo.push(
             {"description": description, "data": data, "timestamp": time.time()}

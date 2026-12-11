@@ -2,6 +2,18 @@ import logging
 
 from PySide6.QtWidgets import QMenu, QMessageBox
 
+TRACK_NOTE_ACTIONS = (
+    "Quantize",
+    "Humanize",
+    "Transpose Up",
+    "Transpose Down",
+    "Octave Up",
+    "Octave Down",
+    "Remove Slide",
+    "Duplicate",
+    "Copy",
+)
+
 
 class ContextMenuManager:
     def __init__(self, parent=None):
@@ -60,15 +72,32 @@ class ContextMenuManager:
     def _handle_score_editor_action(self, action_name, parent):
         self._handle_action("score_editor", action_name, parent)
 
+    def guarded_clip_actions(self, parent, clip_actions):
+        return [
+            (
+                label,
+                lambda _=False, name=label, run=run: self._run_clip_action(
+                    name, run, parent
+                ),
+            )
+            for label, run in clip_actions
+        ]
+
+    def track_note_actions(self, parent, select_notes):
+        def run(name):
+            select_notes()
+            self._handle_piano_roll_action(name, parent)
+
+        return [
+            (name, lambda _=False, name=name: run(name))
+            for name in TRACK_NOTE_ACTIONS
+        ]
+
     def create_piano_roll_menu(self, parent, clip_actions=(), slide_notes=None):
         menu = QMenu(parent)
 
-        for label, run in clip_actions:
-            menu.addAction(label).triggered.connect(
-                lambda _=False, name=label, run=run: self._run_clip_action(
-                    name, run, parent
-                )
-            )
+        for label, run in self.guarded_clip_actions(parent, clip_actions):
+            menu.addAction(label).triggered.connect(run)
         if clip_actions:
             menu.addSeparator()
 

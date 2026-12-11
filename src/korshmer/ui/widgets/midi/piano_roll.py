@@ -1257,10 +1257,14 @@ class InteractivePianoRoll(QGraphicsView):
         return len(self._note_items) + len(self._clip_items)
 
     def select_track_notes(self, track_id):
+        return self.select_tracks_notes((track_id,))
+
+    def select_tracks_notes(self, track_ids):
+        wanted = set(track_ids)
         self.scene.clearSelection()
         count = 0
         for item in self._note_items.values():
-            if item.track_id == track_id:
+            if item.track_id in wanted:
                 item.setSelected(True)
                 count += 1
         return count
