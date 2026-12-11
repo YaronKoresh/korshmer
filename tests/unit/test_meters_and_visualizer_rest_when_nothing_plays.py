@@ -62,15 +62,15 @@ def visualizer():
     widget.close()
 
 
-def count_bar_restyles(meters):
+def count_meter_repaints(meters):
     calls = []
-    original = meters.bar.setStyleSheet
+    original = meters.meter.update
 
-    def record(sheet):
-        calls.append(sheet)
-        original(sheet)
+    def record(*args):
+        calls.append(args)
+        original(*args)
 
-    meters.bar.setStyleSheet = record
+    meters.meter.update = record
     return calls
 
 
@@ -144,26 +144,28 @@ def test_giving_the_meters_the_same_player_twice_connects_it_once(meters):
     assert engine.receivers("2playbackStateChanged(int)") == 1
 
 
-def test_the_level_bar_is_not_restyled_while_its_colour_stays_the_same(meters):
+def test_the_peak_meter_is_not_repainted_while_its_picture_stays(meters):
     engine = FakeEngine(quiet_song())
     meters.set_engine(engine)
     engine.switch(1)
-    restyles = count_bar_restyles(meters)
+    for _ in range(12):
+        meters.timer.timeout.emit()
+    repaints = count_meter_repaints(meters)
     for _ in range(10):
         meters.timer.timeout.emit()
-    assert restyles == []
+    assert repaints == []
 
 
-def test_the_level_bar_is_restyled_once_when_the_song_starts_clipping(meters):
+def test_the_clip_light_comes_on_once_when_the_song_starts_clipping(meters):
     engine = FakeEngine(quiet_song())
     meters.set_engine(engine)
     engine.switch(1)
     meters.timer.timeout.emit()
-    restyles = count_bar_restyles(meters)
+    assert not meters.meter.clip_lit
     engine.data = loud_song()
     for _ in range(5):
         meters.timer.timeout.emit()
-    assert len(restyles) == 1
+    assert meters.meter.clip_lit
 
 
 def test_safeguard_meters_show_levels_on_every_tick_while_playing(meters):
