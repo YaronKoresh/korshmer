@@ -40,12 +40,41 @@ GATE_PATTERNS = (
 )
 GATE_SPREAD = 0.35
 STAB_REPEATS = 3
-STAB_CHANCE = 0.55
-DROPOUT_CHANCE = 0.3
+ECHO_DECAY = 0.55
 LONG_PHRASE_BARS = 8
 SHORT_PHRASE_BARS = 4
+TURN_DB = 3.0
+TURN_OCTAVES = 0.45
+TURN_RISE_DB = 2.0
+TURN_MIN_BARS = 4
+GAP_SHARE = 0.35
+SOUND_SHARE = 0.6
+BREATH_CHANCE = 0.5
+SAME_LENGTH_WEIGHT = 0.25
+SPOT_CHANCES = {"phrase": 0.7, "half": 0.4, "gap": 0.5, "spark": 0.1}
+ARC_FLOOR = 0.3
+ARC_PEAK = 0.75
+ARC_RELEASE = 0.55
+LOUDNESS_RANGE = (0.5, 1.4)
+REST_BARS = {"turn": 2, "end": 0, "phrase": 1, "half": 1, "gap": 1, "spark": 1}
+SPOT_SIXTEENTHS = {
+    "turn": ((4, 0.25), (8, 0.45), (16, 0.3)),
+    "end": ((4, 0.4), (8, 0.6)),
+    "phrase": ((2, 0.3), (4, 0.45), (8, 0.25)),
+    "half": ((1, 0.35), (2, 0.4), (4, 0.25)),
+    "spark": ((1, 0.6), (2, 0.4)),
+}
+SPOT_MIX = {
+    "turn": (0.85, 1.0),
+    "end": (0.85, 1.0),
+    "phrase": (0.6, 0.95),
+    "half": (0.45, 0.8),
+    "gap": (0.6, 0.9),
+    "spark": (0.4, 0.7),
+}
 SCRATCH_BED = 0.7
 SCRATCH_LEVEL = 0.8
+SCRATCH_GAP_LEVEL = 0.6
 SCRATCH_SAMPLES = 3
 SCRATCH_REACH_BEATS = 0.25
 SCRATCH_DULL_HZ = 900.0
@@ -54,16 +83,10 @@ SCRATCH_DRIVE = 1.6
 SCRATCH_FULL_SPEED = 1.0
 SCRATCH_STROKE_SHARE = 0.5
 SCRATCH_CUT_AT = 0.45
-SCRATCH_SINGLE_CHANCE = 0.5
 SCRATCH_FILLS = ("baby", "forward", "chirp", "transformer", "flare", "tear")
-SCRATCH_PHRASES = (
-    ("forward", "forward", "chirp", "chirp"),
-    ("baby", "baby", "transformer", "transformer"),
-    ("chirp", "chirp", "flare", "forward"),
-    ("tear", "forward", "chirp", "transformer"),
-    ("flare", "flare", "forward", "chirp"),
-)
-SCRATCH_SINGLES = ("chirp", "flare", "forward")
+SCRATCH_REPEAT_CHANCE = 0.4
+SCRATCH_STROKES = ((1, 0.25), (2, 0.5), (4, 0.25))
+SCRATCH_SINGLES = ("chirp", "flare", "forward", "baby")
 SHORT_SUMMARY = "it is shorter than one bar, so it was left as it was"
 SILENT_SUMMARY = "it is silent, so it was left as it was"
 GLITCH_NAMES = {
@@ -76,9 +99,18 @@ GLITCH_NAMES = {
     "gate": "rhythm gate",
     "stab": "micro stutter",
     "dropout": "dropout",
+    "echo": "echo fill",
 }
-BIG_GLITCHES = ("roll", "tape_stop", "freeze")
-MIDDLE_GLITCHES = ("half_time", "crush", "reverse", "roll")
+SPOT_GLITCHES = {
+    "rise": ("roll", "reverse", "gate", "roll"),
+    "fall": ("tape_stop", "freeze", "half_time"),
+    "turn": ("crush", "reverse", "freeze", "gate", "roll"),
+    "end": ("tape_stop", "freeze"),
+    "phrase": ("half_time", "crush", "reverse", "gate", "roll", "stab"),
+    "half": ("stab", "gate", "dropout", "crush"),
+    "spark": ("stab", "dropout"),
+    "gap": ("echo",),
+}
 
 
 def version_seed(path, style, take):
@@ -313,18 +345,44 @@ def _dropout(source, start, length, sample_rate, _rng=None):
     return np.zeros((length, source.shape[1]), dtype=np.float32)
 
 
+def _echo(source, start, length, sample_rate, _rng=None):
+    slice_length = max(8, min(start, length // 2))
+    begin = max(0, start - slice_length)
+    played = _repeat(source, begin, slice_length, length, sample_rate)
+    repeats = np.arange(length) // max(1, slice_length) + 1
+    decay = (ECHO_DECAY**repeats).astype(np.float32)[:, None]
+    return played * decay
+
+
 def pairs(edges):
     return list(zip(edges[:-1], edges[1:], strict=True))
 
 
-def _pick(rng, choices, last):
-    fresh = [choice for choice in choices if choice != last] or list(choices)
+def _pick(rng, choices, recent):
+    fresh = [choice for choice in choices if choice not in recent]
+    fresh = fresh or [c for c in choices if not recent or c != recent[-1]]
+    fresh = fresh or list(choices)
     return fresh[int(rng.integers(len(fresh)))]
+
+
+def _length(rng, options, last, most):
+    values = [min(value, most) for value, _weight in options]
+    weights = np.array([weight for _value, weight in options], np.float64)
+    if last in values and len(set(values)) > 1:
+        weights[[value == last for value in values]] *= SAME_LENGTH_WEIGHT
+    return values[int(rng.choice(len(values), p=weights / weights.sum()))]
 
 
 def _sixteenths(beat):
     a, b = beat
     return [a + (b - a) * k // 4 for k in range(5)]
+
+
+def _steps(edges):
+    steps = []
+    for beat in pairs(edges):
+        steps += _sixteenths(beat)[:-1]
+    return steps + [edges[-1]]
 
 
 def _phrase_bars(bars):
@@ -333,35 +391,151 @@ def _phrase_bars(bars):
     )
 
 
-def plan_glitches(bars, rng):
-    events = []
-    big = middle = None
+def bar_moods(mono, sample_rate, bars):
+    levels, colours, beats = [], [], []
+    for _bar, edges in bars:
+        part = mono[edges[0] : edges[-1]].astype(np.float64)
+        power = float(np.mean(part**2)) if part.size else 0.0
+        levels.append(10 * np.log10(power + 1e-12))
+        spectrum = np.abs(np.fft.rfft(part))
+        hz = np.fft.rfftfreq(part.size, 1.0 / sample_rate)
+        total = float(spectrum.sum())
+        centre = float((spectrum * hz).sum() / total) if total > 0 else 1.0
+        colours.append(np.log2(max(centre, 1.0)))
+        beats.append([_rms(mono[a:b]) for a, b in pairs(edges)])
+    return np.array(levels), np.array(colours), beats
+
+
+def find_turns(levels, colours):
+    count = len(levels)
+    found = []
+    for index in range(1, count):
+        before = slice(max(0, index - 2), index)
+        after = slice(index, min(count, index + 2))
+        change = float(levels[after].mean() - levels[before].mean())
+        shade = abs(float(colours[after].mean() - colours[before].mean()))
+        if abs(change) < TURN_DB and shade < TURN_OCTAVES:
+            continue
+        score = abs(change) / TURN_DB + shade / TURN_OCTAVES
+        found.append((score, index, change))
+    turns = {}
+    for _score, index, change in sorted(found, reverse=True):
+        if any(abs(index - 1 - other) < TURN_MIN_BARS for other in turns):
+            continue
+        if change >= TURN_RISE_DB:
+            turns[index - 1] = "rise"
+        elif change <= -TURN_RISE_DB:
+            turns[index - 1] = "fall"
+        else:
+            turns[index - 1] = "turn"
+    return turns
+
+
+def _arc(share):
+    if share <= ARC_PEAK:
+        return ARC_FLOOR + (1.0 - ARC_FLOOR) * share / ARC_PEAK
+    return 1.0 - (1.0 - ARC_RELEASE) * (share - ARC_PEAK) / (1.0 - ARC_PEAK)
+
+
+def find_spots(bars, mono, sample_rate):
+    levels, colours, beat_levels = bar_moods(mono, sample_rate, bars)
+    turns = find_turns(levels, colours)
     phrase = _phrase_bars(bars)
-    for bar, edges in bars:
-        beats = pairs(edges)
-        place = bar % phrase
+    flat = [level for beats in beat_levels for level in beats]
+    usual = float(np.median(flat)) if flat else 0.0
+    spots = []
+    section = 0
+    for index, (bar, _edges) in enumerate(bars):
+        if index == len(bars) - 1:
+            spots.append((index, "end", "end"))
+            continue
+        if index in turns:
+            spots.append((index, "turn", turns[index]))
+            section = bar + 1
+            continue
+        place = (bar - section) % phrase
         if place == phrase - 1:
-            big = _pick(rng, BIG_GLITCHES, big)
-            span = 2 if len(beats) >= 4 else 1
-            events.append((big, beats[-span][0], beats[-1][1]))
-            if len(beats) >= 4:
-                events.append(("gate", beats[0][0], beats[1][1]))
+            spots.append((index, "phrase", None))
         elif place == phrase // 2 - 1:
-            middle = _pick(rng, MIDDLE_GLITCHES, middle)
-            events.append((middle, *beats[-1]))
-        elif place == 1 and len(beats) >= 2:
-            events.append(("gate", *beats[-1]))
-        elif bar > 0 and len(beats) > 1:
-            if rng.random() < STAB_CHANCE:
-                beat = beats[int(rng.integers(1, len(beats)))]
-                steps = _sixteenths(beat)
-                k = int(rng.integers(1, 4))
-                events.append(("stab", steps[k], steps[k + 1]))
-            if rng.random() < DROPOUT_CHANCE:
-                steps = _sixteenths(beats[-1])
-                events.append(("dropout", steps[3], steps[4]))
-    if not events and bars:
-        events.append(("roll", *pairs(bars[-1][1])[-1]))
+            spots.append((index, "half", None))
+        else:
+            spots.append((index, "spark", None))
+        heard = beat_levels[index]
+        for beat in range(1, len(heard)):
+            if (
+                heard[beat] < GAP_SHARE * usual
+                and heard[beat - 1] >= SOUND_SHARE * usual
+            ):
+                spots.append((index, "gap", beat))
+                break
+    return spots, levels
+
+
+def pick_spots(bars, mono, sample_rate, rng):
+    spots, levels = find_spots(bars, mono, sample_rate)
+    usual = float(np.median(levels)) if len(levels) else 0.0
+    count = len(bars)
+    chosen = []
+    resting = -1
+    for index, kind, detail in spots:
+        if kind not in ("turn", "end"):
+            if index <= resting:
+                continue
+            share = index / max(1, count - 1)
+            loud = float(
+                np.clip(10 ** ((levels[index] - usual) / 20), *LOUDNESS_RANGE)
+            )
+            if rng.random() >= SPOT_CHANCES[kind] * _arc(share) * loud:
+                continue
+        chosen.append((index, kind, detail))
+        resting = index + REST_BARS[kind]
+    return chosen
+
+
+def _where(rng, kind, detail, steps):
+    last = len(steps) - 1
+    if kind == "gap":
+        return 4 * detail, min(last, 4 * detail + 4)
+    sixteenths = _length(rng, SPOT_SIXTEENTHS[kind], None, last)
+    end = last
+    beats = last // 4
+    if kind in ("half", "spark") and beats > 1:
+        end = 4 * int(rng.integers(max(1, beats - 2), beats + 1))
+        sixteenths = min(sixteenths, end)
+    return end - sixteenths, end
+
+
+def plan_glitches(bars, rng, mono, sample_rate):
+    events = []
+    recent = []
+    last_length = None
+    for index, kind, detail in pick_spots(bars, mono, sample_rate, rng):
+        steps = _steps(bars[index][1])
+        mix = round(float(rng.uniform(*SPOT_MIX[kind])), 3)
+        if kind == "gap":
+            first, end = _where(rng, kind, detail, steps)
+            events.append(("echo", steps[first], steps[end], mix))
+            recent.append("echo")
+            continue
+        choices = SPOT_GLITCHES[detail if kind == "turn" else kind]
+        glitch = _pick(rng, choices, recent[-3:])
+        most = len(steps) - 1
+        sixteenths = _length(rng, SPOT_SIXTEENTHS[kind], last_length, most)
+        first, end = _where(rng, kind, detail, steps)
+        if kind in ("turn", "end", "phrase"):
+            first = end - sixteenths
+        last_length = end - first
+        if (
+            detail == "rise"
+            and end - first >= 4
+            and rng.random() < BREATH_CHANCE
+        ):
+            breath = int(rng.integers(1, 3))
+            events.append((glitch, steps[first], steps[end - breath], mix))
+            events.append(("dropout", steps[end - breath], steps[end], 1.0))
+        else:
+            events.append((glitch, steps[first], steps[end], mix))
+        recent.append(glitch)
     return sorted(events, key=lambda event: event[1])
 
 
@@ -374,6 +548,7 @@ GLITCH_MAKERS = {
     "crush": _crush,
     "stab": _stab,
     "dropout": _dropout,
+    "echo": _echo,
 }
 
 
@@ -398,7 +573,7 @@ def _held_level(piece, bed, ceiling):
 
 def _glitch(source, out, events, sample_rate, rng, enter):
     ceiling = float(np.max(np.abs(source))) if source.size else 0.0
-    for kind, a, b in events:
+    for kind, a, b, mix in events:
         enter()
         length = b - a
         if length < 2:
@@ -407,10 +582,11 @@ def _glitch(source, out, events, sample_rate, rng, enter):
             piece = _gate(source, a, length, sample_rate, rng)
         else:
             piece = GLITCH_MAKERS[kind](source, a, length, sample_rate, rng)
-            if kind not in ("dropout", "stab", "tape_stop", "reverse"):
+            if kind not in ("dropout", "stab", "tape_stop", "reverse", "echo"):
                 piece = _held_level(piece, source[a:b], ceiling)
+        piece = source[a:b] * np.float32(1.0 - mix) + piece * np.float32(mix)
         _splice(out, piece.astype(np.float32), a, sample_rate)
-    counts = Counter(kind for kind, _a, _b in events)
+    counts = Counter(event[0] for event in events)
     named = ", ".join(
         f"{count} {GLITCH_NAMES[kind]}{'s' if count > 1 else ''}"
         for kind, count in sorted(counts.items())
@@ -418,26 +594,38 @@ def _glitch(source, out, events, sample_rate, rng, enter):
     return f"{len(events)} glitches were added on the beat ({named})"
 
 
-def plan_scratches(bars, rng):
+def _strokes(rng, span):
+    lengths = []
+    left = span
+    while left > 0:
+        stroke = min(left, _length(rng, SCRATCH_STROKES, None, span))
+        lengths.append(stroke)
+        left -= stroke
+    return lengths
+
+
+def plan_scratches(bars, rng, mono, sample_rate):
     events = []
-    phrase = _phrase_bars(bars)
-    for bar, edges in bars:
-        beats = pairs(edges)
-        place = bar % phrase
-        if place == phrase - 1:
-            fills = SCRATCH_PHRASES[int(rng.integers(len(SCRATCH_PHRASES)))]
-            span = beats[-2:] if len(beats) >= 2 else beats[-1:]
-            halves = []
-            for a, b in span:
-                middle = (a + b) // 2
-                halves += [(a, middle), (middle, b)]
-            for fill, (a, b) in zip(fills, halves, strict=False):
-                events.append((fill, a, b))
-        elif place == phrase // 2 - 1 and rng.random() < SCRATCH_SINGLE_CHANCE:
-            fill = SCRATCH_SINGLES[int(rng.integers(len(SCRATCH_SINGLES)))]
-            events.append((fill, *beats[-1]))
-    if not events and bars:
-        events.append(("forward", *pairs(bars[-1][1])[-1]))
+    recent = []
+    for index, kind, detail in pick_spots(bars, mono, sample_rate, rng):
+        steps = _steps(bars[index][1])
+        mix = round(float(rng.uniform(*SPOT_MIX[kind])), 3)
+        first, end = _where(rng, kind, detail, steps)
+        if kind in ("half", "spark"):
+            lengths = [end - first]
+        else:
+            lengths = _strokes(rng, end - first)
+        at = first
+        fill = None
+        for stroke in lengths:
+            if fill is None or rng.random() > SCRATCH_REPEAT_CHANCE:
+                choices = (
+                    SCRATCH_SINGLES if len(lengths) == 1 else SCRATCH_FILLS
+                )
+                fill = _pick(rng, choices, recent[-2:])
+                recent.append(fill)
+            events.append((fill, steps[at], steps[at + stroke], mix))
+            at += stroke
     return events
 
 
@@ -516,7 +704,7 @@ def _scratch(source, out, events, sample_rate, starts, beat_length, enter):
     reach = SCRATCH_REACH_BEATS * beat_length
     record = -1
     last_end = None
-    for fill, a, b in events:
+    for fill, a, b, mix in events:
         enter()
         if a != last_end:
             record += 1
@@ -527,14 +715,16 @@ def _scratch(source, out, events, sample_rate, starts, beat_length, enter):
         piece = _vinyl(piece, sample_rate)
         bed = source[a:b] * np.float32(SCRATCH_BED)
         level = _rms(piece)
+        around = SCRATCH_GAP_LEVEL * _rms(source[max(0, a - 2 * length) : a])
         if level > 0:
-            piece *= np.float32(SCRATCH_LEVEL * _rms(source[a:b]) / level)
+            target = SCRATCH_LEVEL * mix * max(_rms(source[a:b]), around)
+            piece *= np.float32(target / level)
         mixed = bed + piece
         peak = float(np.max(np.abs(mixed)))
         if peak > ceiling:
             mixed *= np.float32(ceiling / peak)
         _splice(out, mixed.astype(np.float32), a, sample_rate)
-    fills = Counter(fill for fill, _a, _b in events)
+    fills = Counter(event[0] for event in events)
     named = ", ".join(
         f"{count} {fill}" for fill, count in sorted(fills.items())
     )
@@ -581,9 +771,9 @@ def make_version(
         return result
     rng = np.random.default_rng(seed)
     if style == GLITCH:
-        events = plan_glitches(bars, rng)
+        events = plan_glitches(bars, rng, mono, sample_rate)
     else:
-        events = plan_scratches(bars, rng)
+        events = plan_scratches(bars, rng, mono, sample_rate)
     total = 1 + len(events)
     stage = STYLE_STAGES[style]
     out = source.copy()
