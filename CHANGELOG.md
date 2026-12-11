@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Audio clips suggest a balanced BPM, plus semitone-faster and semitone-slower options.
+
 ### Changed
 
 - Remix new tunes use the MIDI Generator's hook and answer melodies.

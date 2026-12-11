@@ -117,6 +117,13 @@ TEMPO_FOLLOW_DELAY_MS = 600
 CLIP_TEMPO_LABEL = "Finding the tempo"
 SAME_BPM = 0.01
 STEMS_FOLDER = "Stems"
+CLIP_BEST_TEMPO_LABEL = "Find the Best BPM"
+BEST_TEMPO_STAGE = "Measuring the tempo of each clip"
+BEST_TEMPO_NO_BEAT = "no steady beat was found in the clips"
+BEST_TEMPO_SONG_MAP = (
+    "the song changes tempo, so turn off Even BPM and clear the tempo "
+    "changes first"
+)
 SNAP_HELP = (
     "Snaps note edits to the current grid. Hold Alt while dragging to bypass."
 )
@@ -1137,6 +1144,107 @@ class ArrangerTimeline(QWidget):
         )
         self.stretch_clips_to_tempo()
 
+    def _best_tempo_clips(self, clip):
+        return [
+            other
+            for other in self.model.clips
+            if other.source is None and (other.id == clip.id or not other.muted)
+        ]
+
+    def _ask_best_tempo(self, choices):
+        from korshmer.ui.widgets.dialogs.best_tempo import BestTempoDialog
+
+        dialog = BestTempoDialog(choices, parent=self)
+        if dialog.exec() != BestTempoDialog.DialogCode.Accepted:
+            return None
+        return dialog.chosen_bpm()
+
+    def find_best_tempo(self, clip_id, choose=None):
+        from korshmer.audio_processing import best_tempo, clip_polish
+
+        self.piano_roll.sync_model_from_scene()
+        clip = self.model.clip_by_id(clip_id)
+        if clip is None:
+            return None
+        if not self._follows_one_tempo():
+            self.clip_edit_status.emit(
+                f"{CLIP_BEST_TEMPO_LABEL}: {BEST_TEMPO_SONG_MAP}"
+            )
+            return None
+        known = []
+        unknown = []
+        for other in self._best_tempo_clips(clip):
+            if other.tempo_base is not None:
+                known.append((other.tempo_base[1], other.duration))
+            else:
+                unknown.append((other.id, other.path, other.duration))
+
+        def job(report, cancelled):
+            measured = {}
+            tempos = list(known)
+            for index, (other_id, path, duration) in enumerate(unknown):
+                if cancelled():
+                    raise clip_polish.ClipFixCancelled(BEST_TEMPO_STAGE)
+                report(BEST_TEMPO_STAGE, index, len(unknown))
+                bpm = clip_polish.clip_file_tempo(path)
+                if bpm is not None:
+                    measured[other_id] = (path, float(bpm))
+                    tempos.append((bpm, duration))
+            return {
+                "best_tempo": best_tempo.tempo_choices(tempos),
+                "measured": measured,
+                "choose": choose or self._ask_best_tempo,
+                "made": [],
+            }
+
+        return self._start_clip_edit(
+            clip_id, CLIP_BEST_TEMPO_LABEL, ("best_tempo",), job
+        )
+
+    def _apply_best_tempo(self, clip, result):
+        from korshmer.audio_processing.best_tempo import same_pulse
+
+        self._refresh_clip_edit_bar()
+        choices = result["best_tempo"]
+        if choices is None:
+            self.clip_edit_status.emit(
+                f"{CLIP_BEST_TEMPO_LABEL}: {BEST_TEMPO_NO_BEAT}"
+            )
+            return
+        if not self._follows_one_tempo():
+            self.clip_edit_status.emit(
+                f"{CLIP_BEST_TEMPO_LABEL}: {BEST_TEMPO_SONG_MAP}"
+            )
+            return
+        bpm = result["choose"](choices)
+        if bpm is None:
+            return
+        bpm = validate_bpm(bpm)
+        for other_id, (path, found) in result["measured"].items():
+            other = self.model.clip_by_id(other_id)
+            if (
+                other is not None
+                and other.source is None
+                and other.tempo_base is None
+                and other.path == path
+            ):
+                other.tempo_base = (path, validate_bpm(found))
+        for other in self.model.clips:
+            if other.source is None and other.tempo_base is not None:
+                base_path, recorded = other.tempo_base
+                other.tempo_base = (
+                    base_path,
+                    same_pulse(recorded, choices.balanced),
+                )
+        self.piano_roll.set_tempo(bpm)
+        self.tempo_changed.emit(float(self.piano_roll.tempo))
+        self.clip_edit_status.emit(
+            f"{CLIP_BEST_TEMPO_LABEL}: the editor now runs at {bpm:g} BPM "
+            f"(balanced {choices.balanced:g}, a semitone faster "
+            f"{choices.faster:g}, a semitone slower {choices.slower:g})"
+        )
+        self.stretch_clips_to_tempo()
+
     def clip_menu_actions(self, position=None):
         clip_id = self.piano_roll.clip_id_for_menu(position)
         if clip_id is None or self.model.clip_by_id(clip_id) is None:
@@ -1151,6 +1259,7 @@ class ArrangerTimeline(QWidget):
                 (CLIP_TUNE_LABEL, self.tune_clip_voice),
                 (CLIP_EARLIER_LABEL, self.move_clip_one_beat_earlier),
                 (CLIP_LATER_LABEL, self.move_clip_one_beat_later),
+                (CLIP_BEST_TEMPO_LABEL, self.find_best_tempo),
                 (CLIP_GLITCH_LABEL, self.make_glitch_version),
                 (CLIP_SCRATCH_LABEL, self.make_scratch_version),
                 (CLIP_REMIX_LABEL, self.make_remix),
@@ -1878,6 +1987,9 @@ class ArrangerTimeline(QWidget):
             return
         if "tempo_found" in result:
             self._apply_found_tempo(clip, result)
+            return
+        if "best_tempo" in result:
+            self._apply_best_tempo(clip, result)
             return
         kind = result.get("kind", clip.kind)
         if "parts" in result:
