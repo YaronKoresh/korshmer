@@ -66,6 +66,10 @@ def test_a_version_changes_only_the_spots_it_plans_and_keeps_the_original(
     assert np.abs(after).max() <= np.abs(before).max() + 1e-4
 
 
+def _names(spot):
+    return {name for name, _lengths in clip_versions.SPOT_GLITCHES[spot]}
+
+
 def _span(event):
     _kind, first, last, _mix = event
     return round(first / RATE, 3), round(last / RATE, 3)
@@ -82,7 +86,7 @@ def test_glitches_fall_on_the_beat_and_close_the_clip(tmp_path):
             round(first / sixteenth), abs=0.01
         )
     assert _span(events[-1])[1] == 16.0
-    assert events[-1][0] in clip_versions.SPOT_GLITCHES["end"]
+    assert events[-1][0] in _names("end")
 
 
 def test_a_glitch_version_is_heard_but_leaves_most_of_the_song_alone(
@@ -110,24 +114,26 @@ def test_effects_do_not_come_back_on_a_fixed_rhythm(tmp_path, style):
     takes = _takes(path, style, tmp_path)
 
     lengths = set()
+    strengths = set()
     for take in takes:
         starts = sorted({event[1] for event in take["events"]})
-        assert len(set(np.diff(starts).tolist())) > 1
+        if len(starts) > 2:
+            assert len(set(np.diff(starts).tolist())) > 1
         lengths |= {event[2] - event[1] for event in take["events"]}
         kinds = [event[0] for event in take["events"]]
         assert (
             all(len(set(kinds[k : k + 3])) > 1 for k in range(len(kinds) - 2))
             or style == clip_versions.SCRATCH
         )
-        assert len({event[3] for event in take["events"]}) > 1
-    assert len(lengths) >= 3
+        strengths |= {event[3] for event in take["events"]}
+    assert len(lengths) >= 3 and len(strengths) > len(takes)
 
 
 def test_glitches_mark_the_drop_and_the_break(tmp_path):
     levels = np.array([0.25] * 8 + [1.0] * 8 + [0.25] * 8 + [1.0] * 8)
     path, _before = _loop(tmp_path / "song.wav", bars=32, levels=levels)
-    rising = set(clip_versions.SPOT_GLITCHES["rise"]) | {"dropout"}
-    falling = set(clip_versions.SPOT_GLITCHES["fall"])
+    rising = _names("rise") | {"dropout"}
+    falling = _names("fall")
 
     for take in _takes(path, "glitch", tmp_path, range(1, 6)):
         ends = {_span(event)[1]: event[0] for event in take["events"]}
@@ -143,19 +149,91 @@ def test_scratches_lead_into_the_drop(tmp_path):
         assert 16.0 in {_span(event)[1] for event in take["events"]}
 
 
-def test_a_pause_in_the_music_can_get_an_echo_fill(tmp_path):
+def test_a_pause_in_the_music_gets_a_fading_delay_throw(tmp_path):
     pauses = [4 * bar + 2 for bar in range(1, 16, 2)]
     path, before = _loop(tmp_path / "loop.wav", bars=16, pauses=pauses)
 
-    filled = []
+    thrown = []
     for take in _takes(path, "glitch", tmp_path):
         after = sf.read(take["path"])[0]
         for kind, first, last, _mix in take["events"]:
-            if kind == "echo":
+            if kind == "throw":
                 assert round(first / RATE / BEAT) in pauses
                 assert not np.any(before[first:last])
-                filled.append(np.abs(after[first:last]).max())
-    assert filled and min(filled) > 0.01
+                tail = after[first:last]
+                half = tail.shape[0] // 2
+                assert np.abs(tail).max() > 0.01
+                assert np.abs(tail[half:]).max() < np.abs(tail[:half]).max()
+                thrown.append(kind)
+    assert thrown
+
+
+def test_glitches_wait_for_bar_lines_instead_of_cutting_into_a_bar(tmp_path):
+    path, _before = _loop(tmp_path / "loop.wav", bars=32)
+
+    for take in _takes(path, "glitch", tmp_path):
+        ends = {event[2] for event in take["events"]}
+        for kind, _first, last, _mix in take["events"]:
+            if kind == "throw" or last + 1 in ends:
+                continue
+            assert last / RATE / BAR == pytest.approx(
+                round(last / RATE / BAR), abs=1e-3
+            )
+
+
+def test_a_glitch_replaces_the_music_instead_of_doubling_it():
+    tone = 0.2 * np.sin(2 * np.pi * 220 * np.arange(4 * RATE) / RATE)
+    source = tone.astype(np.float32)[:, None]
+    out = source.copy()
+    beat = int(BEAT * RATE)
+    event = ("stutter", 4 * beat, 6 * beat, 0.9)
+
+    clip_versions._glitch(
+        source,
+        out,
+        [event],
+        RATE,
+        np.random.default_rng(1),
+        lambda: None,
+        np.array([0, 4 * beat]),
+        beat,
+    )
+
+    stuttered = np.abs(out[4 * beat : 6 * beat, 0])
+    hush = np.convolve(stuttered < 1e-3, np.ones(200), mode="valid")
+    assert hush.max() == 200
+
+
+def test_a_stutter_build_repeats_the_downbeat_of_its_bar():
+    source = np.zeros((4 * RATE, 1), dtype=np.float32)
+    source[:2000, 0] = np.sin(np.arange(2000) * 0.3)
+    beat = RATE // 2
+
+    looped = clip_versions._roll(
+        source, 2 * beat, 2 * beat, RATE, {"beat": beat, "downbeat": 0}
+    )
+    plain = clip_versions._roll(
+        source, 2 * beat, 2 * beat, RATE, {"beat": beat, "downbeat": 2 * beat}
+    )
+
+    assert np.abs(looped).max() > 0.1
+    assert np.abs(plain).max() == 0.0
+
+
+def test_a_reverse_swell_rises_into_the_next_downbeat():
+    source = np.zeros((4 * RATE, 2), dtype=np.float32)
+    hit = 0.8 * np.hanning(4000) * np.sin(np.arange(4000) * 0.2)
+    source[2 * RATE : 2 * RATE + 4000] = hit[:, None]
+    beat = RATE // 2
+
+    swell = clip_versions._reverse(
+        source, 2 * RATE - 2 * beat, 2 * beat, RATE, {"beat": beat}
+    )
+
+    quarter = swell.shape[0] // 4
+    early = np.sqrt(np.mean(swell[:quarter] ** 2))
+    late = np.sqrt(np.mean(swell[-quarter:] ** 2))
+    assert late > 4 * early > 0
 
 
 def test_effects_build_through_the_song_and_ease_off(tmp_path):
