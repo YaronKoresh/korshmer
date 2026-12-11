@@ -105,13 +105,27 @@ def test_vocals_take_turns_over_the_music_of_other_songs():
     materials = [_material(sung, [True] * 10) for _ in range(3)]
 
     turns = mashup.arrange(materials, budget=24)
-    sung_turns = [turn for turn in turns if len(turn.voices) == 1]
+    solos = [turn for turn in turns if len(turn.voices) == 1]
 
-    singers = [turn.voices[0][0] for turn in sung_turns]
+    singers = [turn.voices[0][0] for turn in solos]
+    assert singers == sorted(singers)
     assert set(singers) == {0, 1, 2}
-    assert all(a != b for a, b in zip(singers, singers[1:], strict=False))
-    assert all(turn.backing != turn.voices[0][0] for turn in sung_turns)
+    assert all(turn.backing != turn.voices[0][0] for turn in solos)
     assert {turn.backing for turn in turns} == {0, 1, 2}
+
+
+def test_the_voice_and_the_music_never_change_at_the_same_moment():
+    sung = [False] + [True] * 8 + [False]
+    materials = [_material(sung, [True] * 10) for _ in range(3)]
+
+    turns = mashup.arrange(materials, budget=24)
+    sung_turns = [turn for turn in turns if turn.voices]
+
+    for before, after in zip(sung_turns, sung_turns[1:], strict=False):
+        voices_change = {s for s, _ in before.voices} != {
+            s for s, _ in after.voices
+        }
+        assert not (voices_change and before.backing != after.backing)
 
 
 def test_the_mashup_opens_and_closes_on_music_and_ends_on_a_duet():
@@ -173,8 +187,59 @@ def test_every_vocal_moment_has_music_under_it():
         part = slice(block * beat, (block + 1) * beat)
         if sung[part].max() > 1e-3:
             assert played[part].max() > 0.05
-    assert sung[-phrase:].max() < 1e-6
+    assert sung[-phrase // 2 :].max() < 1e-6
     assert len(sung) == 6 * phrase
+
+
+def _tone(hz, seconds):
+    t = np.arange(int(RATE * seconds)) / RATE
+    return (0.3 * np.sin(2 * np.pi * hz * t)).astype(np.float32)[:, None]
+
+
+def _strength(audio, hz):
+    spectrum = np.abs(np.fft.rfft(audio))
+    return spectrum[int(round(hz * len(audio) / RATE))] / len(audio)
+
+
+def test_the_next_song_blends_in_over_a_bar_before_it_takes_over():
+    phrase, beat = RATE, RATE // 16
+    bar = 4 * beat
+    musics = [_tone(2000, 8), _tone(2500, 8)]
+    silent = np.zeros((8 * RATE, 1), dtype=np.float32)
+    turns = [Turn((), 2, 0, (0, 1)), Turn((), 2, 1, (2, 3))]
+
+    out = mashup.render(
+        turns, [silent, silent], musics, [0, 0], phrase, beat, RATE
+    )[:, 0]
+    swap = 2 * phrase
+    blend = out[swap - bar : swap]
+    after = out[swap + bar + beat : swap + 2 * bar]
+
+    assert _strength(blend, 2000) > 0.02 and _strength(blend, 2500) > 0.02
+    assert _strength(out[: swap - bar], 2500) < 1e-3
+    assert _strength(after, 2000) < 1e-3
+    assert _strength(after, 2500) > 0.1
+
+
+def test_a_vocal_that_hands_over_rings_out_as_an_echo():
+    phrase, beat = RATE, RATE // 16
+    voice = _tone(440, 8)
+    band = np.full((8 * RATE, 1), 0.2, dtype=np.float32)
+    turns = [
+        Turn((), 1, 0, (0,)),
+        Turn(((0, 1),), 1, 0, (1,)),
+        Turn((), 2, 0, (2, 3)),
+        Turn((), 1, 0, (4,)),
+    ]
+    silent = np.zeros_like(band)
+
+    sung = mashup.render(turns, [voice], [silent], [0], phrase, beat, RATE)[
+        :, 0
+    ]
+    ended = 2 * phrase + beat
+
+    assert np.abs(sung[ended : ended + 2 * beat]).max() > 0.01
+    assert np.abs(sung[ended + 5 * beat :]).max() < 1e-6
 
 
 def test_a_mashup_file_mixes_every_selected_song(tmp_path, edits_folder):

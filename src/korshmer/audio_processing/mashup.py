@@ -30,9 +30,14 @@ LEVEL_TARGET_DB = -20.0
 MOST_LIFT_DB = 12.0
 VOCAL_LIFT_DB = 3.0
 DUET_DROP_DB = 3.0
-PICKUP_BEATS = 1.0
-SWAP_FADE_BEATS = 0.5
-VOCAL_RELEASE_S = 0.15
+SPAN_TURNS = 3
+BASS_SWAP_HZ = 180.0
+BASS_SWAP_BEATS = 0.5
+VOCAL_EDGE_S = 0.03
+QUIET_FRAME = 512
+ECHO_TONE_HZ = 3000.0
+ECHO_REPEATS = 3
+ECHO_FEEDBACK = 0.35
 PEAK_LIMIT = 0.98
 SILENT_DB = -120.0
 TAG = "mashup"
@@ -274,30 +279,46 @@ def _hook(sung, sections):
     )
 
 
+def _block(sections, hook):
+    at = sections.index(hook)
+    before = sections[at - 1] if at else None
+    after = sections[at + 1] if at + 1 < len(sections) else None
+    if before is not None and before[-1] + 1 == hook[0]:
+        return [before, hook]
+    if after is not None and hook[-1] + 1 == after[0]:
+        return [hook, after]
+    return [before, hook] if before is not None else [hook]
+
+
+def _next_block(sections, used):
+    left = [s for s in sections if s not in used]
+    if not left:
+        return []
+    block = [left[0]]
+    later = [s for s in left[1:] if s[0] == left[0][-1] + 1]
+    return block + later[:1]
+
+
 def _chosen_sections(materials, singers, budget):
     queues = {song: _sections(materials[song].sung) for song in singers}
     hooks = {
         song: _hook(materials[song].sung, queues[song]) for song in singers
     }
-    chosen = {song: [] for song in singers}
-    order, used = [], 0
-    while True:
+    chosen = {song: _block(queues[song], hooks[song]) for song in singers}
+    order = [(song, s) for song in singers for s in chosen[song]]
+    used = sum(len(s) for _song, s in order)
+    while used < budget:
         added = False
         for song in singers:
-            left = [s for s in queues[song] if s not in chosen[song]]
-            if not left or (used >= budget and chosen[song]):
+            block = _next_block(queues[song], chosen[song])
+            if not block or used >= budget:
                 continue
-            chosen[song].append(left[0])
-            order.append((song, left[0]))
-            used += len(left[0])
+            chosen[song].extend(block)
+            order.extend((song, s) for s in block)
+            used += sum(len(s) for s in block)
             added = True
-        if not added or used >= budget:
+        if not added:
             break
-    for song in singers:
-        if hooks[song] in chosen[song]:
-            continue
-        last = max(i for i, (who, _s) in enumerate(order) if who == song)
-        order[last] = (song, hooks[song])
     return order, hooks
 
 
@@ -328,10 +349,12 @@ class _Backings:
         self.uses = dict.fromkeys(players, 0)
         self.last = None
 
-    def freshest(self, singers=()):
-        others = [song for song in self.players if song not in singers]
-        pool = others or list(self.players)
-        return min(
+    def free(self, singers):
+        return [song for song in self.players if song not in singers]
+
+    def pick(self, singers):
+        pool = self.free(singers) or list(self.players)
+        song = min(
             pool,
             key=lambda s: (
                 self.uses[s],
@@ -339,9 +362,6 @@ class _Backings:
                 pool.index(s),
             ),
         )
-
-    def pick(self, singers=(), song=None):
-        song = self.freshest(singers) if song is None else song
         self.uses[song] += 1
         self.last = song
         return song
@@ -364,12 +384,48 @@ class _Backings:
         self.cursor[song] = at
         return tuple(found)
 
+    def lead_in(self, song, first, length):
+        played = set(_played(self.materials[song]))
+        before = tuple(range(first - length, first))
+        if first >= length and all(i in played for i in before):
+            return before
+        return None
+
     def ending(self, song, after, length):
         played = _played(self.materials[song])
         later = [i for i in played if i > after]
         if len(later) >= length:
             return tuple(later[:length])
         return tuple(played[(i - length) % len(played)] for i in range(length))
+
+
+def _continues(before, turn):
+    return (
+        len(before.voices) == 1
+        and turn.voices
+        and before.voices[0][0] == turn.voices[0][0]
+        and before.voices[0][1] + before.length == turn.voices[0][1]
+    )
+
+
+def _spans(turns, backings):
+    spans = []
+    for turn in turns:
+        singers = {song for song, _phrase in turn.voices}
+        if spans:
+            span = spans[-1]
+            together = span["singers"] | singers
+            grows = (
+                len(span["turns"]) < SPAN_TURNS
+                and not _continues(span["turns"][-1], turn)
+                and backings.free(together)
+            )
+            if grows:
+                span["turns"].append(turn)
+                span["singers"] = together
+                continue
+        spans.append({"turns": [turn], "singers": singers})
+    return spans
 
 
 def _hook_level(materials, hooks, song):
@@ -385,42 +441,41 @@ def arrange(materials, budget=None):
         longest = max(max(len(m.sung), len(m.played)) for m in materials)
         budget = max(TURN_PHRASES, longest - INTRO_PHRASES - OUTRO_PHRASES)
     order, hooks = _chosen_sections(materials, singers, budget)
-    backings = _Backings(materials, players)
-    first = backings.pick({order[0][0]})
-    turns = [
-        Turn((), INTRO_PHRASES, first, backings.phrases(first, INTRO_PHRASES))
-    ]
-    for number, (song, section) in enumerate(order):
-        backing = backings.pick({song}) if number else first
-        loud = section == hooks[song]
-        turns.append(
-            Turn(
-                ((song, section[0]),),
-                len(section),
-                backing,
-                backings.phrases(backing, len(section), loud),
-            )
-        )
+    sung = [Turn(((song, s[0]),), len(s), -1, ()) for song, s in order]
     if len(singers) > 1:
-        backing = backings.freshest()
-        voices = [s for s in singers if s != backing]
-        if len(voices) < 2:
-            voices = list(singers)
-        duet = sorted(voices, key=lambda s: -_hook_level(materials, hooks, s))[
-            :2
-        ]
-        if backing in duet:
-            backing = backings.freshest(set(duet))
-        backings.pick(song=backing)
-        length = min(len(hooks[s]) for s in duet)
-        turns.append(
-            Turn(
-                tuple((s, hooks[s][0]) for s in duet),
-                length,
-                backing,
-                backings.phrases(backing, length, loud=True),
-            )
+        last = order[-1][0]
+        partner = max(
+            (s for s in singers if s != last),
+            key=lambda s: _hook_level(materials, hooks, s),
         )
+        duet = (last, partner)
+        length = min(len(hooks[s]) for s in duet)
+        sung.append(Turn(tuple((s, hooks[s][0]) for s in duet), length, -1, ()))
+    hook_starts = {(song, hooks[song][0]) for song in singers}
+    backings = _Backings(materials, players)
+    turns, previous = [], None
+    for span in _spans(sung, backings):
+        backing = backings.pick(span["singers"])
+        length = sum(turn.length for turn in span["turns"])
+        loud = backing != previous and any(
+            voice in hook_starts
+            for turn in span["turns"]
+            for voice in turn.voices
+        )
+        phrases = backings.phrases(backing, length, loud)
+        if not turns:
+            intro = backings.lead_in(backing, phrases[0], INTRO_PHRASES)
+            if intro is None:
+                backings.cursor[backing] = 0
+                intro = backings.phrases(backing, INTRO_PHRASES)
+                phrases = backings.phrases(backing, length, loud)
+            turns.append(Turn((), INTRO_PHRASES, backing, intro))
+        for turn in span["turns"]:
+            turns.append(
+                Turn(turn.voices, turn.length, backing, phrases[: turn.length])
+            )
+            phrases = phrases[turn.length :]
+        previous = backing
     last = turns[-1]
     outro = backings.ending(
         last.backing, last.backing_phrases[-1], OUTRO_PHRASES
@@ -433,7 +488,7 @@ def _fade(length, rising):
         return np.ones(0, dtype=np.float32)
     curve = np.sin(0.5 * np.pi * (np.arange(length) + 0.5) / length)
     curve = curve if rising else curve[::-1]
-    return curve.astype(np.float32)[:, None]
+    return curve.astype(np.float32)
 
 
 def _take(audio, first, length):
@@ -442,6 +497,16 @@ def _take(audio, first, length):
     if high > low:
         out[low - first : high - first] = audio[low:high]
     return out
+
+
+def _bands(audio, sample_rate):
+    from scipy.signal import butter, sosfiltfilt
+
+    if len(audio) < 64:
+        return audio, np.zeros_like(audio)
+    sos = butter(4, BASS_SWAP_HZ, btype="low", fs=sample_rate, output="sos")
+    low = sosfiltfilt(sos, audio, axis=0).astype(np.float32)
+    return low, audio - low
 
 
 def _backing_runs(turns, phrase):
@@ -461,43 +526,138 @@ def _backing_runs(turns, phrase):
     return runs
 
 
-def render(turns, vocals, musics, origins, phrase, beat, sample_rate):
-    channels = max(audio.shape[1] for audio in (*vocals, *musics))
-    total = phrase * sum(turn.length for turn in turns)
+def _blend(length, lead, tail, swap, has_lead, has_tail):
+    low = np.ones(length, dtype=np.float32)
+    high = np.ones(length, dtype=np.float32)
+    half = swap // 2
+    if has_lead:
+        high[:lead] = _fade(lead, True)
+        low[: lead - half] = 0.0
+        low[lead - half : lead - half + swap] = _fade(swap, True)
+    if has_tail:
+        high[length - tail :] *= _fade(tail, False)
+        end = length - tail
+        low[end - half : end - half + swap] *= _fade(swap, False)
+        low[end - half + swap :] = 0.0
+    return low[:, None], high[:, None]
+
+
+def _music(turns, musics, origins, phrase, bar, beat, sample_rate, total):
+    channels = musics[0].shape[1]
     out = np.zeros((total, channels), dtype=np.float32)
-    swap = max(1, int(round(SWAP_FADE_BEATS * beat)))
+    swap = max(2, int(round(BASS_SWAP_BEATS * beat)))
     runs = _backing_runs(turns, phrase)
     for number, (song, index, count, at) in enumerate(runs):
-        music = musics[song]
-        length = count * phrase
-        tail = swap if number + 1 < len(runs) else 0
-        piece = _take(music, origins[song] + index * phrase, length + tail)
-        if number:
-            piece[:swap] *= _fade(swap, True)
-        if tail:
-            piece[-tail:] *= _fade(tail, False)
-        end = min(total, at + len(piece))
-        out[at:end] += piece[: end - at]
-    outro = turns[-1].length * phrase
-    out[total - outro :] *= np.linspace(1.0, 0.0, outro, dtype=np.float32)[
-        :, None
-    ]
-    pickup = int(round(PICKUP_BEATS * beat))
-    at = 0
+        has_lead, has_tail = number > 0, number + 1 < len(runs)
+        lead = bar if has_lead else 0
+        tail = bar if has_tail else 0
+        length = lead + count * phrase + tail
+        first = origins[song] + index * phrase - lead
+        piece = _take(musics[song], first, length)
+        low, high = _bands(piece, sample_rate)
+        low_gain, high_gain = _blend(
+            length, lead, tail, swap, has_lead, has_tail
+        )
+        start = at - lead
+        end = min(total, start + length)
+        out[start:end] += (low * low_gain + high * high_gain)[: end - start]
+    return out
+
+
+def _vocal_runs(turns, phrase):
+    runs, at = [], 0
     for turn in turns:
         gain = 10.0 ** (VOCAL_LIFT_DB / 20.0)
         if len(turn.voices) > 1:
             gain *= 10.0 ** (-DUET_DROP_DB / 20.0)
         for song, index in turn.voices:
-            lead = min(pickup, at)
-            length = turn.length * phrase
-            first = origins[song] + index * phrase - lead
-            piece = _take(vocals[song], first, lead + length)
-            piece[:lead] *= _fade(lead, True)
-            release = min(length, int(VOCAL_RELEASE_S * sample_rate))
-            piece[len(piece) - release :] *= _fade(release, False)
-            out[at - lead : at + length] += gain * piece
+            match = next(
+                (
+                    run
+                    for run in runs
+                    if run[0] == song
+                    and run[1] + run[2] == index
+                    and run[3] + run[2] * phrase == at
+                    and run[4] == gain
+                ),
+                None,
+            )
+            if match is not None:
+                match[2] += turn.length
+            else:
+                runs.append([song, index, turn.length, at, gain])
         at += turn.length * phrase
+    return runs
+
+
+def _quiet_spot(audio, low, high):
+    low, high = max(0, low), min(len(audio), high)
+    if high - low < 2 * QUIET_FRAME:
+        return max(low, min(high, (low + high) // 2))
+    mono = np.abs(_mono(audio[low:high]))
+    count = mono.size // QUIET_FRAME
+    frames = mono[: count * QUIET_FRAME].reshape(count, QUIET_FRAME)
+    quietest = int(np.argmin(frames.mean(axis=1)))
+    return low + quietest * QUIET_FRAME + QUIET_FRAME // 2
+
+
+def _echo(piece, beat, sample_rate):
+    from scipy.signal import butter, sosfilt
+
+    sos = butter(2, ECHO_TONE_HZ, btype="low", fs=sample_rate, output="sos")
+    dull = sosfilt(sos, piece, axis=0).astype(np.float32)
+    out = np.zeros(
+        (len(piece) + ECHO_REPEATS * beat, piece.shape[1]), np.float32
+    )
+    for repeat in range(1, ECHO_REPEATS + 1):
+        at = repeat * beat
+        out[at : at + len(piece)] += dull * ECHO_FEEDBACK**repeat
+    return out
+
+
+def _vocals(turns, vocals, origins, phrase, beat, sample_rate, total):
+    channels = vocals[0].shape[1]
+    out = np.zeros((total, channels), dtype=np.float32)
+    beat = int(round(beat))
+    fade = max(1, int(VOCAL_EDGE_S * sample_rate))
+    music_end = total - turns[-1].length * phrase
+    for song, index, count, at, gain in _vocal_runs(turns, phrase):
+        audio = vocals[song]
+        source = origins[song] + index * phrase
+        length = count * phrase
+        begin = _quiet_spot(audio, source - beat, source + 1)
+        end = _quiet_spot(audio, source + length - beat, source + length + beat)
+        end = min(end, source + (music_end - at))
+        if end - begin <= 2 * fade:
+            continue
+        piece = _take(audio, begin, end - begin) * gain
+        piece[:fade] *= _fade(fade, True)[:, None]
+        piece[-fade:] *= _fade(fade, False)[:, None]
+        last = piece[-min(len(piece), beat) :]
+        tail = _echo(last * _fade(len(last), False)[:, None], beat, sample_rate)
+        start = at + begin - source
+        for part, place in (
+            (piece, start),
+            (tail, start + len(piece) - len(last)),
+        ):
+            low, high = max(0, place), min(total, place + len(part))
+            if high > low:
+                out[low:high] += part[low - place : high - place]
+    return out
+
+
+def render(turns, vocals, musics, origins, phrase, beat, sample_rate):
+    channels = max(audio.shape[1] for audio in (*vocals, *musics))
+    vocals = [_channels(v, channels) for v in vocals]
+    musics = [_channels(m, channels) for m in musics]
+    total = phrase * sum(turn.length for turn in turns)
+    bar = int(round(beat * BAR_BEATS))
+    out = _music(turns, musics, origins, phrase, bar, beat, sample_rate, total)
+    outro = turns[-1].length * phrase
+    out[total - outro :] *= np.linspace(1.0, 0.0, outro, dtype=np.float32)[
+        :, None
+    ]
+    out += _vocals(turns, vocals, origins, phrase, beat, sample_rate, total)
     peak = float(np.max(np.abs(out))) if out.size else 0.0
     if peak > PEAK_LIMIT:
         out *= PEAK_LIMIT / peak
