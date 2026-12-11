@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Audio clips suggest a balanced BPM, plus semitone-faster and semitone-slower options.
-- Make a Mashup sings a clip's vocal over the best-matching song.
+- Make a Mashup weaves the selected songs' vocals and music together.
 - A studio LED peak meter holds peaks and latches clipping.
 - Track list right-click offers clip actions and track note actions.
 
@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Remix new tunes use the MIDI Generator's hook and answer melodies.
 - The transport clock reads like an LCD with steady-width digits.
 - Mastering healing repairs clicks, warble, hiss, harshness, phasiness and deeper spectral holes.
+- Glitch and scratch versions vary their effects and target song transitions.
 
 ### Fixed
 
