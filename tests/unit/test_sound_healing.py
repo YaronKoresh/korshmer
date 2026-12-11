@@ -119,6 +119,14 @@ def test_a_hollow_scoop_in_the_spectrum_is_filled():
     assert _scoop_db(untouched[0]) == pytest.approx(_scoop_db(pink), abs=0.3)
 
 
+def test_a_deep_scoop_in_the_spectrum_is_mostly_filled():
+    pink = _pink()
+    scooped = pink - 0.9 * _band(pink, 400, 800)
+    healed = sound_healing.fill_dips(np.stack([scooped, scooped]), RATE)
+    assert _scoop_db(scooped) - _scoop_db(pink) > 15.0
+    assert _scoop_db(healed[0]) - _scoop_db(pink) < 9.0
+
+
 def test_a_phasey_band_is_pulled_back_toward_the_middle():
     noise = np.random.default_rng(1).normal(0, 1, 10 * RATE)
     mid = 0.1 * _pink()

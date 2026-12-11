@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Remix new tunes use the MIDI Generator's hook and answer melodies.
 - The transport clock reads like an LCD with steady-width digits.
-- Mastering healing also repairs clicks, separation warble, hiss, harshness and phasiness.
+- Mastering healing repairs clicks, warble, hiss, harshness, phasiness and deeper spectral holes.
 
 ### Fixed
 

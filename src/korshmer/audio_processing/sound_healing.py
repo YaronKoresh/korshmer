@@ -15,9 +15,9 @@ HOP = 512
 BLOCK_FRAMES = 2048
 NEIGHBOUR_FRAMES = 3
 CONTEXT_FRAMES = 10
-HOLE_DEPTH_DB = 5.0
-FILL_BELOW_DB = 1.5
-MAX_FILL_DB = 12.0
+HOLE_DEPTH_DB = 4.0
+FILL_BELOW_DB = 0.5
+MAX_FILL_DB = 24.0
 ACTIVE_RANGE_DB = 60.0
 STEADY_FRAME_DB = 3.0
 SILENT_LEVEL = 1e-7
@@ -28,7 +28,8 @@ DIP_HIGH_HZ = 10000.0
 DIP_FINE_OCTAVES = 1.0 / 6.0
 DIP_WIDE_OCTAVES = 3.0
 DIP_IGNORE_DB = 0.5
-MAX_DIP_FILL_DB = 6.0
+MAX_DIP_FILL_DB = 12.0
+DIP_ROUNDS = 4
 DIP_TAPS = 4097
 SPECTRUM_SEGMENT = 8192
 GRID_POINTS_PER_OCTAVE = 48
@@ -114,10 +115,15 @@ def dip_fill_db(mono, sr):
     segment = min(SPECTRUM_SEGMENT, len(mono))
     freqs, power = signal.welch(mono, fs=sr, nperseg=segment)
     level_db = 10.0 * np.log10(np.maximum(power, POWER_FLOOR))
-    fine = _octave_smooth(level_db, freqs, DIP_FINE_OCTAVES)
-    wide = _octave_smooth(level_db, freqs, DIP_WIDE_OCTAVES)
-    fill = np.clip(wide - fine - DIP_IGNORE_DB, 0.0, MAX_DIP_FILL_DB)
-    fill[(freqs < DIP_LOW_HZ) | (freqs > DIP_HIGH_HZ)] = 0.0
+    outside = (freqs < DIP_LOW_HZ) | (freqs > DIP_HIGH_HZ)
+    fill = np.zeros_like(level_db)
+    for _round in range(DIP_ROUNDS):
+        filled = level_db + fill
+        fine = _octave_smooth(filled, freqs, DIP_FINE_OCTAVES)
+        wide = _octave_smooth(filled, freqs, DIP_WIDE_OCTAVES)
+        more = np.clip(wide - fine - DIP_IGNORE_DB, 0.0, None)
+        more[outside] = 0.0
+        fill = np.minimum(fill + more, MAX_DIP_FILL_DB)
     fill = _octave_smooth(fill, freqs, DIP_FINE_OCTAVES)
     return freqs, fill
 
