@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Make a Mashup sings a clip's vocal over the best-matching song.
+
 ### Changed
 
 - Remix new tunes use the MIDI Generator's hook and answer melodies.
