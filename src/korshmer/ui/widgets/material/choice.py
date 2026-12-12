@@ -8,29 +8,44 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from korshmer.ui.styling import (
+    ACCENT,
+    ACCENT_HOVER,
+    ACCENT_SOFT,
+    HAIRLINE_STRONG,
+    SURFACE_CONTROL,
+    SURFACE_HOVER,
+    TEXT_FAINT,
+    TEXT_SOFT,
+    TEXT_STRONG,
+)
 from korshmer.ui.widgets.material.adaptive import FlowLayout
 from korshmer.ui.widgets.material.card import MaterialCard
 
-CHOICE_STYLE = """
-    QPushButton {
-        background-color: white;
-        color: #3C4043;
-        border: 1px solid #DADCE0;
-        border-radius: 13px;
+CHOICE_STYLE = f"""
+    QPushButton {{
+        background-color: {SURFACE_CONTROL};
+        color: {TEXT_SOFT};
+        border: 1px solid {HAIRLINE_STRONG};
+        border-radius: 4px;
         padding: 4px 12px;
         font-size: 12px;
-    }
-    QPushButton:hover { background-color: #F1F3F4; }
-    QPushButton:checked {
-        background-color: #E8F0FE;
-        color: #1A73E8;
-        border: 1px solid #1A73E8;
+    }}
+    QPushButton:hover {{
+        background-color: {SURFACE_HOVER};
+        color: {TEXT_STRONG};
+    }}
+    QPushButton:checked {{
+        background-color: {ACCENT_SOFT};
+        color: {ACCENT_HOVER};
+        border: 1px solid {ACCENT};
         font-weight: bold;
-    }
+    }}
 """
-HINT_STYLE = "color: #5F6368; font-size: 11px;"
+HINT_STYLE = f"color: {TEXT_SOFT}; font-size: 11px;"
 SECTION_TITLE_STYLE = (
-    "color: #5F6368; font-size: 11px; font-weight: bold; letter-spacing: 1px;"
+    f"color: {TEXT_FAINT}; font-size: 10px; font-weight: bold; "
+    "letter-spacing: 1px;"
 )
 CHOICE_HEIGHT = 26
 CHOICE_FONT_PX = 12

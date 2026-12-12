@@ -1,5 +1,4 @@
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,6 +20,13 @@ from korshmer.services.preset_service import (
     DEFAULT_SEPARATION,
     DEFAULT_SKIP_NON_MUSIC,
     DEFAULT_WAV32,
+)
+from korshmer.ui.styling import (
+    HAIRLINE_STRONG,
+    LCD_BACKGROUND,
+    LCD_TEXT,
+    MAT_PRIMARY,
+    ui_font,
 )
 from korshmer.ui.theming.color_utils import (
     BEAT_INDICATOR_OFF,
@@ -88,17 +94,17 @@ SEPARATION_HINTS = {
 }
 SCALE_BOX_LETTERS = 12
 LABEL_SLACK = 8
-TEMPO_BOX_STYLE = """
-    QDoubleSpinBox#tempoBox {
+TEMPO_BOX_STYLE = f"""
+    QDoubleSpinBox#tempoBox {{
         font-size: 24px;
         font-weight: bold;
-        color: #202124;
-        background-color: white;
-        border: 1px solid #DADCE0;
+        color: {LCD_TEXT};
+        background-color: {LCD_BACKGROUND};
+        border: 1px solid {HAIRLINE_STRONG};
         border-radius: 6px;
         padding: 2px 8px;
-    }
-    QDoubleSpinBox#tempoBox:focus { border: 1px solid #1A73E8; }
+    }}
+    QDoubleSpinBox#tempoBox:focus {{ border: 1px solid {MAT_PRIMARY}; }}
 """
 
 
@@ -349,7 +355,7 @@ class MainPagesMixin:
 
             btn.setFixedHeight(50)
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            btn.setFont(QFont("Tahoma", 11, QFont.Bold))
+            btn.setFont(ui_font(10, bold=True))
 
         g.addWidget(self.btn_drums, 0, 0)
         g.addWidget(self.btn_bass, 0, 1)

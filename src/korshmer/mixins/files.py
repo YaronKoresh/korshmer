@@ -251,7 +251,7 @@ class FilesMixin:
             lay.setContentsMargins(4, 4, 4, 4)
             btn = QPushButton("📁 .. (Back to main output folder)")
             btn.setMinimumHeight(35)
-            btn.setStyleSheet("text-align: right;")
+            btn.setStyleSheet("text-align: left; padding: 0px 10px;")
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(
                 lambda: [

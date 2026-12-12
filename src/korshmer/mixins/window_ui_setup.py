@@ -45,6 +45,7 @@ TEXT_INPUTS = (
     QAbstractSpinBox,
     QKeySequenceEdit,
 )
+NUMBER_KEYS = frozenset("0123456789.,+-")
 KEY_NAVIGATED_WIDGETS = (QAbstractItemView, QComboBox, QAbstractSlider)
 NAVIGATION_KEYS = frozenset(
     (
@@ -255,8 +256,25 @@ class MainWindowUiSetupMixin:
         plain = not event.modifiers() & ~(Qt.ShiftModifier | Qt.KeypadModifier)
         text = event.text()
         if plain and text.strip() and text.isprintable():
-            return isinstance(widget, (QAbstractItemView, QComboBox))
+            return isinstance(widget, QAbstractItemView)
         return False
+
+    def shortcut_beats_number_box(self, widget, event):
+        pressed = QKeySequence(event.keyCombination()).toString()
+        if pressed not in self._bindings_by_keys:
+            return False
+        if not isinstance(widget, QAbstractSpinBox):
+            widget = widget.parentWidget()
+        if not isinstance(widget, QAbstractSpinBox):
+            return False
+        return not self._types_into_number(event)
+
+    @staticmethod
+    def _types_into_number(event):
+        if event.modifiers() & ~(Qt.ShiftModifier | Qt.KeypadModifier):
+            return True
+        text = event.text()
+        return not text or not text.isprintable() or text in NUMBER_KEYS
 
     def shortcut_help_lines(self):
         lines = []

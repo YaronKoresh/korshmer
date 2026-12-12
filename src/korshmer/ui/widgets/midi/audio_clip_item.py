@@ -5,12 +5,18 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QBrush,
     QColor,
-    QFont,
     QFontMetrics,
     QPen,
     QPolygonF,
 )
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem
+
+from korshmer.ui.styling import (
+    HAIRLINE_STRONG,
+    SURFACE_PANEL,
+    TEXT_FAINT,
+    ui_font,
+)
 
 CLIP_LANE_HEIGHT = 64
 CLIP_LANE_PADDING = 4
@@ -22,7 +28,7 @@ CLIP_CORNER_RADIUS = 6
 
 @lru_cache(maxsize=1)
 def caption_font():
-    return QFont("Tahoma", 8, QFont.Bold)
+    return ui_font(8, bold=True)
 
 
 class AudioClipItem(QGraphicsRectItem):
@@ -318,9 +324,9 @@ class ClipLaneBackgroundItem(QGraphicsRectItem):
     def paint(self, painter, _option, _widget=None):
         rect = self.rect()
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(QColor(238, 241, 245, 236)))
+        painter.setBrush(QBrush(QColor(SURFACE_PANEL)))
         painter.drawRect(rect)
-        painter.setPen(QPen(QColor(0, 0, 0, 90), 1))
+        painter.setPen(QPen(QColor(HAIRLINE_STRONG), 1))
         painter.drawLine(rect.bottomLeft(), rect.bottomRight())
         font = caption_font()
         caption = "AUDIO CLIPS"
@@ -336,7 +342,7 @@ class ClipLaneBackgroundItem(QGraphicsRectItem):
         painter.save()
         painter.translate(anchor_x, rect.top() + 13 / self.view_scale_y)
         painter.scale(1.0 / self.view_scale_x, 1.0 / self.view_scale_y)
-        painter.setPen(QColor(60, 64, 67, 200))
+        painter.setPen(QColor(TEXT_FAINT))
         painter.setFont(font)
         painter.drawText(0, 0, caption)
         painter.restore()

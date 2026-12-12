@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from korshmer.constants import GRID_RESOLUTIONS
 from korshmer.exceptions import InvalidFileError
 from korshmer.midi.tempo_map import even_tempo_copy
+from korshmer.ui.styling import EDITOR_CANVAS
 from korshmer.ui.utils.throttle import EventThrottle
 from korshmer.ui.viewmodels.editor_vm import (
     MIN_NOTE_DURATION,
@@ -23,7 +24,7 @@ from korshmer.ui.viewmodels.editor_vm import (
     clamp_velocity,
 )
 from korshmer.ui.viewmodels.piano_roll_vm import PianoRollViewModel
-from korshmer.ui.widgets.material import MAT_BG, MAT_ERROR, MAT_PRIMARY
+from korshmer.ui.widgets.material import MAT_ERROR, MAT_PRIMARY
 from korshmer.ui.widgets.midi.audio_clip_item import (
     CLIP_LANE_HEIGHT,
     CLIP_LANE_PADDING,
@@ -69,7 +70,7 @@ VELOCITY_WHEEL_GROUP_SECONDS = 0.8
 MIN_ZOOM = 0.01
 MIN_ZOOM_Y = 0.1
 HOME_PITCH = 66
-SILENT_ROWS_COLOR = QColor(0, 0, 0, 28)
+SILENT_ROWS_COLOR = QColor(0, 0, 0, 90)
 OUT_OF_RANGE_MESSAGE = (
     "{instrument} can only play {keys}. This note is outside that range, "
     "so it will be silent. Place it inside the white area."
@@ -346,7 +347,7 @@ class InteractivePianoRoll(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.AnchorUnderMouse)
         self.setViewportUpdateMode(QGraphicsView.MinimalViewportUpdate)
-        self.setBackgroundBrush(QColor(MAT_BG))
+        self.setBackgroundBrush(QColor(EDITOR_CANVAS))
         self.setFocusPolicy(Qt.StrongFocus)
 
         self.snap_enabled = True

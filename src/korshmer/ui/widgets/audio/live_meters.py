@@ -11,6 +11,13 @@ from korshmer.audio_processing.live_levels import (
     Levels,
     measure_levels,
 )
+from korshmer.ui.styling import (
+    LCD_BACKGROUND,
+    LCD_TEXT,
+    MONO_FONT_FAMILIES,
+    TEXT_FAINT,
+    css_font_families,
+)
 from korshmer.ui.widgets.audio.peak_meter import PeakMeter
 
 REFRESH_MS = 120
@@ -28,13 +35,14 @@ READOUTS = (
     ),
 )
 VALUE_STYLE = (
-    "font-family: 'Consolas', monospace; font-size: 11px; "
-    "font-weight: bold; color: #7CF2A4; background: #141619;"
+    f"font-family: {css_font_families(MONO_FONT_FAMILIES)}; "
+    f"font-size: 11px; font-weight: bold; color: {LCD_TEXT}; "
+    f"background: {LCD_BACKGROUND};"
 )
 READOUT_COLUMNS = 3
 READOUT_GAP = 12
 PAIR_GAP = 3
-NAME_STYLE = "font-size: 10px; color: #5F6368;"
+NAME_STYLE = f"font-size: 10px; color: {TEXT_FAINT};"
 
 
 def format_reading(name, value):

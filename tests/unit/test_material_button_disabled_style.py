@@ -29,8 +29,11 @@ def test_disabled_text_is_readable_on_disabled_background():
     assert _contrast(DISABLED_BG, DISABLED_TEXT) >= 4.5
 
 
-def test_disabled_background_is_not_near_black():
-    assert _contrast(DISABLED_BG, "#000000") >= 7.0
+@pytest.mark.parametrize("role", ROLES)
+def test_disabled_background_stands_apart_from_the_enabled_one(qtbot, role):
+    button = MaterialButton("Undo", role)
+    qtbot.addWidget(button)
+    assert button.bg_normal.lower() != DISABLED_BG.lower()
 
 
 @pytest.mark.parametrize("role", ROLES)

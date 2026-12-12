@@ -1,6 +1,12 @@
 import math
 
-from PySide6.QtGui import QColor, QGradient, QLinearGradient, QRadialGradient
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QGradient,
+    QLinearGradient,
+    QRadialGradient,
+)
 
 
 def argb(rgba_hex):
@@ -16,46 +22,102 @@ def argb(rgba_hex):
     return argb_hex
 
 
-MAT_TEXT = argb("#111111BB")
-MAT_BG = argb("#FFFFFFBB")
-MAT_HOVER = "#DDD"
-MAT_PRIMARY = "#1A73E8"
-MAT_SUCCESS = "#34A853"
-MAT_WARNING = "#FBBC04"
-MAT_ERROR = "#EA4335"
-MAT_BORDER = "#222"
+SURFACE_DEEP = "#121418"
+SURFACE_BASE = "#181B20"
+SURFACE_PANEL = "#1F2329"
+SURFACE_RAISED = "#272C33"
+SURFACE_CONTROL = "#2F353D"
+SURFACE_HOVER = "#3A414B"
+SURFACE_FIELD = "#101216"
+HAIRLINE = "#2C3138"
+HAIRLINE_STRONG = "#3C434D"
+TEXT_STRONG = "#E8EBEF"
+TEXT_SOFT = "#A3ABB6"
+TEXT_FAINT = "#7C8490"
+ACCENT = "#FF9A3D"
+ACCENT_HOVER = "#FFB066"
+ACCENT_PRESSED = "#E5822A"
+ACCENT_INK = "#1B1206"
+ACCENT_SOFT = "#4A3420"
+SELECTION = "#3D5A80"
+EDITOR_CANVAS = "#1A1D22"
+UI_FONT_FAMILIES = (
+    "Segoe UI Variable Text",
+    "Segoe UI",
+    "Inter",
+    "SF Pro Text",
+    "Helvetica Neue",
+    "Noto Sans",
+    "Ubuntu",
+    "Cantarell",
+    "DejaVu Sans",
+)
+UI_FONT_POINT_SIZE = 9
+MONO_FONT_FAMILIES = (
+    "Cascadia Mono",
+    "JetBrains Mono",
+    "SF Mono",
+    "Menlo",
+    "Consolas",
+    "DejaVu Sans Mono",
+)
+
+MAT_TEXT = TEXT_STRONG
+MAT_BG = SURFACE_PANEL
+MAT_HOVER = SURFACE_HOVER
+MAT_PRIMARY = ACCENT
+MAT_SUCCESS = "#3CCB7F"
+MAT_WARNING = "#F2C14E"
+MAT_ERROR = "#F0545C"
+MAT_BORDER = HAIRLINE
 
 
-WINDOW_FILL = QColor(250, 251, 253, 245)
-WINDOW_EDGE = QColor("#3C4A5E")
+WINDOW_FILL = QColor(SURFACE_BASE)
+WINDOW_EDGE = QColor("#050608")
 WINDOW_EDGE_WIDTH = 1
-WINDOW_RADIUS = 4
+WINDOW_RADIUS = 6
 
-BPM_SPINBOX_NORMAL = """
-    QSpinBox {
-        background-color: #1a1a1a;
-        color: #00FFFF;
+LCD_BACKGROUND = "#0B0D10"
+LCD_TEXT = "#7CF2A4"
+
+BPM_SPINBOX_NORMAL = f"""
+    QSpinBox {{
+        background-color: {SURFACE_FIELD};
+        color: {LCD_TEXT};
         padding: 5px;
         border-radius: 4px;
-        border: 1px solid #333;
+        border: 1px solid {HAIRLINE_STRONG};
         font-size: 14px;
         font-weight: bold;
-    }
-    QSpinBox:hover { border-color: #00FFFF; }
+    }}
+    QSpinBox:hover {{ border-color: {ACCENT}; }}
 """
 
-BPM_SPINBOX_HIGHLIGHTED = """
-    QSpinBox {
-        background-color: #505050;
-        color: #00FFFF;
+BPM_SPINBOX_HIGHLIGHTED = f"""
+    QSpinBox {{
+        background-color: {ACCENT_SOFT};
+        color: {LCD_TEXT};
         padding: 5px;
         border-radius: 4px;
-        border: 2px solid #00FFFF;
+        border: 2px solid {ACCENT};
         font-size: 14px;
         font-weight: bold;
-    }
-    QSpinBox:hover { border-color: #7c4dff; }
+    }}
+    QSpinBox:hover {{ border-color: {ACCENT_HOVER}; }}
 """
+
+
+def ui_font(point_size=UI_FONT_POINT_SIZE, bold=False, mono=False):
+    font = QFont()
+    font.setFamilies(list(MONO_FONT_FAMILIES if mono else UI_FONT_FAMILIES))
+    font.setStyleHint(QFont.Monospace if mono else QFont.SansSerif)
+    font.setPointSizeF(point_size)
+    font.setBold(bold)
+    return font
+
+
+def css_font_families(families=UI_FONT_FAMILIES):
+    return ", ".join(f"'{name}'" for name in families) + ", sans-serif"
 
 
 def gradient(*stops, deg=-1):

@@ -8,43 +8,55 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from korshmer.ui.styling import (
+    ACCENT_INK,
+    HAIRLINE_STRONG,
+    MAT_SUCCESS,
+    SURFACE_CONTROL,
+    SURFACE_HOVER,
+    SURFACE_RAISED,
+    TEXT_FAINT,
+    TEXT_SOFT,
+    TEXT_STRONG,
+)
+
 from ..theming.color_utils import MAT_PRIMARY
 
 PANEL_WIDTH = 520
 PANEL_MARGIN = 24
 HIGHLIGHT_PAD = 6
 CHECK_MS = 250
-DIM = QColor(32, 33, 36, 120)
-INK = "#202124"
-SOFT_INK = "#5F6368"
-HAIRLINE = "#DADCE0"
-DONE_GREEN = "#188038"
+DIM = QColor(5, 6, 8, 150)
+INK = TEXT_STRONG
+SOFT_INK = TEXT_SOFT
+HAIRLINE = HAIRLINE_STRONG
+DONE_GREEN = MAT_SUCCESS
 PANEL_STYLE = f"""
     QWidget#tutorialPanel {{
-        background-color: white;
+        background-color: {SURFACE_RAISED};
         border: 1px solid {HAIRLINE};
         border-radius: 10px;
     }}
     QLabel {{ background: transparent; border: none; color: {INK}; }}
     QPushButton {{
-        background-color: white;
-        color: {MAT_PRIMARY};
+        background-color: {SURFACE_CONTROL};
+        color: {INK};
         border: 1px solid {HAIRLINE};
         border-radius: 6px;
         padding: 7px 16px;
         min-width: 72px;
         font-size: 12px;
     }}
-    QPushButton:hover {{ background-color: #F1F3F4; }}
+    QPushButton:hover {{ background-color: {SURFACE_HOVER}; }}
     QPushButton#tutorialNext {{
         background-color: {MAT_PRIMARY};
-        color: white;
+        color: {ACCENT_INK};
         border: 1px solid {MAT_PRIMARY};
     }}
     QPushButton#tutorialNext:disabled {{
-        background-color: #E8EAED;
-        color: #9AA0A6;
-        border: 1px solid #E8EAED;
+        background-color: {SURFACE_CONTROL};
+        color: {TEXT_FAINT};
+        border: 1px solid {HAIRLINE};
     }}
 """
 TASK_WAITING = "Your turn: {task}"

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from korshmer.constants import HELP_TEXTS
+from korshmer.ui.styling import SELECTION, SURFACE_RAISED, TEXT_SOFT
 from korshmer.ui.viewmodels.editor_vm import (
     MAX_CLIP_GAIN,
     MAX_TRACK_GAIN,
@@ -56,8 +57,8 @@ CLIP_HELP = HELP_TEXTS.get(
 
 def swatch_style(color):
     return (
-        f"QPushButton {{ background-color: {color}; border: 1px solid #333; "
-        f"border-radius: 8px; }}"
+        f"QPushButton {{ background-color: {color}; border: 1px solid #0B0C0E; "
+        f"border-radius: 8px; padding: 0px; }}"
     )
 
 
@@ -67,9 +68,9 @@ def clip_swatch_style(color):
 
 TRACK = "track"
 CLIP = "clip"
-SELECTED_BACKGROUND = "#D2E3FC"
-ACTIVE_BACKGROUND = "#E8F0FE"
-SELECTED_BORDER = "#9DB8F0"
+SELECTED_BACKGROUND = SELECTION
+ACTIVE_BACKGROUND = SURFACE_RAISED
+SELECTED_BORDER = "#5C7FAD"
 ADD_TO_SELECTION = (
     Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier
 )
@@ -120,6 +121,7 @@ def make_small_toggle(text, color, tooltip):
 def make_small_button(text, tooltip):
     button = QPushButton(text)
     button.setFixedSize(SMALL_BUTTON, SMALL_BUTTON)
+    button.setStyleSheet("padding: 0px;")
     button.setToolTip(tooltip)
     button.setCursor(Qt.PointingHandCursor)
     return button
@@ -130,7 +132,7 @@ SILENT_NOTES_NOTICE = (
     "({keys}) and stay silent"
 )
 SILENT_NOTICE_LINES = 3
-SILENT_NOTES_STYLE = "color: #C5221F; font-size: 11px; font-weight: bold;"
+SILENT_NOTES_STYLE = f"color: {MAT_ERROR}; font-size: 11px; font-weight: bold;"
 LEVEL_STEP = 5
 MIX_TOLERANCE = 1e-9
 PAN_STEPS = 100
@@ -509,7 +511,7 @@ class TrackPanel(QWidget):
 
         header = QHBoxLayout()
         title = QLabel("TRACKS")
-        title.setStyleSheet(f"color: {MAT_TEXT}; font-weight: bold;")
+        title.setObjectName("sectionLabel")
         header.addWidget(title)
         header.addWidget(HelpButton(LANE_HELP), alignment=Qt.AlignLeft)
         header.addStretch()
@@ -532,7 +534,7 @@ class TrackPanel(QWidget):
         self.scroll.setWidget(self.container)
 
         self.lbl_status = QLabel("")
-        self._status_style = f"color: {MAT_TEXT}; font-size: 11px;"
+        self._status_style = f"color: {TEXT_SOFT}; font-size: 11px;"
         self.lbl_status.setStyleSheet(self._status_style)
         self.lbl_status.setWordWrap(True)
 
@@ -632,9 +634,7 @@ class TrackPanel(QWidget):
             insert_at += 1
         if self.model.clips:
             header = QLabel("AUDIO CLIPS")
-            header.setStyleSheet(
-                f"color: {MAT_TEXT}; font-weight: bold; padding-top: 6px;"
-            )
+            header.setObjectName("sectionLabel")
             header.setToolTip(CLIP_HELP)
             self.rows_layout.insertWidget(insert_at, header)
             self._clip_rows.append(header)

@@ -32,8 +32,9 @@ class Application:
             else QApplication(sys.argv)
         )
 
-        font = QFont("Tahoma", 12)
-        app.setFont(font)
+        from korshmer.core.window_initializer import apply_studio_style
+
+        apply_studio_style(app)
 
         self._app = app
         return app

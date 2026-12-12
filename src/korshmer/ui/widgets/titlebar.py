@@ -3,8 +3,15 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenuBar, QPushButton
 
 from korshmer import __version__
 
-from ..styling import WINDOW_EDGE_WIDTH, WINDOW_RADIUS
-from ..theming.color_utils import MAT_BORDER, MAT_HOVER, MAT_TEXT
+from ..styling import (
+    MAT_ERROR,
+    MAT_TEXT,
+    SURFACE_CONTROL,
+    TEXT_FAINT,
+    TEXT_SOFT,
+    WINDOW_EDGE_WIDTH,
+    WINDOW_RADIUS,
+)
 
 FILE_MENU = (
     ("New Song", "new_project_action"),
@@ -37,10 +44,12 @@ HELP_MENU = (
 class KorshmerTitleBar(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("titleBar")
+        self.setProperty("framed", True)
         self.setFixedHeight(32)
 
         self.setMouseTracking(True)
-        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_StyledBackground, True)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 0, 0, 0)
@@ -48,34 +57,6 @@ class KorshmerTitleBar(QFrame):
 
         self.menu_bar = QMenuBar()
         self.menu_bar.installEventFilter(self)
-        self.menu_bar.setStyleSheet(
-            f"""
-            QMenuBar {{
-                background-color: transparent;
-                color: {MAT_TEXT};
-                border: none;
-            }}
-            QMenuBar::item {{
-                background-color: transparent;
-                padding: 4px 10px;
-            }}
-            QMenuBar::item:selected {{
-                background-color: {MAT_HOVER};
-            }}
-            QMenu {{
-                background-color: #f5f5f5;
-                color: #111111;
-                border: 1px solid {MAT_BORDER};
-            }}
-            QMenu::item {{
-                padding: 6px 20px;
-            }}
-            QMenu::item:selected {{
-                background-color: {MAT_HOVER};
-                color: #111111;
-            }}
-        """
-        )
 
         def run(name):
             def call():
@@ -104,43 +85,36 @@ class KorshmerTitleBar(QFrame):
 
         layout.addWidget(self.menu_bar)
 
-        self.lbl_title = QLabel(f"KORSHMER v{__version__}")
-        self.lbl_title.setStyleSheet(f"color: {MAT_TEXT};")
+        self.lbl_title = QLabel(f"KORSHMER  ·  v{__version__}")
+        self.lbl_title.setStyleSheet(
+            f"color: {TEXT_FAINT}; font-size: 11px; letter-spacing: 1px;"
+        )
         self.lbl_title.setAttribute(Qt.WA_TransparentForMouseEvents)
 
         layout.addWidget(self.lbl_title)
         layout.addStretch()
 
-        btn_style_base = """
-            QPushButton {
+        btn_style_base = f"""
+            QPushButton {{
                 background-color: transparent;
                 border: none;
-                color: #aaaaaa;
-                font-family: 'Segoe UI Symbol';
-                font-size: 14px;
+                color: {TEXT_SOFT};
+                font-size: 13px;
                 border-radius: 0px;
-            }
+                padding: 0px;
+            }}
         """
 
         style_min = (
             btn_style_base
-            + """
-            QPushButton:hover {
-                background-color: #505050;
-                color: #00FFFF;
-            }
+            + f"""
+            QPushButton:hover {{
+                background-color: {SURFACE_CONTROL};
+                color: {MAT_TEXT};
+            }}
         """
         )
-
-        style_max = (
-            btn_style_base
-            + """
-            QPushButton:hover {
-                background-color: #ffdb58;
-                color: #000000;
-            }
-        """
-        )
+        style_max = style_min
 
         corner = max(0, WINDOW_RADIUS - WINDOW_EDGE_WIDTH)
         style_close = (
@@ -150,13 +124,13 @@ class KorshmerTitleBar(QFrame):
                 border-top-right-radius: {corner}px;
             }}
             QPushButton:hover {{
-                background-color: #ff0040;
+                background-color: {MAT_ERROR};
                 color: white;
             }}
         """
         )
 
-        self.btn_min = QPushButton("－")
+        self.btn_min = QPushButton("—")
         self.btn_min.setFixedSize(46, 32)
         self.btn_min.setStyleSheet(style_min)
         self.btn_min.clicked.connect(parent.showMinimized)
@@ -190,10 +164,11 @@ class KorshmerTitleBar(QFrame):
         window = self.parent_window
         self.btn_max.setText("❐" if window.isMaximized() else "▢")
         framed = not (window.isMaximized() or window.isFullScreen())
-        if self.btn_close.property("framed") != framed:
-            self.btn_close.setProperty("framed", framed)
-            self.btn_close.style().unpolish(self.btn_close)
-            self.btn_close.style().polish(self.btn_close)
+        for widget in (self, self.btn_close):
+            if widget.property("framed") != framed:
+                widget.setProperty("framed", framed)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
 
     def eventFilter(self, obj, event):
         if obj == self.menu_bar:

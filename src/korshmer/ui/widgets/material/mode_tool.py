@@ -9,12 +9,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from korshmer.ui.styling import MAT_PRIMARY
 from korshmer.ui.widgets.material.button import HelpButton, MaterialButton
 from korshmer.ui.widgets.material.card import MaterialCard
 from korshmer.ui.widgets.material.choice import ChoiceBar
 
 HIGHLIGHT_MS = 1500
-HIGHLIGHT_STYLE = "color: #1A73E8; font-size: 15px;"
+HIGHLIGHT_STYLE = f"color: {MAT_PRIMARY}; font-size: 15px;"
 
 
 @dataclass

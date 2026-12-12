@@ -157,6 +157,16 @@ def calculate_waveform_features(
         return None, 0
 
 
+SPECTROGRAM_STOPS = (0.0, 0.35, 0.65, 0.85, 1.0)
+SPECTROGRAM_COLORS = (
+    (16, 18, 22),
+    (70, 30, 110),
+    (220, 80, 60),
+    (255, 154, 61),
+    (255, 236, 170),
+)
+
+
 def create_spectrogram_image(path: str) -> QImage:
     try:
         y, sr = sf.read(path, frames=8000000, always_2d=True, dtype="float32")
@@ -183,9 +193,10 @@ def create_spectrogram_image(path: str) -> QImage:
 
         h, w = S_norm.shape
         t = np.linspace(0, 1, 256)
-        lut_r = (255 + (26 - 255) * t).astype(np.uint8)
-        lut_g = (255 + (115 - 255) * t).astype(np.uint8)
-        lut_b = (255 + (232 - 255) * t).astype(np.uint8)
+        lut_r, lut_g, lut_b = (
+            np.interp(t, SPECTROGRAM_STOPS, channel).astype(np.uint8)
+            for channel in zip(*SPECTROGRAM_COLORS, strict=True)
+        )
         rgb = np.dstack((lut_r[S_norm], lut_g[S_norm], lut_b[S_norm])).tobytes()
 
         result = QImage(rgb, w, h, w * 3, QImage.Format.Format_RGB888).copy()

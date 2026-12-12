@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pretty_midi
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QFont, QGuiApplication, QPainter
+from PySide6.QtGui import QCursor, QGuiApplication, QPainter
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QWidget
 
 from korshmer import __version__
@@ -23,6 +23,7 @@ from korshmer.constants import (
 )
 from korshmer.core.audio_setup import init_audio_and_midi_processors
 from korshmer.core.window_initializer import (
+    apply_studio_style,
     drag_window_to,
     init_window_chrome,
     paint_window_frame,
@@ -88,6 +89,8 @@ initialize_logging()
 
 UNSAVED_SONG_FILE = "Unsaved song.kproj"
 LIVE_PRELOAD_DELAY_MS = 1500
+TAP_AGAIN_TEXT = "Tap tempo: keep tapping T to set the tempo"
+TAP_TEMPO_TEXT = "Tap tempo: {bpm:.2f} BPM"
 BACKGROUND_THREAD_NAMES = (
     "preview_thread",
     "live_thread",
@@ -512,11 +515,9 @@ class MainWindow(
                 logging.info("User declined auto-recovery")
 
     def _handle_play_pause(self):
-        if hasattr(self, "control_bar") and hasattr(self.control_bar, "player"):
-            if self.control_bar.player.is_playing:
-                self.control_bar.player.pause()
-            else:
-                self.control_bar.player.play()
+        control_bar = getattr(self, "control_bar", None)
+        if control_bar is not None:
+            control_bar.toggle_play()
 
     def _handle_undo(self):
         if self._editor_tab_active() and self.arranger.undo():
@@ -703,11 +704,12 @@ class MainWindow(
     def eventFilter(self, obj, event):
         kind = event.type()
         if kind == QEvent.ShortcutOverride:
-            if (
-                isinstance(obj, QWidget)
-                and obj.window() is self
-                and self.focus_widget_keeps_key(obj, event)
-            ):
+            if not isinstance(obj, QWidget) or obj.window() is not self:
+                return False
+            if self.shortcut_beats_number_box(obj, event):
+                event.ignore()
+                return True
+            if self.focus_widget_keeps_key(obj, event):
                 event.accept()
                 return True
             return False
@@ -1419,9 +1421,16 @@ class MainWindow(
 
     def on_tap_tempo(self):
         bpm = self.tap_tempo.tap(time.monotonic())
+        status = getattr(self, "enhanced_status_bar", None)
         if bpm is None:
+            if status is not None:
+                status.update_action(TAP_AGAIN_TEXT)
             return
         self.spin_bpm.setValue(bpm)
+        if status is not None:
+            status.update_action(
+                TAP_TEMPO_TEXT.format(bpm=self.spin_bpm.value())
+            )
 
     def _restart_beat_timer(self, bpm):
         self.beat_timer.setInterval(max(1, int(round(60000.0 / bpm))))
@@ -1502,8 +1511,7 @@ def main():
     register_exit_cleanup()
     load_plugins()
     app = QApplication.instance() or QApplication()
-    f = QFont("Tahoma", 12)
-    app.setFont(f)
+    apply_studio_style(app)
     window = MainWindow()
     window.restore_window_layout()
     window.show()

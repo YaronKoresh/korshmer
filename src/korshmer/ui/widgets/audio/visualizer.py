@@ -7,6 +7,8 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from korshmer.ui.viewmodels.visualizer_vm import VisualizerViewModel
 from korshmer.visualization.spectrum import calculate_waveform_features
 
+FLASH_MAX_ALPHA = 70
+
 
 class VisualizerDataWorker(QThread):
     analysis_finished = Signal(object, float)
@@ -141,8 +143,8 @@ class AudioVisualizer(QWidget):
             painter.setRenderHint(QPainter.Antialiasing)
             w, h = self.width(), self.height()
 
-            alpha = int(self.vm.flash_alpha() * 255)
-            painter.fillRect(self.rect(), QColor(50, 0, 100, alpha))
+            alpha = int(self.vm.flash_alpha() * FLASH_MAX_ALPHA)
+            painter.fillRect(self.rect(), QColor(255, 154, 61, alpha))
 
             bar_w = w / self.vm.bars_count
             gap = 1

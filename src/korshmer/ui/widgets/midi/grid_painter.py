@@ -1,8 +1,10 @@
 import math
 from functools import lru_cache
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPen
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QColor, QPen
+
+from korshmer.ui.styling import TEXT_FAINT, TEXT_SOFT, TEXT_STRONG, ui_font
 
 DEFAULT_BEATS_PER_BAR = 4
 EDGE_PAD_PX = 3.0
@@ -16,31 +18,31 @@ TIME_LABEL_STEPS = (5, 10, 30, 60, 300, 600, 1800, 3600)
 @lru_cache(maxsize=1)
 def _pens():
     return {
-        "bar": QPen(QColor(0, 0, 0, 120), 1),
-        "beat": QPen(QColor(0, 0, 0, 40), 1),
-        "grid": QPen(QColor(0, 0, 0, 18), 1),
-        "row": QPen(QColor(0, 0, 0, 60), 1),
-        "number": QPen(QColor(0, 0, 0, 200), 1),
-        "text": QPen(QColor(Qt.black), 1),
-        "faint": QPen(QColor(0, 0, 0, 100), 1),
+        "bar": QPen(QColor(255, 255, 255, 70), 1),
+        "beat": QPen(QColor(255, 255, 255, 26), 1),
+        "grid": QPen(QColor(255, 255, 255, 11), 1),
+        "row": QPen(QColor(0, 0, 0, 110), 1),
+        "number": QPen(QColor(TEXT_SOFT), 1),
+        "text": QPen(QColor(TEXT_STRONG), 1),
+        "faint": QPen(QColor(TEXT_FAINT), 1),
     }
 
 
 @lru_cache(maxsize=1)
 def _row_colors():
     return {
-        "root": QColor(0, 0, 255, 40),
-        "scale": QColor(255, 255, 255, 40),
-        "other": QColor(0, 0, 0, 40),
+        "root": QColor(255, 154, 61, 34),
+        "scale": QColor(255, 255, 255, 12),
+        "other": QColor(0, 0, 0, 70),
     }
 
 
 @lru_cache(maxsize=1)
 def _fonts():
     return {
-        "time": QFont("Monospace", 8, QFont.Bold),
-        "scale": QFont("Tahoma", 9, QFont.Bold),
-        "other": QFont("Tahoma", 8),
+        "time": ui_font(8, bold=True, mono=True),
+        "scale": ui_font(8, bold=True),
+        "other": ui_font(8),
     }
 
 

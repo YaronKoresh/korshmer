@@ -1,5 +1,5 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QGraphicsLineItem,
     QGraphicsRectItem,
@@ -18,6 +18,7 @@ from korshmer.midi_processing.score_notation import (
     ScoreNote,
     ScoreRenderer,
 )
+from korshmer.ui.styling import ui_font
 from korshmer.ui.viewmodels.score_notation_vm import ScoreNotationViewModel
 from korshmer.ui.widgets.material import MAT_BG, MAT_PRIMARY, MAT_TEXT
 
@@ -47,7 +48,7 @@ class ScoreNoteItem(QGraphicsRectItem):
         painter.drawEllipse(rect)
 
         if self.score_note.articulations:
-            painter.setFont(QFont("Tahoma", 10))
+            painter.setFont(ui_font(10))
             painter.setPen(QPen(Qt.white))
             y_offset = -12
             for articulation in self.score_note.articulations:
@@ -117,7 +118,7 @@ class ScoreNotationWidget(QGraphicsView):
 
         clef_text = QGraphicsTextItem("\U0001d11e")
         clef_text.setDefaultTextColor(QColor(MAT_TEXT))
-        clef_text.setFont(QFont("Tahoma", 60))
+        clef_text.setFont(ui_font(60))
         clef_text.setPos(10, 80)
         self.scene.addItem(clef_text)
 

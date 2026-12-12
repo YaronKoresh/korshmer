@@ -1,9 +1,10 @@
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QFont, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPen, QPolygonF
 
 from korshmer.constants import NOTE_NAMES
+from korshmer.ui.styling import ui_font
 from korshmer.ui.viewmodels.editor_vm import note_name_for_pitch
 
 MUTED_TRACK_ALPHA = 0.4
@@ -15,7 +16,7 @@ MIN_LABEL_ALPHA = 0.35
 
 @lru_cache(maxsize=1)
 def label_font():
-    return QFont("Tahoma", 8, QFont.Bold)
+    return ui_font(8, bold=True)
 
 
 @lru_cache(maxsize=1)

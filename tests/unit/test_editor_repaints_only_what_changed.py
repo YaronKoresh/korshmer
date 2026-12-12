@@ -7,11 +7,11 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from korshmer.midi.tempo_map import TempoMap
+from korshmer.ui import styling
 from korshmer.ui.widgets.arranger.timeline import ArrangerTimeline
 from korshmer.ui.widgets.midi import (
     audio_clip_item,
     grid_painter,
-    piano_roll_renderer,
 )
 from korshmer.ui.widgets.midi.piano_roll import (
     InteractivePianoRoll,
@@ -305,7 +305,7 @@ def test_repainting_the_grid_builds_no_new_fonts_or_colours(
     shown_roll, monkeypatch
 ):
     repaint(shown_roll, 1)
-    fonts = counted(monkeypatch, grid_painter, "QFont", QFont)
+    fonts = counted(monkeypatch, styling, "QFont", QFont)
     colours = counted(monkeypatch, grid_painter, "QColor", QColor)
 
     repaint(shown_roll)
@@ -316,7 +316,7 @@ def test_repainting_the_grid_builds_no_new_fonts_or_colours(
 
 def test_repainting_the_notes_builds_no_new_fonts(shown_roll, monkeypatch):
     repaint(shown_roll, 1)
-    fonts = counted(monkeypatch, piano_roll_renderer, "QFont", QFont)
+    fonts = counted(monkeypatch, styling, "QFont", QFont)
 
     repaint(shown_roll)
 
@@ -328,7 +328,7 @@ def test_repainting_audio_clips_builds_no_new_fonts(
 ):
     add_clip_with_waveform(shown_roll, tmp_path)
     repaint(shown_roll, 1)
-    fonts = counted(monkeypatch, audio_clip_item, "QFont", QFont)
+    fonts = counted(monkeypatch, styling, "QFont", QFont)
 
     repaint(shown_roll)
 

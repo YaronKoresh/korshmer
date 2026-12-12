@@ -36,6 +36,7 @@ from korshmer.midi.performance_recorder import (
     PerformanceRecorder,
     open_input_port,
 )
+from korshmer.ui.styling import HAIRLINE_STRONG, SURFACE_CONTROL, TEXT_FAINT
 from korshmer.ui.viewmodels.arranger_vm import ArrangerViewModel
 from korshmer.ui.viewmodels.editor_vm import (
     TempoNormalizeError,
@@ -516,7 +517,7 @@ class ArrangerTimeline(QWidget):
         self.lbl_placeholder.setWordWrap(True)
         self.lbl_placeholder.setAlignment(Qt.AlignCenter)
         self.lbl_placeholder.setStyleSheet(
-            f"font-size: 24px; color: {MAT_TEXT}; background: transparent;"
+            f"font-size: 18px; color: {TEXT_FAINT}; background: transparent;"
         )
         self.lbl_placeholder.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.piano_roll.installEventFilter(self)
@@ -570,19 +571,25 @@ class ArrangerTimeline(QWidget):
         self.btn_rec = QPushButton(RECORD_LABEL)
         self.btn_rec.setCheckable(True)
         self.btn_rec.setCursor(Qt.PointingHandCursor)
-        self.btn_rec.setFixedHeight(32)
+        self.btn_rec.setFixedHeight(30)
         self.btn_rec.setFixedWidth(80)
         self.btn_rec.setStyleSheet(
             f"""
             QPushButton {{
-                background-color: transparent;
-                border: 1px solid {MAT_ERROR}; border-radius: 16px; font-weight: bold;
-            }}
-            QPushButton:checked {{
-                background-color: {MAT_ERROR}; color: white;
+                background-color: {SURFACE_CONTROL};
+                color: {MAT_ERROR};
+                border: 1px solid {HAIRLINE_STRONG};
+                border-radius: 15px;
+                font-weight: bold;
             }}
             QPushButton:hover {{
-                background-color: rgba(255, 0, 64, 0.1);
+                background-color: rgba(240, 84, 92, 0.18);
+                border-color: {MAT_ERROR};
+            }}
+            QPushButton:checked {{
+                background-color: {MAT_ERROR};
+                border-color: {MAT_ERROR};
+                color: white;
             }}
         """
         )

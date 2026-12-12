@@ -9,12 +9,13 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-try:
-    from korshmer.ui.styling import MAT_BG, MAT_BORDER, MAT_PRIMARY
-except ImportError:
-    MAT_BORDER = "#222"
-    MAT_PRIMARY = "#1A73E8"
-    MAT_BG = "#FFFFFFBB"
+from korshmer.ui.styling import (
+    ACCENT_HOVER,
+    MAT_BG,
+    MAT_BORDER,
+    MAT_PRIMARY,
+    SURFACE_HOVER,
+)
 
 
 class SteppedProgressBar(QWidget):
@@ -61,7 +62,7 @@ class SteppedProgressBar(QWidget):
             fill_width = available_w * fill_ratio
             grad = QLinearGradient(padding, cy, padding + fill_width, cy)
             grad.setColorAt(0, QColor(MAT_PRIMARY))
-            grad.setColorAt(1, QColor("#4285F4"))
+            grad.setColorAt(1, QColor(ACCENT_HOVER))
             painter.setBrush(grad)
             fill_rect = QRectF(padding, cy - 2, fill_width, 4)
             painter.drawRoundedRect(fill_rect, 2, 2)
@@ -75,6 +76,6 @@ class SteppedProgressBar(QWidget):
                 painter.setPen(QPen(QColor(MAT_BG), 2))
             else:
                 radius = 4
-                painter.setBrush(QColor("#BDC1C6"))
+                painter.setBrush(QColor(SURFACE_HOVER))
                 painter.setPen(Qt.NoPen)
             painter.drawEllipse(QPoint(cx, cy), radius, radius)

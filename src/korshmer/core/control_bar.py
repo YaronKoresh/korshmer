@@ -1,5 +1,4 @@
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -9,18 +8,22 @@ from PySide6.QtWidgets import (
 )
 
 from korshmer.core.audio_engine import AudioEngine
+from korshmer.ui.styling import (
+    HAIRLINE,
+    HAIRLINE_STRONG,
+    LCD_BACKGROUND,
+    LCD_TEXT,
+    MAT_ERROR,
+    MAT_WARNING,
+    SURFACE_CONTROL,
+    TEXT_FAINT,
+    ui_font,
+)
 from korshmer.ui.widgets.marquee import MarqueeLabel
 from korshmer.ui.widgets.material.button import MaterialButton
 from korshmer.ui.widgets.material.progress import SteppedProgressBar
 from korshmer.ui.widgets.material.slider import ClickableSlider
 from korshmer.utils.audio_host import apply_audio_preferences
-
-try:
-    from korshmer.ui.styling import MAT_ERROR, MAT_WARNING
-except ImportError:
-    MAT_WARNING = "#FBBC04"
-    MAT_ERROR = "#EA4335"
-
 
 TIME_CLOCK = "clock"
 TIME_MILLIS = "millis"
@@ -38,7 +41,11 @@ TICKS_PER_BEAT = 480
 DEFAULT_TEMPO = 120.0
 DEFAULT_BEATS_PER_BAR = 4
 TIME_LABEL_SLACK = 6
-LCD_STYLE = "color: #7CF2A4; background: #141619; font-weight: bold;"
+LCD_STYLE = (
+    f"color: {LCD_TEXT}; background: {LCD_BACKGROUND}; font-weight: bold; "
+    f"font-size: 15px; border: 1px solid {HAIRLINE}; border-radius: 4px; "
+    "padding: 2px 10px;"
+)
 
 
 def format_clock(ms, with_hours, with_millis):
@@ -64,9 +71,7 @@ class TimeLabel(QLabel):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
-        font.setPointSizeF(self.font().pointSizeF())
-        self.setFont(font)
+        self.setFont(ui_font(11, bold=True, mono=True))
         self.setStyleSheet(LCD_STYLE)
         self.setAlignment(Qt.AlignCenter)
 
@@ -83,6 +88,8 @@ class ControlBar(QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("transportBar")
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self.setMinimumHeight(96)
         self.setMaximumHeight(140)
 
@@ -99,22 +106,26 @@ class ControlBar(QFrame):
         self.progress_bar.setVisible(False)
 
         self.btn_play = MaterialButton("▶\ufe0e", "primary")
-        self.btn_stop = MaterialButton("■\ufe0e", "error")
+        self.btn_stop = MaterialButton("■\ufe0e", "tonal")
         self.btn_panic = QPushButton("⚠\ufe0e")
         self.btn_ab = MaterialButton("A/B", "tonal")
 
         for b in [self.btn_play, self.btn_stop, self.btn_panic, self.btn_ab]:
-            b.setFixedSize(36, 36)
-
-        self.btn_ab.setStyleSheet("font-size: 11px;")
+            b.setFixedSize(36, 32)
+        self.btn_play.setFixedSize(48, 32)
 
         self.btn_panic.setStyleSheet(
             f"""
             QPushButton {{
-                background: {MAT_WARNING};
+                background: {SURFACE_CONTROL};
+                color: {MAT_WARNING};
+                border: 1px solid {HAIRLINE_STRONG};
+                border-radius: 4px;
             }}
             QPushButton:hover {{
                 background: {MAT_ERROR};
+                color: white;
+                border-color: {MAT_ERROR};
             }}
         """
         )
@@ -137,6 +148,7 @@ class ControlBar(QFrame):
         self._describe_time_mode()
         self._render_time()
         self.lbl_sys = QLabel("Sys: Init...")
+        self.lbl_sys.setStyleSheet(f"color: {TEXT_FAINT}; font-size: 10px;")
         self.lbl_sys.setMinimumWidth(
             self.lbl_sys.fontMetrics().horizontalAdvance(
                 "CPU: 100.0% | RAM: 100.0%"
@@ -144,8 +156,8 @@ class ControlBar(QFrame):
         )
 
         self.btn_convert = MaterialButton("Start Processing", role="primary")
-        self.btn_convert.setFixedWidth(140)
-        self.btn_convert.setFixedHeight(40)
+        self.btn_convert.setFixedWidth(150)
+        self.btn_convert.setFixedHeight(32)
 
         self.lbl_status = MarqueeLabel("Ready", speed=1)
 
