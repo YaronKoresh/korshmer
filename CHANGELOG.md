@@ -20,6 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The transport clock reads like an LCD with steady-width digits.
 - Mastering healing repairs clicks, warble, hiss, harshness, phasiness and deeper spectral holes.
 - Glitch and scratch versions vary their effects and target song transitions.
+- Glitch versions use tempo-locked builds, reverse swells and delay throws.
+- Glitch versions keep the groove with on-grid, varied, dance-rhythm edits.
+- Scratch versions scratch the playing song back and forth like a record.
 
 ### Fixed
 

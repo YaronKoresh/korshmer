@@ -66,6 +66,10 @@ def test_a_version_changes_only_the_spots_it_plans_and_keeps_the_original(
     assert np.abs(after).max() <= np.abs(before).max() + 1e-4
 
 
+def _names(spot):
+    return {name for name, _lengths in clip_versions.SPOT_GLITCHES[spot]}
+
+
 def _span(event):
     _kind, first, last, _mix = event
     return round(first / RATE, 3), round(last / RATE, 3)
@@ -82,7 +86,7 @@ def test_glitches_fall_on_the_beat_and_close_the_clip(tmp_path):
             round(first / sixteenth), abs=0.01
         )
     assert _span(events[-1])[1] == 16.0
-    assert events[-1][0] in clip_versions.SPOT_GLITCHES["end"]
+    assert events[-1][0] in _names("end")
 
 
 def test_a_glitch_version_is_heard_but_leaves_most_of_the_song_alone(
@@ -110,24 +114,27 @@ def test_effects_do_not_come_back_on_a_fixed_rhythm(tmp_path, style):
     takes = _takes(path, style, tmp_path)
 
     lengths = set()
+    strengths = set()
     for take in takes:
         starts = sorted({event[1] for event in take["events"]})
-        assert len(set(np.diff(starts).tolist())) > 1
+        if len(starts) > 2:
+            assert len(set(np.diff(starts).tolist())) > 1
         lengths |= {event[2] - event[1] for event in take["events"]}
         kinds = [event[0] for event in take["events"]]
         assert (
             all(len(set(kinds[k : k + 3])) > 1 for k in range(len(kinds) - 2))
             or style == clip_versions.SCRATCH
         )
-        assert len({event[3] for event in take["events"]}) > 1
-    assert len(lengths) >= 3
+        strengths |= {event[3] for event in take["events"]}
+    assert len(lengths) >= (3 if style == clip_versions.GLITCH else 2)
+    assert len(strengths) > len(takes)
 
 
 def test_glitches_mark_the_drop_and_the_break(tmp_path):
     levels = np.array([0.25] * 8 + [1.0] * 8 + [0.25] * 8 + [1.0] * 8)
     path, _before = _loop(tmp_path / "song.wav", bars=32, levels=levels)
-    rising = set(clip_versions.SPOT_GLITCHES["rise"]) | {"dropout"}
-    falling = set(clip_versions.SPOT_GLITCHES["fall"])
+    rising = _names("rise") | {"dropout"}
+    falling = _names("fall")
 
     for take in _takes(path, "glitch", tmp_path, range(1, 6)):
         ends = {_span(event)[1]: event[0] for event in take["events"]}
@@ -143,19 +150,91 @@ def test_scratches_lead_into_the_drop(tmp_path):
         assert 16.0 in {_span(event)[1] for event in take["events"]}
 
 
-def test_a_pause_in_the_music_can_get_an_echo_fill(tmp_path):
+def test_a_pause_in_the_music_gets_a_fading_delay_throw(tmp_path):
     pauses = [4 * bar + 2 for bar in range(1, 16, 2)]
     path, before = _loop(tmp_path / "loop.wav", bars=16, pauses=pauses)
 
-    filled = []
+    thrown = []
     for take in _takes(path, "glitch", tmp_path):
         after = sf.read(take["path"])[0]
         for kind, first, last, _mix in take["events"]:
-            if kind == "echo":
+            if kind == "throw":
                 assert round(first / RATE / BEAT) in pauses
                 assert not np.any(before[first:last])
-                filled.append(np.abs(after[first:last]).max())
-    assert filled and min(filled) > 0.01
+                tail = after[first:last]
+                half = tail.shape[0] // 2
+                assert np.abs(tail).max() > 0.01
+                assert np.abs(tail[half:]).max() < np.abs(tail[:half]).max()
+                thrown.append(kind)
+    assert thrown
+
+
+def test_glitches_wait_for_bar_lines_instead_of_cutting_into_a_bar(tmp_path):
+    path, _before = _loop(tmp_path / "loop.wav", bars=32)
+
+    for take in _takes(path, "glitch", tmp_path):
+        ends = {event[2] for event in take["events"]}
+        for kind, _first, last, _mix in take["events"]:
+            if kind == "throw" or last + 1 in ends:
+                continue
+            assert last / RATE / BAR == pytest.approx(
+                round(last / RATE / BAR), abs=1e-3
+            )
+
+
+def test_a_glitch_replaces_the_music_instead_of_doubling_it():
+    tone = 0.2 * np.sin(2 * np.pi * 220 * np.arange(4 * RATE) / RATE)
+    source = tone.astype(np.float32)[:, None]
+    out = source.copy()
+    beat = int(BEAT * RATE)
+    event = ("stutter", 4 * beat, 6 * beat, 0.9)
+
+    clip_versions._glitch(
+        source,
+        out,
+        [event],
+        RATE,
+        np.random.default_rng(1),
+        lambda: None,
+        np.array([0, 4 * beat]),
+        beat,
+    )
+
+    stuttered = np.abs(out[4 * beat : 6 * beat, 0])
+    hush = np.convolve(stuttered < 1e-3, np.ones(200), mode="valid")
+    assert hush.max() == 200
+
+
+def test_a_stutter_build_repeats_the_downbeat_of_its_bar():
+    source = np.zeros((4 * RATE, 1), dtype=np.float32)
+    source[:2000, 0] = np.sin(np.arange(2000) * 0.3)
+    beat = RATE // 2
+
+    looped = clip_versions._roll(
+        source, 2 * beat, 2 * beat, RATE, {"beat": beat, "downbeat": 0}
+    )
+    plain = clip_versions._roll(
+        source, 2 * beat, 2 * beat, RATE, {"beat": beat, "downbeat": 2 * beat}
+    )
+
+    assert np.abs(looped).max() > 0.1
+    assert np.abs(plain).max() == 0.0
+
+
+def test_a_reverse_swell_rises_into_the_next_downbeat():
+    source = np.zeros((4 * RATE, 2), dtype=np.float32)
+    hit = 0.8 * np.hanning(4000) * np.sin(np.arange(4000) * 0.2)
+    source[2 * RATE : 2 * RATE + 4000] = hit[:, None]
+    beat = RATE // 2
+
+    swell = clip_versions._reverse(
+        source, 2 * RATE - 2 * beat, 2 * beat, RATE, {"beat": beat}
+    )
+
+    quarter = swell.shape[0] // 4
+    early = np.sqrt(np.mean(swell[:quarter] ** 2))
+    late = np.sqrt(np.mean(swell[-quarter:] ** 2))
+    assert late > 4 * early > 0
 
 
 def test_effects_build_through_the_song_and_ease_off(tmp_path):
@@ -182,7 +261,7 @@ def test_scratches_are_cut_in_rarely_and_close_the_clip(tmp_path):
     assert _changed(before, after).size < 0.12 * before.size
 
 
-def test_scratches_sit_under_the_music_instead_of_over_it(tmp_path):
+def test_scratches_ride_with_the_music_without_jumping_out(tmp_path):
     path, before = _loop(tmp_path / "loop.wav")
 
     result = _version(path, "scratch", folder=tmp_path)
@@ -192,45 +271,175 @@ def test_scratches_sit_under_the_music_instead_of_over_it(tmp_path):
         level = np.mean(after[first:last] ** 2) / np.mean(
             before[first:last] ** 2
         )
-        assert 10 * np.log10(level) < 1.5
+        assert 10 * np.log10(level) < 3.0
 
 
-def test_a_scratch_moves_the_record_forward_and_back_again():
+def test_a_scratch_pulls_the_record_back_and_pushes_it_forward_again():
     length = 22050
     flat = np.ones((RATE, 1), dtype=np.float32)
     ramp = (np.arange(RATE, dtype=np.float32) / RATE)[:, None]
 
-    gain = clip_versions.scratch_piece(flat, 1000, length, RATE, "baby")[:, 0]
-    heard = clip_versions.scratch_piece(ramp, 1000, length, RATE, "baby")[:, 0]
+    gain = clip_versions.scratch_piece(flat, 20000, length, RATE, "baby")[:, 0]
+    heard = clip_versions.scratch_piece(ramp, 20000, length, RATE, "baby")[:, 0]
 
     loud = gain > 0.2
     where = np.where(loud, heard / np.where(loud, gain, 1.0), np.nan)
-    forward = where[: length // 2][loud[: length // 2]]
-    back = where[length // 2 :][loud[length // 2 :]]
-    assert np.all(np.diff(forward) >= -1e-4)
+    back = where[: length // 2][loud[: length // 2]]
+    forward = where[length // 2 :][loud[length // 2 :]]
     assert np.all(np.diff(back) <= 1e-4)
-    assert back[-1] < forward[-1]
+    assert np.all(np.diff(forward) >= -1e-4)
+    assert back[-1] < 20000 / RATE < forward[-1] + 1e-3
 
 
-def test_the_chirp_closes_the_fader_on_the_way_back():
+def _heard_positions(monkeypatch, bars=8, seed=3):
+    monkeypatch.setattr(clip_versions, "SCRATCH_HISS", 0.0)
+    count = int(RATE * BAR * bars)
+    flat = np.full((count, 1), 0.5, dtype=np.float32)
+    ramp = (0.1 + 0.4 * np.arange(count) / count).astype(np.float32)[:, None]
+    beat = int(BEAT * RATE)
+    events = [
+        ("baby", 12 * beat, 13 * beat, 0.9),
+        ("chirp", 13 * beat, 14 * beat, 0.9),
+        ("forward", 14 * beat, 16 * beat, 0.9),
+    ]
+    played = []
+    for record in (flat, ramp):
+        out = record.copy()
+        clip_versions._scratch(
+            record,
+            out,
+            events,
+            RATE,
+            beat,
+            lambda: None,
+            np.random.default_rng(seed),
+        )
+        played.append(out[:, 0])
+    gain = played[0] / 0.5
+    heard = played[1]
+    loud = gain > 0.5
+    where = (heard[loud] / gain[loud] - 0.1) / 0.4 * count
+    return np.arange(count)[loud], where, beat
+
+
+def test_a_scratch_rewinds_the_song_itself_instead_of_adding_a_sound(
+    monkeypatch,
+):
+    times, places, beat = _heard_positions(monkeypatch)
+
+    inside = (times >= 12 * beat) & (times < 16 * beat)
+    lag = places[inside] - times[inside]
+    assert lag.min() < -0.2 * beat
+    assert np.all(places[inside] <= 16 * beat + 1)
+    outside = ~inside
+    assert np.allclose(places[outside], times[outside], atol=2.0)
+
+
+def test_the_song_is_caught_and_released_on_the_beat(monkeypatch):
+    times, places, beat = _heard_positions(monkeypatch)
+
+    caught = (times >= 12 * beat) & (times < 12 * beat + 200)
+    speed = np.gradient(places[caught])
+    assert speed[0] == pytest.approx(1.0, abs=0.1)
+    after = times >= 16 * beat
+    assert np.allclose(places[after][:500], times[after][:500], atol=2.0)
+
+
+def test_the_chirp_cuts_the_fader_at_the_end_of_each_stroke():
     flat = np.ones((RATE, 1), dtype=np.float32)
 
-    gain = clip_versions.scratch_piece(flat, 0, 22050, RATE, "chirp")[:, 0]
+    gain = clip_versions.scratch_piece(flat, 20000, 22050, RATE, "chirp")[:, 0]
 
-    assert gain[int(0.25 * 22050)] > 0.5
-    assert gain[int(0.75 * 22050)] == pytest.approx(0.0, abs=1e-6)
+    assert gain[int(0.15 * 22050)] > 0.5 and gain[int(0.65 * 22050)] > 0.5
+    assert gain[int(0.4 * 22050)] == pytest.approx(0.0, abs=1e-6)
+    assert gain[int(0.9 * 22050)] == pytest.approx(0.0, abs=1e-6)
 
 
 def test_a_slow_scratch_sounds_darker_than_a_fast_one():
     time = np.arange(RATE) / RATE
     bright = np.sin(2 * np.pi * 6000 * time).astype(np.float32)[:, None]
 
-    slow = clip_versions.scratch_piece(bright, 0, RATE, RATE, "baby", reach=300)
+    slow = clip_versions.scratch_piece(
+        bright, 20000, RATE, RATE, "baby", reach=300
+    )
     fast = clip_versions.scratch_piece(
-        bright, 0, RATE, RATE, "baby", reach=9000
+        bright, 20000, RATE, RATE, "baby", reach=9000
     )
 
     assert np.sqrt(np.mean(slow**2)) < 0.5 * np.sqrt(np.mean(fast**2))
+
+
+@pytest.mark.parametrize("fill", clip_versions.SCRATCH_FILLS)
+@pytest.mark.parametrize("length", [1378, 5512, 22050])
+def test_a_scratch_hand_moves_the_record_at_a_turntable_speed(fill, length):
+    rng = np.random.default_rng(4)
+
+    offsets, _fader = clip_versions.scratch_motion(fill, length, rng=rng)
+
+    speed = np.abs(np.gradient(offsets))
+    assert 0.3 < speed.max() < 2.0
+    assert speed.mean() < 1.0
+
+
+def test_scratch_strokes_are_no_shorter_than_an_eighth_of_a_beat(tmp_path):
+    path, _before = _loop(tmp_path / "loop.wav", bars=32)
+
+    for take in _takes(path, "scratch", tmp_path, range(1, 6)):
+        for _fill, first, last, _mix in take["events"]:
+            assert last - first >= BEAT / 8 * RATE - 2
+
+
+def test_a_slow_stroke_is_still_heard_like_a_real_record():
+    flat = np.ones((RATE, 1), dtype=np.float32)
+
+    gain = clip_versions.scratch_piece(flat, 20000, 22050, RATE, "baby")[:, 0]
+
+    assert np.mean(gain > 0.5) > 0.8
+
+
+def test_a_scratch_bends_the_pitch_with_the_speed_of_the_hand():
+    time = np.arange(2 * RATE) / RATE
+    tone = np.sin(2 * np.pi * 220 * time).astype(np.float32)[:, None]
+    length = RATE // 2
+
+    offsets, fader = clip_versions.scratch_motion("baby", length)
+    piece = clip_versions._render(tone, 30000, offsets, fader, RATE)[:, 0]
+
+    speed = np.abs(np.gradient(offsets))
+    peak = int(np.argmax(speed[: length // 2]))
+    window = piece[peak - 1024 : peak + 1024] * np.hanning(2048)
+    heard = np.argmax(np.abs(np.fft.rfft(window, 16384))) * RATE / 16384
+    assert heard == pytest.approx(220 * speed[peak], rel=0.08)
+
+
+def test_two_strokes_by_hand_are_not_identical():
+    rng = np.random.default_rng(2)
+
+    first, _ = clip_versions.scratch_motion("baby", 8000, rng=rng)
+    second, _ = clip_versions.scratch_motion("baby", 8000, rng=rng)
+
+    assert not np.allclose(first, second)
+
+
+def test_a_fast_scratch_does_not_fold_highs_into_digital_whistles():
+    time = np.arange(RATE) / RATE
+    high = np.sin(2 * np.pi * 15000 * time).astype(np.float32)[:, None]
+    positions = 1000 + 2.0 * np.arange(8000, dtype=np.float64)
+
+    needle = clip_versions._needle(high, positions, RATE)
+    plain = clip_versions._read_at(high, positions)
+
+    assert np.sqrt(np.mean(needle**2)) < 0.2 * np.sqrt(np.mean(plain**2))
+
+
+def test_a_scratch_routine_is_played_as_one_continuous_take(tmp_path):
+    path, _before = _loop(tmp_path / "loop.wav", bars=16)
+
+    for take in _takes(path, "scratch", tmp_path, range(1, 4)):
+        after = sf.read(take["path"])[0]
+        for _fill, first, _last, _mix in take["events"]:
+            edge = after[first - 8 : first + 8]
+            assert np.abs(np.diff(edge)).max() < 0.5
 
 
 def test_a_stutter_build_rises_in_pitch_toward_the_drop():
