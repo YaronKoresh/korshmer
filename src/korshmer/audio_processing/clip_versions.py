@@ -2,7 +2,6 @@ import os
 import zlib
 from collections import Counter
 
-import librosa
 import numpy as np
 from scipy import signal
 
@@ -108,16 +107,15 @@ SPOT_MIX = {
     "gap": (0.6, 0.9),
     "spark": (0.4, 0.7),
 }
-SCRATCH_BED = 0.55
-SCRATCH_LEVEL = 0.8
-SCRATCH_GAP_LEVEL = 0.6
-SCRATCH_SAMPLES = 3
 SCRATCH_REACH_SHARE = 0.4
-SCRATCH_REACH_MOST = 0.9
+SCRATCH_REACH_MOST_BEATS = 0.5
 SCRATCH_FILL_REACH = {"transformer": 0.5, "tear": 0.85, "flare": 0.9}
 SCRATCH_HAND_REACH = (0.85, 1.1)
 SCRATCH_HAND_SKEW = (0.05, 0.25)
+SCRATCH_CATCH_S = 0.05
+SCRATCH_RELEASE_BEATS = 0.25
 SCRATCH_SPIN_UP_S = 0.035
+SCRATCH_RELEASE_SPIN_S = 0.06
 SCRATCH_STOP_SPEED = 0.08
 SCRATCH_CUT_S = 0.001
 SCRATCH_CHIRP_OPEN = 0.3
@@ -129,22 +127,6 @@ SCRATCH_ALIAS_SHARE = 0.45
 SCRATCH_ALIAS_ORDER = 8
 SCRATCH_HISS = 0.02
 SCRATCH_HISS_HZ = (600.0, 4000.0)
-SCRATCH_HOP = 512
-SCRATCH_LOOK_RATE = 11025
-SCRATCH_FFT = 2048
-SCRATCH_MARGIN = 2.0
-SCRATCH_VOICE_HZ = (200.0, 4000.0)
-SCRATCH_HOLD_BEATS = 0.5
-SCRATCH_SAMPLE_BEATS = 1.0
-SCRATCH_SAMPLE_MOST_S = 0.8
-SCRATCH_EDGE_S = 0.003
-SCRATCH_LOW_CUT_HZ = 90.0
-SCRATCH_RUMBLE_HZ = 30.0
-SCRATCH_BODY_HZ = 250.0
-SCRATCH_BODY = 0.5
-SCRATCH_DRIVE = 1.3
-SCRATCH_TOP_HZ = 12000.0
-SCRATCH_HEARD = 1e-4
 SCRATCH_FILLS = ("baby", "forward", "chirp", "transformer", "flare", "tear")
 SCRATCH_REPEAT_CHANCE = 0.4
 SCRATCH_STROKES = ((4, 0.65), (8, 0.35))
@@ -904,7 +886,7 @@ def _fader(fill, phase):
         open_ = (phase % 0.5) < SCRATCH_CHIRP_OPEN
         return open_.astype(np.float32)
     if fill == "forward":
-        return (phase < 0.5).astype(np.float32)
+        return (phase >= 0.5).astype(np.float32)
     if fill == "transformer":
         taps = np.floor(phase * SCRATCH_TRANSFORMER_TAPS) % 2 == 0
         return taps.astype(np.float32)
@@ -914,15 +896,19 @@ def _fader(fill, phase):
     return np.ones_like(phase, dtype=np.float32)
 
 
-def _released(length, reach, sample_rate):
+def _spun(length, sample_rate, spin_s):
+    time = np.arange(length) / sample_rate
+    speed = 1.0 - np.exp(-time / spin_s)
+    return np.cumsum(speed) - speed[0] if length else np.zeros(0)
+
+
+def _pulled(length, reach, sample_rate):
     half = max(1, length // 2)
-    time = np.arange(half) / sample_rate
-    speed = 1.0 - np.exp(-time / SCRATCH_SPIN_UP_S)
-    ahead = np.cumsum(speed)
-    ahead *= min(1.0, reach / max(float(ahead[-1]), 1e-9))
-    back_phase = 0.5 + 0.5 * np.arange(length - half) / max(1, length - half)
-    back = float(ahead[-1]) * (1.0 - (1.0 - _hand(back_phase)))
-    return np.concatenate([ahead, back])
+    back = -reach * (0.5 - 0.5 * np.cos(np.pi * np.arange(half) / half))
+    ahead = _spun(length - half, sample_rate, SCRATCH_SPIN_UP_S)
+    if ahead.size and ahead[-1] > reach:
+        ahead *= reach / float(ahead[-1])
+    return np.concatenate([back, -reach + ahead])
 
 
 def scratch_motion(fill, length, reach=None, rng=None, sample_rate=44100):
@@ -935,11 +921,11 @@ def scratch_motion(fill, length, reach=None, rng=None, sample_rate=44100):
         skew = float(rng.uniform(*SCRATCH_HAND_SKEW))
         phase = phase + skew * np.sin(2 * np.pi * phase) / (2 * np.pi)
     if fill == "forward":
-        offsets = _released(length, reach, sample_rate)
+        offsets = _pulled(length, reach, sample_rate)
     elif fill == "tear":
-        offsets = reach * _tear(phase)
+        offsets = -reach * _tear(phase)
     else:
-        offsets = reach * _hand(phase)
+        offsets = -reach * _hand(phase)
     return offsets, _fader(fill, phase)
 
 
@@ -985,95 +971,6 @@ def scratch_piece(record, start, length, sample_rate, fill, reach=None):
     return _render(record, start, offsets, fader, sample_rate)
 
 
-def _sung(mono, sample_rate):
-    step = max(1, int(sample_rate // SCRATCH_LOOK_RATE))
-    if step > 1:
-        sos = signal.butter(
-            SCRATCH_ALIAS_ORDER,
-            SCRATCH_ALIAS_SHARE * sample_rate / step,
-            btype="lowpass",
-            fs=sample_rate,
-            output="sos",
-        )
-        mono = signal.sosfilt(sos, mono)[::step].astype(np.float32)
-    rate = sample_rate / step
-    hop = max(1, SCRATCH_HOP // step)
-    size = max(256, SCRATCH_FFT // step)
-    spectrum = np.abs(librosa.stft(mono, n_fft=size, hop_length=hop))
-    harmonic, _ = librosa.decompose.hpss(spectrum, margin=SCRATCH_MARGIN)
-    hz = librosa.fft_frequencies(sr=rate, n_fft=size)
-    low, high = SCRATCH_VOICE_HZ
-    band = harmonic[(hz >= low) & (hz <= high)]
-    return band.sum(axis=0), spectrum[(hz >= low) & (hz <= high)].sum(axis=0)
-
-
-def scratch_samples(mono, sample_rate, first, last, beat_length):
-    region = mono[first:last].astype(np.float32)
-    if region.shape[0] < beat_length or not np.any(region):
-        return []
-    sung, total = _sung(region, sample_rate)
-    hold = max(1, int(SCRATCH_HOLD_BEATS * beat_length / SCRATCH_HOP))
-    kernel = np.ones(hold) / hold
-    ahead = np.convolve(sung, kernel, mode="full")[hold - 1 :][: sung.size]
-    share = sung / np.maximum(total, 1e-9)
-    rise = np.maximum(np.diff(sung, prepend=sung[:1]), 0.0)
-    score = rise * ahead * share
-    gap = max(1, beat_length // SCRATCH_HOP)
-    starts = []
-    for frame in np.argsort(-score):
-        if score[frame] <= 0 or len(starts) == SCRATCH_SAMPLES:
-            break
-        start = first + int(frame) * SCRATCH_HOP
-        if start + beat_length > last:
-            continue
-        if all(abs(start - other) >= gap * SCRATCH_HOP for other in starts):
-            starts.append(start)
-    if not starts:
-        rms = [
-            float(np.sqrt(np.mean(region[a : a + beat_length] ** 2)))
-            for a in range(0, region.shape[0] - beat_length + 1, beat_length)
-        ]
-        starts.append(first + beat_length * int(np.argmax(rms)))
-    return starts
-
-
-def scratch_record(source, start, sample_rate, beat_length):
-    length = int(
-        min(
-            SCRATCH_SAMPLE_BEATS * beat_length,
-            SCRATCH_SAMPLE_MOST_S * sample_rate,
-        )
-    )
-    piece = source[start : start + length].astype(np.float32)
-    channels = []
-    for c in range(piece.shape[1]):
-        voice = librosa.effects.harmonic(
-            piece[:, c],
-            margin=SCRATCH_MARGIN,
-            n_fft=SCRATCH_FFT,
-            hop_length=SCRATCH_HOP,
-        )
-        channels.append(voice[: piece.shape[0]])
-    voice = np.stack(channels, axis=1).astype(np.float32)
-    for _pass in range(2):
-        voice = _filtered(voice, sample_rate, "highpass", SCRATCH_LOW_CUT_HZ)
-    voice = _soft_edges(voice, sample_rate, SCRATCH_EDGE_S)
-    lead = np.zeros((SCRATCH_PAD, source.shape[1]), dtype=np.float32)
-    return np.concatenate([lead, voice, lead])
-
-
-def _vinyl(piece, sample_rate):
-    piece = _filtered(piece, sample_rate, "highpass", SCRATCH_RUMBLE_HZ)
-    body = _filtered(piece, sample_rate, "lowpass", SCRATCH_BODY_HZ)
-    piece = piece + np.float32(SCRATCH_BODY) * body
-    level = float(np.max(np.abs(piece))) if piece.size else 0.0
-    if level > 0:
-        piece = piece / np.float32(level)
-    piece = np.tanh(SCRATCH_DRIVE * piece) / np.tanh(SCRATCH_DRIVE)
-    piece = _filtered(piece, sample_rate, "lowpass", SCRATCH_TOP_HZ)
-    return piece.astype(np.float32)
-
-
 def _routines(events):
     groups = []
     for event in events:
@@ -1084,53 +981,54 @@ def _routines(events):
     return groups
 
 
-def _scratch(
-    source, out, events, sample_rate, starts, beat_length, enter, rng=None
-):
+def _shares(spans, total):
+    whole = max(1, sum(spans))
+    lengths = [int(total * span / whole) for span in spans]
+    lengths[-1] = total - sum(lengths[:-1])
+    return lengths
+
+
+def scratch_take(source, routine, sample_rate, beat_length, rng=None):
+    a, b = routine[0][1], routine[-1][2]
+    count = b - a
+    catch = min(int(SCRATCH_CATCH_S * sample_rate), count // 8)
+    release = min(int(SCRATCH_RELEASE_BEATS * beat_length), count // 6)
+    body = count - catch - release
+    spans = [last - first for _fill, first, last, _mix in routine]
+    slowing = 0.5 + 0.5 * np.cos(np.pi * np.arange(catch) / max(1, catch))
+    held = np.cumsum(slowing) - (slowing[0] if catch else 0.0)
+    moves = [held]
+    faders = [np.ones(catch, dtype=np.float32)]
+    anchor = float(held[-1]) if catch else 0.0
+    most = SCRATCH_REACH_MOST_BEATS * beat_length
+    for (fill, *_rest), length in zip(
+        routine, _shares(spans, body), strict=True
+    ):
+        reach = min(most, SCRATCH_REACH_SHARE * length)
+        offsets, fader = scratch_motion(fill, length, reach, rng, sample_rate)
+        moves.append(anchor + offsets)
+        faders.append(fader)
+        if offsets.size:
+            anchor += float(offsets[-1])
+    moves.append(anchor + _spun(release, sample_rate, SCRATCH_RELEASE_SPIN_S))
+    faders.append(np.ones(release, dtype=np.float32))
+    positions = a + np.concatenate(moves)
+    return _render(
+        source, 0, positions, np.concatenate(faders), sample_rate, rng
+    )
+
+
+def _scratch(source, out, events, sample_rate, beat_length, enter, rng=None):
     ceiling = max(float(np.max(np.abs(source))) if source.size else 0.0, 1e-6)
     rng = rng if rng is not None else np.random.default_rng(0)
-    records = {}
-    for number, routine in enumerate(_routines(events)):
-        sample = starts[number % len(starts)]
-        if sample not in records:
-            records[sample] = scratch_record(
-                source, sample, sample_rate, beat_length
-            )
-        record = records[sample]
-        most = SCRATCH_REACH_MOST * (record.shape[0] - 2 * SCRATCH_PAD)
-        a, b = routine[0][1], routine[-1][2]
-        moves, faders = [], []
-        for fill, first, last, _mix in routine:
+    for routine in _routines(events):
+        for _event in routine:
             enter()
-            length = last - first
-            reach = min(most, SCRATCH_REACH_SHARE * length)
-            offsets, fader = scratch_motion(
-                fill, length, reach, rng, sample_rate
-            )
-            moves.append(offsets)
-            faders.append(fader)
-        piece = _render(
-            record,
-            SCRATCH_PAD,
-            np.concatenate(moves),
-            np.concatenate(faders),
-            sample_rate,
-            rng,
-        )
-        piece = _vinyl(piece, sample_rate)
-        heard = np.max(np.abs(piece), axis=1) > SCRATCH_HEARD
-        level = _rms(piece[heard])
-        length = b - a
-        around = SCRATCH_GAP_LEVEL * _rms(source[max(0, a - 2 * length) : a])
-        if level > 0:
-            mix = routine[0][3]
-            target = SCRATCH_LEVEL * mix * max(_rms(source[a:b]), around)
-            piece *= np.float32(target / level)
-        mixed = source[a:b] * np.float32(SCRATCH_BED) + piece
-        peak = float(np.max(np.abs(mixed)))
+        piece = scratch_take(source, routine, sample_rate, beat_length, rng)
+        peak = float(np.max(np.abs(piece))) if piece.size else 0.0
         if peak > ceiling:
-            mixed *= np.float32(ceiling / peak)
-        _splice(out, mixed.astype(np.float32), a, sample_rate)
+            piece *= np.float32(ceiling / peak)
+        _splice(out, piece.astype(np.float32), routine[0][1], sample_rate)
     fills = Counter(event[0] for event in events)
     named = ", ".join(
         f"{count} {fill}" for fill, count in sorted(fills.items())
@@ -1198,13 +1096,11 @@ def make_version(
             beat_length,
         )
     else:
-        starts = scratch_samples(mono, sample_rate, first, last, beat_length)
         summary = _scratch(
             source,
             out,
             events,
             sample_rate,
-            starts,
             beat_length,
             lambda: enter(stage),
             rng,
