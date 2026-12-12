@@ -42,9 +42,15 @@ def download_models():
 
     print("Fetching vocal separation model...")
     try:
-        from korshmer.audio_processing.mdx_vocals import ensure_mdx_model
+        from korshmer.audio_processing.mdx_vocals import (
+            ensure_mdx_model,
+            karaoke_model,
+        )
 
         fetched = ensure_mdx_model(models_dir) is not None
+        fetched &= (
+            ensure_mdx_model(models_dir, model=karaoke_model()) is not None
+        )
     except ImportError:
         fetched = False
     if not fetched:

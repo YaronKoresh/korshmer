@@ -61,9 +61,9 @@ def test_a_pitch_glitch_cannot_swing_the_shift_far():
 def test_a_note_change_ramps_instead_of_jumping():
     notes = [new_tune.SungNote(0, 20, 60), new_tune.SungNote(20, 40, 60)]
 
-    shift = new_tune.tune_shift(40, notes, [60, 64], step=0.5)
+    shift = new_tune.tune_shift(40, notes, [60, 62], step=0.5)
 
-    assert shift[0] == 0.0 and shift[-1] == 4.0
+    assert shift[0] == 0.0 and shift[-1] == 2.0
     assert np.max(np.abs(np.diff(shift))) <= 0.5 + 1e-9
 
 
@@ -83,17 +83,12 @@ def test_the_shift_changes_only_while_the_singer_moves():
     notes = [new_tune.SungNote(0, 25, 60), new_tune.SungNote(25, 51, 62)]
 
     shift = new_tune.tune_shift(
-        len(centre), notes, [64, 63], step=1.0, centre=centre
+        len(centre), notes, [62, 63], step=1.0, centre=centre
     )
 
-    assert np.allclose(shift[:19], 4.0) and np.allclose(shift[32:], 1.0)
+    assert np.allclose(shift[:19], 2.0) and np.allclose(shift[32:], 1.0)
     sung = centre + shift
-    assert np.all(np.diff(sung[18:33]) <= 1e-9)
-
-
-def test_new_intervals_stay_close_to_the_sung_ones():
-    assert new_tune.unsingable_steps((60, 62), (60, 66)) == 1
-    assert new_tune.unsingable_steps((60, 62), (60, 64)) == 0
+    assert np.all(np.diff(sung[18:33]) >= -1e-9)
 
 
 def test_a_held_note_keeps_one_shift_through_tracking_dropouts():
@@ -104,11 +99,11 @@ def test_a_held_note_keeps_one_shift_through_tracking_dropouts():
     (held,), joined = new_tune.through_dropouts([pitch], runs, 15)
     notes = new_tune.sung_notes(held, joined, 5)
 
-    shift = new_tune.tune_shift(len(held), notes, [77] * len(notes), 0.5, held)
+    shift = new_tune.tune_shift(len(held), notes, [78] * len(notes), 0.5, held)
 
     assert joined == [(0, 120)]
     assert len(notes) == 1
-    assert np.allclose(shift, -3.0)
+    assert np.allclose(shift, -2.0)
 
 
 def test_a_real_pause_is_not_bridged():
@@ -120,3 +115,18 @@ def test_a_real_pause_is_not_bridged():
 
     assert joined == [(0, 40), (80, 100)]
     assert np.isnan(held[40:80]).all()
+
+
+def test_a_steady_faint_note_counts_as_sung():
+    hz = np.full(60, 349.23)
+    probability = np.full(60, 0.1)
+
+    assert new_tune.sung_frames(hz, probability, HOP / RATE).all()
+
+
+def test_a_faint_wandering_pitch_is_not_sung():
+    rng = np.random.default_rng(3)
+    hz = 440 * 2 ** (rng.uniform(-12, 12, 60) / 12)
+    probability = np.full(60, 0.1)
+
+    assert not new_tune.sung_frames(hz, probability, HOP / RATE).any()

@@ -40,6 +40,40 @@ MDX_CHANNELS = 2
 GPU_PROVIDER = "CUDAExecutionProvider"
 CPU_PROVIDER = "CPUExecutionProvider"
 MAX_OVERLAP = 0.9
+KARAOKE_MODEL_FILE = "UVR_MDXNET_KARA_2.onnx"
+KARAOKE_MODEL_URL = (
+    "https://github.com/TRvlvr/model_repo/releases/download/"
+    "all_public_uvr_models/UVR_MDXNET_KARA_2.onnx"
+)
+KARAOKE_MODEL_SHA256 = (
+    "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4"
+)
+KARAOKE_MODEL_BYTES = 52786726
+KARAOKE_COMPENSATE = 1.065
+
+
+@dataclass(frozen=True)
+class MdxModel:
+    file: str
+    url: str
+    sha256: str
+    size: int
+
+
+def vocal_model():
+    return MdxModel(
+        MDX_MODEL_FILE, MDX_MODEL_URL, MDX_MODEL_SHA256, MDX_MODEL_BYTES
+    )
+
+
+def karaoke_model():
+    """Splits a vocal into its lead and the voices behind it."""
+    return MdxModel(
+        KARAOKE_MODEL_FILE,
+        KARAOKE_MODEL_URL,
+        KARAOKE_MODEL_SHA256,
+        KARAOKE_MODEL_BYTES,
+    )
 
 
 @dataclass(frozen=True)
@@ -80,9 +114,10 @@ class MdxParams:
         return self.chunk_size - 2 * self.trim
 
 
-def mdx_model_path(models_dir=None):
+def mdx_model_path(models_dir=None, model=None):
+    model = model or vocal_model()
     base = Path(models_dir) if models_dir is not None else MODELS_DIR
-    return base / MDX_MODELS_SUBDIR / MDX_MODEL_FILE
+    return base / MDX_MODELS_SUBDIR / model.file
 
 
 def _sha256_of(path):
@@ -111,7 +146,7 @@ def _mark_verified(path):
         logger.debug(f"Could not store the model verdict: {exc}")
 
 
-def _is_verified(path):
+def _is_verified(path, sha256):
     if not os.path.isfile(path):
         return False
     try:
@@ -120,16 +155,18 @@ def _is_verified(path):
             return True
     except (OSError, ValueError):
         pass
-    if _sha256_of(path) != MDX_MODEL_SHA256:
+    if _sha256_of(path) != sha256:
         return False
     _mark_verified(path)
     return True
 
 
-def _fetch(url, destination, progress, should_stop=None):
+def _fetch(url, destination, progress, should_stop=None, size=None):
     request = urllib.request.Request(url, headers={"User-Agent": "korshmer"})
     with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_S) as reply:
-        total = int(reply.headers.get("Content-Length") or MDX_MODEL_BYTES)
+        total = int(
+            reply.headers.get("Content-Length") or size or MDX_MODEL_BYTES
+        )
         done = 0
         with open(destination, "wb") as handle:
             for block in iter(lambda: reply.read(DOWNLOAD_BLOCK_BYTES), b""):
@@ -144,13 +181,14 @@ def _fetch(url, destination, progress, should_stop=None):
                     )
 
 
-def _download(path, progress, should_stop=None):
+def _download(path, progress, should_stop=None, model=None):
+    model = model or vocal_model()
     os.makedirs(path.parent, exist_ok=True)
     partial = Path(f"{path}{PART_SUFFIX}")
     for attempt in range(1, DOWNLOAD_TRIES + 1):
         try:
-            _fetch(MDX_MODEL_URL, partial, progress, should_stop)
-            if _sha256_of(partial) != MDX_MODEL_SHA256:
+            _fetch(model.url, partial, progress, should_stop, model.size)
+            if _sha256_of(partial) != model.sha256:
                 raise ValueError("checksum mismatch")
             os.replace(partial, path)
             _mark_verified(path)
@@ -170,15 +208,16 @@ def _download(path, progress, should_stop=None):
 
 
 def ensure_mdx_model(
-    models_dir=None, download=True, progress=None, should_stop=None
+    models_dir=None, download=True, progress=None, should_stop=None, model=None
 ):
+    model = model or vocal_model()
     try:
-        path = mdx_model_path(models_dir)
-        if _is_verified(path):
+        path = mdx_model_path(models_dir, model)
+        if _is_verified(path, model.sha256):
             return path
         if not download:
             return None
-        return _download(path, progress, should_stop)
+        return _download(path, progress, should_stop, model)
     except InterruptedError:
         raise
     except Exception as exc:
@@ -333,3 +372,21 @@ def separate_vocals(
         should_stop,
     )
     return (vocals * np.float32(peak / INPUT_PEAK)).astype(np.float32)
+
+
+KARAOKE_PARAMS = MdxParams(n_fft=5120, hop_length=1024, dim_f=2048, dim_t=256)
+
+
+def split_lead(vocal, sample_rate, model_path, progress=None, should_stop=None):
+    """The lead voice and the backing voices of a (2, samples) vocal."""
+    behind = separate_vocals(
+        vocal,
+        sample_rate,
+        model_path,
+        KARAOKE_PARAMS,
+        progress,
+        should_stop,
+    )
+    behind = behind * np.float32(KARAOKE_COMPENSATE)
+    lead = np.asarray(vocal, dtype=np.float32) - behind
+    return lead, behind

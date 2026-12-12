@@ -24,22 +24,19 @@ def test_a_new_tune_stays_in_key_and_near_the_singer():
 
     assert all(pitch % 12 in C_MAJOR for pitch in tune)
     assert all(
-        abs(a - b) <= new_tune.MAX_SHIFT
+        abs(a - b) <= new_tune.RANGE_MAX
         for a, b in zip(tune, LINE, strict=True)
     )
-    assert new_tune.changed_share(LINE, tune) >= new_tune.CHANGED_SHARE
-    assert tune[-1] % 12 in new_tune.stable_classes(C_MAJOR, 0)
+    assert new_tune.changed_share(LINE, tune) > 0.0
 
 
-def test_a_repeated_line_gets_the_same_new_line():
-    first = _notes(LINE)
-    second = _notes(LINE, start=first[-1].last + 100)
+def test_the_same_seed_sings_the_same_tune():
+    notes = _notes(LINE)
 
-    tune = new_tune.new_pitches(
-        first + second, C_MAJOR, 0, seed=5, gap_frames=40
-    )
+    first = new_tune.new_pitches(notes, C_MAJOR, 0, seed=5, gap_frames=40)
+    again = new_tune.new_pitches(notes, C_MAJOR, 0, seed=5, gap_frames=40)
 
-    assert tune[: len(LINE)] == tune[len(LINE) :]
+    assert first == again
 
 
 def test_each_seed_sings_its_own_tune():
@@ -92,8 +89,8 @@ def test_a_sung_line_is_sung_again_to_the_new_tune():
     sung, tune = new_tune.sing_new_tune(audio, RATE, seed=1)
 
     assert tune is not None and sung.shape == audio.shape
-    assert tune.changed >= new_tune.CHANGED_SHARE
-    assert tune.largest <= new_tune.MAX_SHIFT
+    assert tune.changed > 0.0
+    assert tune.largest <= new_tune.RANGE_MAX
     step = int(0.4 * RATE)
     landed = []
     for start, end, pitch in tune.notes:
@@ -183,19 +180,6 @@ def test_only_pitched_sound_between_sung_runs_is_moved():
     assert not keep[22:28].any()
 
 
-def test_quick_notes_move_with_the_long_note_before_them():
-    notes = [
-        SungNote(0, 30, 60),
-        SungNote(31, 36, 62),
-        SungNote(37, 42, 64),
-        SungNote(43, 73, 65),
-    ]
-
-    out = new_tune.follow_anchors(notes, [64, 60, 60, 62], C_MAJOR, 20, 40)
-
-    assert out == [64, 65, 67, 62]
-
-
 def test_a_note_broken_by_short_dropouts_gets_one_new_pitch():
     held = _sung([64] * 6, note_s=0.12, rest_s=0.12)
     line = np.concatenate([_sung([60], note_s=0.5), held, _sung([67], 0.5)])
@@ -223,3 +207,28 @@ def test_a_steadied_shift_stays_put_where_the_voice_is_not_moved():
 
     assert np.allclose(out[keep], 2.0)
     assert np.all(out[~keep] == 0.0)
+
+
+def test_every_new_note_is_a_whole_scale_note():
+    notes = _notes((57, 59, 60, 62, 64, 65, 67, 69, 71, 72) * 3, length=60)
+
+    for seed in range(6):
+        tune = new_tune.new_pitches(notes, C_MAJOR, 0, seed, 40)
+        assert all(isinstance(p, int) and p % 12 in C_MAJOR for p in tune)
+
+
+def test_the_top_of_the_voice_is_never_pushed_higher():
+    line = (60, 62, 64, 60, 62, 64, 60, 62, 64, 72)
+    notes = _notes(line, length=60)
+
+    for seed in range(8):
+        tune = new_tune.new_pitches(notes, C_MAJOR, 0, seed, 40)
+        assert tune[-1] <= 72
+
+
+def test_the_same_note_sung_twice_close_together_keeps_one_new_pitch():
+    notes = [SungNote(0, 30, 64), SungNote(35, 60, 64), SungNote(62, 90, 67)]
+
+    held = new_tune.held_together(notes, [62, 65, 69], 10)
+
+    assert held == [62, 62, 69]

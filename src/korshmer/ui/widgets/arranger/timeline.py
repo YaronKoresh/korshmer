@@ -3,6 +3,7 @@ import logging
 import os
 import queue
 from collections import deque
+from dataclasses import replace
 
 import numpy as np
 import pretty_midi
@@ -107,9 +108,9 @@ CLIP_SCRATCH_LABEL = "Make a Scratch Version"
 CLIP_REMIX_LABEL = "Make a Remix"
 REMIX_NO_VOCAL = "no vocal was found to keep, so there is nothing to remix"
 REMIX_TAKE = "remix"
-REMIX_TUNE_STAGE = "Singing a new tune"
+REMIX_TUNE_STAGE = "Tuning the vocal to new chords"
 REMIX_STRUCTURE_STAGE = "Planning the new structure"
-REMIX_TUNE_NAME = "new tune"
+REMIX_TUNE_NAME = "tuned to new chords"
 REMIX_VOCAL_LIFT_DB = 4.0
 REMIX_SHORTEST_PIECE_S = 0.05
 CLIP_MASHUP_LABEL = "Make a Mashup"
@@ -463,6 +464,39 @@ def _sing_in_split(result, path):
         (kind, path, {"path": path}) if kind == VOCALS else (kind, old, fixed)
         for kind, old, fixed in result["split"]
     ]
+
+
+def _remix_harmony(backing, vocal, audio, choice, seed=None):
+    """Make the backing from the vocal as sung, before its tune changes."""
+    from korshmer.midi_generation import remix_harmony
+    from korshmer.midi_generation.sung_lead import sung_notes
+
+    if backing is None:
+        return None
+    try:
+        end = (
+            audio.offset + audio.duration
+            if audio.duration is not None
+            else float("inf")
+        )
+        lead = remix_harmony.placed_lead(
+            sung_notes(vocal), audio.start - audio.offset, audio.offset, end
+        )
+        existing = backing["existing"] or pretty_midi.PrettyMIDI(
+            initial_tempo=backing["bpm"]
+        )
+        existing = remix_harmony.with_placed_lead(existing, lead)
+        return remix_harmony.plan_harmony(
+            existing,
+            choice,
+            backing["bpm"],
+            backing["tracks"],
+            backing["grid_offset"],
+            seed,
+        )
+    except Exception as e:
+        logging.warning(f"Could not plan the remix harmony: {e}")
+        return None
 
 
 class ArrangerTimeline(QWidget):
@@ -1479,6 +1513,20 @@ class ArrangerTimeline(QWidget):
         bar_s = 60.0 * self.piano_roll.beats_per_bar / float(self.model.tempo)
         return bar_s, float(self.model.grid_offset)
 
+    def _remix_backing(self, choice):
+        try:
+            existing = self.get_midi_from_editor()
+        except Exception as e:
+            logging.warning(f"Could not read the editor for the remix: {e}")
+            existing = None
+        offset = float(self.model.grid_offset)
+        return {
+            "existing": existing,
+            "bpm": float(self.model.tempo),
+            "tracks": len(self.model.tracks),
+            "grid_offset": offset if offset > 0 else None,
+        }
+
     def _remix_job(self, clip, choice, seed):
         from korshmer.audio_processing import (
             clip_polish,
@@ -1492,6 +1540,7 @@ class ArrangerTimeline(QWidget):
         )
         already_vocal = clip.kind == clip_stems.VOCALS
         bar_s, origin = self._remix_bars()
+        backing = self._remix_backing(choice) if choice.new_tune else None
 
         def separate(cancelled, progress):
             if already_vocal:
@@ -1524,8 +1573,15 @@ class ArrangerTimeline(QWidget):
             sung = vocal
             if choice.new_tune:
                 report(REMIX_TUNE_STAGE, 0, 1)
+                harmony = _remix_harmony(backing, vocal, audio, choice, seed)
+                if harmony is not None:
+                    result["choice"] = replace(choice, harmony=harmony)
                 path, tune = tunes.sing_new_tune_file(
-                    vocal, seed, cancelled, choice.style
+                    vocal,
+                    seed,
+                    cancelled,
+                    choice.style,
+                    harmony=harmony,
                 )
                 if cancelled():
                     raise clip_polish.ClipFixCancelled(REMIX_TUNE_STAGE)

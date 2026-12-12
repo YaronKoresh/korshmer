@@ -1,5 +1,5 @@
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -36,6 +36,7 @@ class RemixChoice:
     new_tune: bool = False
     lead: bool = False
     structure: bool = False
+    harmony: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

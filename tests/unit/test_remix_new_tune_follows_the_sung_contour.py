@@ -37,14 +37,9 @@ def test_new_notes_move_the_way_the_singer_moved():
     assert len(against) <= 0.1 * len(pairs)
 
 
-def test_new_notes_do_not_leap_wider_than_a_fourth_unless_sung():
+def test_new_notes_stay_within_reach_of_the_sung_notes():
     for line in LINES:
         for seed in range(8):
             for b1, b2, a1, a2 in _steps(line, seed):
-                assert abs(a2 - a1) <= max(new_tune.MAX_LEAP, abs(b2 - b1))
-
-
-def test_unsingable_steps_count_turns_and_wide_leaps():
-    assert new_tune.unsingable_steps((60, 62, 64), (60, 62, 64)) == 0
-    assert new_tune.unsingable_steps((60, 62), (62, 60)) == 1
-    assert new_tune.unsingable_steps((60, 62), (60, 69)) == 1
+                assert abs(a1 - b1) <= new_tune.RANGE_MAX
+                assert abs(a2 - b2) <= new_tune.RANGE_MAX

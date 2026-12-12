@@ -157,7 +157,7 @@ def test_the_vocal_can_sing_a_new_tune(
     retuned = _wav(tmp_path / "retuned.wav")
     seeds = []
 
-    def sing(path, seed, _stop=None, _style=None):
+    def sing(path, seed, _stop=None, _style=None, **_kw):
         seeds.append(seed)
         return retuned, new_tune.NewTune("C Major", (), (), 0.8, 3)
 
@@ -169,7 +169,7 @@ def test_the_vocal_can_sing_a_new_tune(
     )
 
     vocal = next(c for c in timeline.model.clips if c.kind == "vocals")
-    assert vocal.path == retuned and "new tune" in vocal.name
+    assert vocal.path == retuned and "tuned to new chords" in vocal.name
     assert os.path.isfile(retuned)
     assert not os.path.isfile(tmp_path / "vocals.wav")
     assert ready == [(vocal.id, choice, None)]
