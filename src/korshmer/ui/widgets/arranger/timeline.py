@@ -1195,13 +1195,22 @@ class ArrangerTimeline(QWidget):
         unknown = []
         for other in self._best_tempo_clips(clip):
             if other.tempo_base is not None:
-                known.append((other.tempo_base[1], other.duration))
+                known.append(
+                    (other.tempo_base[0], other.tempo_base[1], other.duration)
+                )
             else:
                 unknown.append((other.id, other.path, other.duration))
 
+        def _range(path, bpm):
+            try:
+                return clip_polish.clip_file_range(path, bpm)
+            except Exception:
+                return None
+
         def job(report, cancelled):
             measured = {}
-            tempos = list(known)
+            tempos = [(bpm, duration) for _path, bpm, duration in known]
+            heard = [(path, bpm) for path, bpm, _duration in known]
             for index, (other_id, path, duration) in enumerate(unknown):
                 if cancelled():
                     raise clip_polish.ClipFixCancelled(BEST_TEMPO_STAGE)
@@ -1210,8 +1219,18 @@ class ArrangerTimeline(QWidget):
                 if bpm is not None:
                     measured[other_id] = (path, float(bpm))
                     tempos.append((bpm, duration))
+                    heard.append((path, float(bpm)))
+            ranges = []
+            for path, bpm in heard:
+                if cancelled():
+                    raise clip_polish.ClipFixCancelled(BEST_TEMPO_STAGE)
+                found = _range(path, bpm)
+                if found is None:
+                    ranges = []
+                    break
+                ranges.append(found)
             return {
-                "best_tempo": best_tempo.tempo_choices(tempos),
+                "best_tempo": best_tempo.tempo_choices(tempos, ranges),
                 "measured": measured,
                 "choose": choose or self._ask_best_tempo,
                 "made": [],
@@ -1260,8 +1279,9 @@ class ArrangerTimeline(QWidget):
         self.tempo_changed.emit(float(self.piano_roll.tempo))
         self.clip_edit_status.emit(
             f"{CLIP_BEST_TEMPO_LABEL}: the editor now runs at {bpm:g} BPM "
-            f"(balanced {choices.balanced:g}, a semitone faster "
-            f"{choices.faster:g}, a semitone slower {choices.slower:g})"
+            f"(from {choices.slowest:g} through {choices.slower:g}, "
+            f"{choices.balanced:g} and {choices.faster:g} to "
+            f"{choices.fastest:g})"
         )
         self.stretch_clips_to_tempo()
 

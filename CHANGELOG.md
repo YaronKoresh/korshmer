@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Best BPM balances between each clip's slowest and fastest natural tempos.
+- Best BPM offers five speeds, from the slowest to the fastest natural tempo.
+
 ### Fixed
 
 - Remixes and layers in a chosen style use that style's instruments.

@@ -311,6 +311,22 @@ def clip_file_tempo(path):
     return estimate_tempo(mono, TEMPO_LISTEN_RATE)
 
 
+def clip_file_range(path, bpm):
+    from korshmer.audio_processing.best_tempo import tempo_range
+    from korshmer.audio_processing.clip_tempo import onsets
+
+    data, sample_rate = _read(path)
+    mono = data[: int(TEMPO_LISTEN_S * sample_rate)].mean(axis=1)
+    if sample_rate != TEMPO_LISTEN_RATE:
+        mono = librosa.resample(
+            mono, orig_sr=sample_rate, target_sr=TEMPO_LISTEN_RATE
+        )
+    times, weights = onsets(mono, TEMPO_LISTEN_RATE)
+    heard = times[weights > 0.0]
+    low, high = tempo_range(bpm, heard, len(mono) / TEMPO_LISTEN_RATE)
+    return float(bpm), low, high
+
+
 def follow_tempo_file(path, recorded_bpm, song_bpm, folder=None):
     if abs(recorded_bpm - song_bpm) / song_bpm < SAME_TEMPO_SHARE:
         info = sf.info(path)
