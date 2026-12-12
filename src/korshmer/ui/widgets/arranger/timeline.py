@@ -1531,8 +1531,8 @@ class ArrangerTimeline(QWidget):
         from korshmer.audio_processing import (
             clip_polish,
             clip_stems,
-            new_tune as tunes,
             remix_structure as structure,
+            remix_vocal,
         )
 
         audio = clip_polish.ClipAudio(
@@ -1576,12 +1576,8 @@ class ArrangerTimeline(QWidget):
                 harmony = _remix_harmony(backing, vocal, audio, choice, seed)
                 if harmony is not None:
                     result["choice"] = replace(choice, harmony=harmony)
-                path, tune = tunes.sing_new_tune_file(
-                    vocal,
-                    seed,
-                    cancelled,
-                    choice.style,
-                    harmony=harmony,
+                path, tune = remix_vocal.tune_lead_file(
+                    vocal, seed, cancelled, harmony=harmony
                 )
                 if cancelled():
                     raise clip_polish.ClipFixCancelled(REMIX_TUNE_STAGE)

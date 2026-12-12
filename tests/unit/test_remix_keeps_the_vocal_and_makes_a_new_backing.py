@@ -9,8 +9,8 @@ from PySide6.QtWidgets import QApplication
 from korshmer.audio_processing import (
     clip_polish,
     clip_stems,
-    new_tune,
     remix_structure,
+    remix_vocal,
 )
 from korshmer.audio_processing.remix_structure import RemixChoice
 from korshmer.audio_processing.vocal_processing import VocalNote
@@ -149,7 +149,7 @@ def test_closing_the_remix_choice_changes_nothing(qapp, tmp_path, monkeypatch):
     assert ready == [] and [c.id for c in timeline.model.clips] == [clip.id]
 
 
-def test_the_vocal_can_sing_a_new_tune(
+def test_the_vocal_is_tuned_to_new_chords(
     qapp, tmp_path, edits_folder, monkeypatch
 ):
     timeline = _timeline(qapp)
@@ -157,11 +157,11 @@ def test_the_vocal_can_sing_a_new_tune(
     retuned = _wav(tmp_path / "retuned.wav")
     seeds = []
 
-    def sing(path, seed, _stop=None, _style=None, **_kw):
+    def tune(path, seed, _stop=None, **_kw):
         seeds.append(seed)
-        return retuned, new_tune.NewTune("C Major", (), (), 0.8, 3)
+        return retuned, None
 
-    monkeypatch.setattr(new_tune, "sing_new_tune_file", sing)
+    monkeypatch.setattr(remix_vocal, "tune_lead_file", tune)
     choice = RemixChoice(new_tune=True)
 
     _said, ready = _remix(

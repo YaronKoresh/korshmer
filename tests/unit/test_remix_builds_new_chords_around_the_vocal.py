@@ -1,87 +1,10 @@
-from korshmer.audio_processing.new_tune import SungNote, fitting_pitches
-from korshmer.midi_generation.remix_harmony import RemixHarmony, rooted
-
-C_MAJOR = {0, 2, 4, 5, 7, 9, 11}
-HOP_S = 0.01
+from korshmer.midi_generation.remix_harmony import RemixHarmony
 
 
-def _line(pitches, frames=60):
-    return [
-        SungNote(i * frames, i * frames + frames - 5, p)
-        for i, p in enumerate(pitches)
-    ]
-
-
-def _chords(seconds):
-    return (0, 4, 7) if seconds < 2.0 else (7, 11, 2)
-
-
-def test_autotune_moves_each_note_to_the_nearest_scale_note():
-    notes = _line([60, 61, 63, 66, 68])
-
-    out = fitting_pitches(notes, C_MAJOR, _chords, 1, HOP_S, wander=False)
-
-    assert out == [60, 60, 64, 67, 67]
-
-
-def test_a_new_tune_stays_in_the_scale_and_near_the_singer():
-    sung = [60, 62, 64, 65, 67, 69, 67, 65, 64, 62, 60, 61, 63, 66]
-    notes = _line(sung)
-
-    for seed in range(20):
-        out = fitting_pitches(notes, C_MAJOR, _chords, seed, HOP_S)
-
-        assert all(p % 12 in C_MAJOR for p in out)
-        assert all(abs(p - s) <= 2 for p, s in zip(out, sung, strict=True))
-
-
-def test_a_tie_goes_to_the_tone_of_the_chord():
-    notes = _line([61, 61, 61, 61])
-
-    out = fitting_pitches(notes, C_MAJOR, _chords, 1, HOP_S, wander=False)
-
-    assert out == [60, 60, 60, 62]
-
-
-def test_long_notes_land_on_a_tone_of_the_chord_under_them():
-    notes = _line([60, 64, 67, 72, 71, 67, 62, 59], frames=80)
-
-    out = fitting_pitches(notes, C_MAJOR, _chords, 7, HOP_S)
-
-    for note, pitch in zip(notes, out, strict=True):
-        assert pitch % 12 in _chords(note.first * HOP_S)
-
-
-def test_a_new_tune_keeps_the_rise_and_fall_of_the_sung_line():
-    sung = [57, 60, 64, 67, 64, 60, 57, 60, 64, 67]
-    notes = _line(sung, frames=40)
-
-    for seed in range(10):
-        out = fitting_pitches(notes, C_MAJOR, _chords, seed, HOP_S)
-        for i in range(1, len(sung)):
-            if sung[i] > sung[i - 1]:
-                assert out[i] > out[i - 1]
-            elif sung[i] < sung[i - 1]:
-                assert out[i] < out[i - 1]
-
-
-def test_the_backing_chords_are_found_bar_by_bar():
-    harmony = RemixHarmony(
-        "A", "Minor", 120.0, 0.5, (rooted({9, 0, 4}), rooted({7, 11, 2}))
-    )
-
-    assert harmony.key == "A Minor"
-    assert harmony.pitches == frozenset({9, 11, 0, 2, 4, 5, 7})
-    assert harmony.chord_at(0.4) is None
-    assert harmony.chord_at(1.0) == (9, 0, 4)
-    assert harmony.chord_at(2.6) == (7, 11, 2)
-    assert harmony.chord_at(4.6) is None
-
-
-def test_the_remix_keeps_the_backing_the_new_tune_was_fitted_to():
+def test_the_remix_keeps_the_backing_the_vocal_was_tuned_to():
     from korshmer.mixins.actions.editor import EditorActionsMixin
 
-    harmony = RemixHarmony("C", "Major", 120.0, 0.0, ((0, 4, 7),), object())
+    harmony = RemixHarmony("C", "Major", 120.0, object())
 
     assert EditorActionsMixin._harmony_fits(harmony, None, 120.0)
     assert not EditorActionsMixin._harmony_fits(harmony, object(), 120.0)
@@ -111,14 +34,14 @@ def test_only_the_lead_voice_is_retuned_and_the_backing_voices_return(
 ):
     import numpy as np
 
-    from korshmer.audio_processing import new_tune
+    from korshmer.audio_processing import remix_vocal
 
     seen = []
     _split_in_half(monkeypatch, seen)
     for shape, rate in (((44100, 2), 44100), ((22050, 1), 22050)):
         data = np.random.default_rng(0).normal(0, 0.1, shape).astype("f4")
 
-        lead, behind = new_tune.lead_and_backing(data, rate)
+        lead, behind = remix_vocal.lead_and_backing(data, rate)
 
         assert lead.shape == behind.shape == data.shape
         assert np.allclose(lead + behind, data, atol=1e-5)
@@ -131,12 +54,12 @@ def test_only_the_lead_voice_is_retuned_and_the_backing_voices_return(
 def test_without_the_voice_model_the_whole_vocal_is_retuned(monkeypatch):
     import numpy as np
 
-    from korshmer.audio_processing import mdx_vocals, new_tune
+    from korshmer.audio_processing import mdx_vocals, remix_vocal
 
     monkeypatch.setattr(mdx_vocals, "ensure_mdx_model", lambda **_kw: None)
     data = np.ones((100, 2), dtype=np.float32)
 
-    lead, behind = new_tune.lead_and_backing(data, 44100)
+    lead, behind = remix_vocal.lead_and_backing(data, 44100)
 
     assert behind is None and np.array_equal(lead, data)
 
@@ -205,3 +128,10 @@ def test_the_backing_plays_the_new_chords():
     assert composition.bar_chords[0] == {9, 0, 4}
     assert composition.bar_chords[2] == {5, 9, 0}
     assert composition.bar_chords[7] == {5, 9, 0}
+
+
+def test_the_key_of_the_new_chords_is_kept():
+    harmony = RemixHarmony("A", "Minor", 120.0)
+
+    assert harmony.key == "A Minor"
+    assert harmony.pitches == frozenset({9, 11, 0, 2, 4, 5, 7})

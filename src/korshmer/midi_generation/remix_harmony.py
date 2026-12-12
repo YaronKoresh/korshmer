@@ -31,14 +31,8 @@ class RemixHarmony:
     root: str
     scale: str
     bpm: float
-    grid_offset: float
-    chords: tuple
     composition: object = None
     options: object = None
-
-    @property
-    def bar_s(self):
-        return 240.0 / self.bpm
 
     @property
     def key(self):
@@ -48,25 +42,6 @@ class RemixHarmony:
     def pitches(self):
         tonic = NOTE_NAMES.index(self.root)
         return frozenset((tonic + step) % 12 for step in SCALES[self.scale])
-
-    def chord_at(self, seconds):
-        index = math.floor((seconds - self.grid_offset) / self.bar_s)
-        if 0 <= index < len(self.chords):
-            return self.chords[index]
-        return None
-
-
-def rooted(chord):
-    """A triad's pitch classes, its root first."""
-    if not chord:
-        return None
-    tones = set(chord)
-    for root in sorted(tones):
-        if (root + 7) % 12 in tones or (root + 6) % 12 in tones:
-            if (root + 3) % 12 in tones or (root + 4) % 12 in tones:
-                rest = sorted(tones - {root}, key=lambda p: (p - root) % 12)
-                return (root, *rest)
-    return tuple(sorted(tones))
 
 
 def detected_key(pm):
@@ -221,15 +196,6 @@ def plan_harmony(existing, choice, bpm, tracks, grid_offset=None, seed=None):
     )
     options = replace(options, progression=progression)
     composition = compose(options, existing=existing)
-    chords = tuple(rooted(chord) for chord in composition.bar_chords)
-    if not any(chords):
+    if not any(composition.bar_chords):
         return None
-    return RemixHarmony(
-        root,
-        scale,
-        float(bpm),
-        float(composition.grid_offset),
-        chords,
-        composition,
-        options,
-    )
+    return RemixHarmony(root, scale, float(bpm), composition, options)
