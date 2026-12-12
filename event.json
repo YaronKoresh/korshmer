@@ -1,0 +1,1 @@
+{"body":"The level boxes in track and audio clip rows show no numbers on Windows. Expected: the percent value is readable.","id":6959368904,"kind":"issue","pr":75,"state":"open","title":"Level percent numbers are not visible","user":{"login":"YaronKoresh"},"action":"opened"}
