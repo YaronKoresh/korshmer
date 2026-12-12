@@ -1279,8 +1279,9 @@ class ArrangerTimeline(QWidget):
         self.tempo_changed.emit(float(self.piano_roll.tempo))
         self.clip_edit_status.emit(
             f"{CLIP_BEST_TEMPO_LABEL}: the editor now runs at {bpm:g} BPM "
-            f"(balanced {choices.balanced:g}, a semitone faster "
-            f"{choices.faster:g}, a semitone slower {choices.slower:g})"
+            f"(from {choices.slowest:g} through {choices.slower:g}, "
+            f"{choices.balanced:g} and {choices.faster:g} to "
+            f"{choices.fastest:g})"
         )
         self.stretch_clips_to_tempo()
 

@@ -22,15 +22,25 @@ BALANCED_TIP = (
     "stretches them least."
 )
 RANGE_TEXT = "The clips sound natural from {slowest:g} to {fastest:g} BPM."
-FASTER_LABEL = "A semitone faster: {bpm:g} BPM"
-FASTER_TIP = (
-    "The balanced tempo sped up by the step of one semitone, about 6% "
-    "faster, for more energy."
+FASTEST_LABEL = "Fastest: {bpm:g} BPM"
+FASTEST_TIP = (
+    "The fastest tempo at which the clips still sound natural, or two "
+    "semitone steps above the balanced tempo when they share no such range."
 )
-SLOWER_LABEL = "A semitone slower: {bpm:g} BPM"
+FASTER_LABEL = "Faster: {bpm:g} BPM"
+FASTER_TIP = (
+    "Halfway between the balanced and the fastest tempo, or one semitone "
+    "step above the balanced tempo when the clips share no natural range."
+)
+SLOWER_LABEL = "Slower: {bpm:g} BPM"
 SLOWER_TIP = (
-    "The balanced tempo slowed down by the step of one semitone, about 6% "
-    "slower, for a calmer feel."
+    "Halfway between the balanced and the slowest tempo, or one semitone "
+    "step below the balanced tempo when the clips share no natural range."
+)
+SLOWEST_LABEL = "Slowest: {bpm:g} BPM"
+SLOWEST_TIP = (
+    "The slowest tempo at which the clips still sound natural, or two "
+    "semitone steps below the balanced tempo when they share no such range."
 )
 
 
@@ -42,7 +52,7 @@ class BestTempoDialog(QDialog):
         text = QLabel(BEST_TEMPO_TEXT)
         text.setWordWrap(True)
         layout.addWidget(text)
-        if choices.slowest is not None and choices.fastest is not None:
+        if choices.natural:
             span = QLabel(
                 RANGE_TEXT.format(
                     slowest=choices.slowest, fastest=choices.fastest
@@ -54,17 +64,22 @@ class BestTempoDialog(QDialog):
         self.group = QButtonGroup(self)
         self.options = []
         for label, tip, bpm in (
-            (BALANCED_LABEL, BALANCED_TIP, choices.balanced),
+            (FASTEST_LABEL, FASTEST_TIP, choices.fastest),
             (FASTER_LABEL, FASTER_TIP, choices.faster),
+            (BALANCED_LABEL, BALANCED_TIP, choices.balanced),
             (SLOWER_LABEL, SLOWER_TIP, choices.slower),
+            (SLOWEST_LABEL, SLOWEST_TIP, choices.slowest),
         ):
+            if bpm is None:
+                continue
             button = QRadioButton(label.format(bpm=bpm))
             button.setToolTip(tip)
             button.setAccessibleName(button.text())
             self.group.addButton(button)
             layout.addWidget(button)
             self.options.append((button, bpm))
-        self.options[0][0].setChecked(True)
+            if label == BALANCED_LABEL:
+                button.setChecked(True)
 
         buttons = QHBoxLayout()
         buttons.addStretch()

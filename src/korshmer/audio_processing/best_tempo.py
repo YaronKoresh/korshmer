@@ -25,6 +25,7 @@ class TempoChoices:
     slower: float
     slowest: float | None = None
     fastest: float | None = None
+    natural: bool = False
 
 
 def same_pulse(bpm, near):
@@ -115,12 +116,19 @@ def tempo_choices(tempos, ranges=None):
     if balanced is None:
         return None
     limits = shared_range(ranges, balanced) if ranges else None
-    if limits is not None:
-        balanced = 0.5 * (limits[0] + limits[1])
+    if limits is None:
+        slower, faster = balanced / SEMITONE, balanced * SEMITONE
+        slowest, fastest = slower / SEMITONE, faster * SEMITONE
+    else:
+        slowest, fastest = limits
+        balanced = 0.5 * (slowest + fastest)
+        slower = 0.5 * (slowest + balanced)
+        faster = 0.5 * (balanced + fastest)
     return TempoChoices(
         balanced=round(balanced, DECIMALS),
-        faster=round(balanced * SEMITONE, DECIMALS),
-        slower=round(balanced / SEMITONE, DECIMALS),
-        slowest=None if limits is None else round(limits[0], DECIMALS),
-        fastest=None if limits is None else round(limits[1], DECIMALS),
+        faster=round(faster, DECIMALS),
+        slower=round(slower, DECIMALS),
+        slowest=round(slowest, DECIMALS),
+        fastest=round(fastest, DECIMALS),
+        natural=limits is not None,
     )
