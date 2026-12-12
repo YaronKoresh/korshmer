@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 from PySide6.QtWidgets import QApplication
+from scipy import signal
 
 from korshmer.audio_processing import clip_polish, clip_versions
 from korshmer.audio_processing.clip_polish import ClipAudio, ClipFixCancelled
@@ -126,7 +127,8 @@ def test_effects_do_not_come_back_on_a_fixed_rhythm(tmp_path, style):
             or style == clip_versions.SCRATCH
         )
         strengths |= {event[3] for event in take["events"]}
-    assert len(lengths) >= 3 and len(strengths) > len(takes)
+    assert len(lengths) >= (3 if style == clip_versions.GLITCH else 2)
+    assert len(strengths) > len(takes)
 
 
 def test_glitches_mark_the_drop_and_the_break(tmp_path):
@@ -290,13 +292,14 @@ def test_a_scratch_moves_the_record_forward_and_back_again():
     assert back[-1] < forward[-1]
 
 
-def test_the_chirp_closes_the_fader_on_the_way_back():
+def test_the_chirp_cuts_the_fader_at_the_end_of_each_stroke():
     flat = np.ones((RATE, 1), dtype=np.float32)
 
     gain = clip_versions.scratch_piece(flat, 0, 22050, RATE, "chirp")[:, 0]
 
-    assert gain[int(0.25 * 22050)] > 0.5
-    assert gain[int(0.75 * 22050)] == pytest.approx(0.0, abs=1e-6)
+    assert gain[int(0.15 * 22050)] > 0.5 and gain[int(0.65 * 22050)] > 0.5
+    assert gain[int(0.4 * 22050)] == pytest.approx(0.0, abs=1e-6)
+    assert gain[int(0.9 * 22050)] == pytest.approx(0.0, abs=1e-6)
 
 
 def test_a_slow_scratch_sounds_darker_than_a_fast_one():
@@ -350,6 +353,73 @@ def test_a_slow_stroke_is_still_heard_like_a_real_record():
     gain = clip_versions.scratch_piece(flat, 0, 22050, RATE, "baby")[:, 0]
 
     assert np.mean(gain > 0.5) > 0.8
+
+
+def _sung_song(bars=8):
+    rng = np.random.default_rng(0)
+    beat = int(BEAT * RATE)
+    song = np.zeros(4 * bars * beat)
+    time = np.arange(song.size) / RATE
+    song += 0.3 * np.sin(2 * np.pi * 55 * time)
+    snare = rng.standard_normal(4000) * np.exp(-np.arange(4000) / 600)
+    for number in range(4 * bars):
+        song[number * beat : number * beat + 4000] += 0.6 * snare
+    notes = []
+    for bar in range(bars):
+        at = int((4 * bar + 1.5) * beat)
+        span = np.arange(int(0.6 * RATE)) / RATE
+        voice = signal.sawtooth(2 * np.pi * 130 * span)
+        voice *= np.minimum(1.0, span / 0.01) * np.exp(-span * 1.5)
+        song[at : at + span.size] += 0.4 * voice
+        notes.append(at)
+    song = (0.9 * song / np.abs(song).max()).astype(np.float32)
+    return np.stack([song, song], axis=1), notes
+
+
+def test_the_scratch_sample_is_a_sung_note_not_a_drum_hit():
+    song, notes = _sung_song()
+    beat = int(BEAT * RATE)
+
+    starts = clip_versions.scratch_samples(
+        song.mean(axis=1), RATE, 0, song.shape[0], beat
+    )
+
+    assert starts
+    for start in starts:
+        assert min(abs(start - note) for note in notes) < 0.1 * beat
+
+
+def test_the_scratch_record_keeps_the_voice_and_drops_drums_and_bass():
+    song, notes = _sung_song()
+    beat = int(BEAT * RATE)
+    plain = song[notes[2] : notes[2] + beat, 0]
+
+    record = clip_versions.scratch_record(song, notes[2], RATE, beat)[:, 0]
+
+    def shares(audio):
+        power = np.abs(np.fft.rfft(audio)) ** 2
+        hz = np.fft.rfftfreq(audio.size, 1 / RATE)
+        total = power.sum()
+        return power[hz < 80].sum() / total, power[hz > 4000].sum() / total
+
+    bass, noise = shares(record)
+    plain_bass, plain_noise = shares(plain)
+    assert bass < 0.2 * plain_bass and noise < 0.5 * plain_noise
+
+
+def test_a_scratch_bends_the_pitch_with_the_speed_of_the_hand():
+    time = np.arange(2 * RATE) / RATE
+    tone = np.sin(2 * np.pi * 220 * time).astype(np.float32)[:, None]
+    length = RATE // 2
+
+    offsets, fader = clip_versions.scratch_motion("baby", length)
+    piece = clip_versions._render(tone, 1000, offsets, fader, RATE)[:, 0]
+
+    speed = np.abs(np.gradient(offsets))
+    peak = int(np.argmax(speed[: length // 2]))
+    window = piece[peak - 1024 : peak + 1024] * np.hanning(2048)
+    heard = np.argmax(np.abs(np.fft.rfft(window, 16384))) * RATE / 16384
+    assert heard == pytest.approx(220 * speed[peak], rel=0.08)
 
 
 def test_two_strokes_by_hand_are_not_identical():
