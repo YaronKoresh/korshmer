@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Remixes and layers in a chosen style use that style's instruments.
+- Track and clip level boxes show their percent numbers on Windows.
 
 ## [1.7.0] - 2026-12-12
 
