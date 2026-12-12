@@ -1,0 +1,1 @@
+{"body":"The balanced BPM equals the clip's own tempo. Expected: an audio-based analysis.","id":6961388990,"kind":"issue","pr":79,"state":"closed","title":"Balanced BPM ignores how fast or slow the clip can go","user":{"login":"YaronKoresh"},"action":"closed"}
