@@ -27,7 +27,7 @@ CALL_ENDS = (2, 4, -3)
 ANSWER_END = 0
 FIT_WEIGHT = 1.5
 UNCHANGED_PENALTY = 50.0
-GLIDE_S = 0.04
+SHIFT_RATE = 24.0
 HELD_REACH = 1.0
 BRIDGE_S = 0.09
 EDGE_S = 0.03
@@ -35,6 +35,8 @@ PERIODIC_MIN = 0.78
 ANCHOR_S = 0.25
 PERIOD_REACH = 0.03
 FINAL_SMOOTH_S = 0.03
+CONTOUR_WEIGHT = 2.0
+MAX_LEAP = 5
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,15 @@ def _drawn(rng, rhythm, spec, feel, head, end):
     return steps
 
 
+def unsingable_steps(before, after):
+    return sum(
+        (b2 - b1) * (a2 - a1) < 0 or abs(a2 - a1) > max(MAX_LEAP, abs(b2 - b1))
+        for b1, b2, a1, a2 in zip(
+            before, before[1:], after, after[1:], strict=False
+        )
+    )
+
+
 def compose_phrase(rng, line, rhythm, ladder, home, plan):
     spec, feel, mood, shape, head, end = plan
     best, best_score = None, None
@@ -152,6 +163,7 @@ def compose_phrase(rng, line, rhythm, ladder, home, plan):
         if not hooks.sticks(steps, spec):
             score -= hooks.BROKEN_HOOK
         score -= FIT_WEIGHT * miss
+        score -= CONTOUR_WEIGHT * unsingable_steps(line, pitches)
         if changed_share(line, pitches) < CHANGED_SHARE:
             score -= UNCHANGED_PENALTY
         score += rng.random() * 0.4
@@ -266,21 +278,42 @@ def sung_notes(centre, runs, shortest):
     return notes
 
 
-def tune_shift(length, notes, targets, glide, centre=None):
+def held_pitch(note, centre=None):
+    if centre is None:
+        return float(note.pitch)
+    sung = centre[note.first : note.last]
+    sung = sung[np.abs(sung - note.pitch) <= HELD_REACH]
+    return float(np.median(sung)) if sung.size else float(note.pitch)
+
+
+def eased(shift, voiced, step):
+    out = np.array(shift, dtype=np.float64)
+    index = np.flatnonzero(voiced)
+    if index.size == 0:
+        return out
+    breaks = np.flatnonzero(np.diff(index) > 1) + 1
+    for run in np.split(index, breaks):
+        part = out[run[0] : run[-1] + 1]
+        ahead, behind = part.copy(), part.copy()
+        for i in range(1, len(part)):
+            ahead[i] = np.clip(
+                ahead[i], ahead[i - 1] - step, ahead[i - 1] + step
+            )
+        for i in range(len(part) - 2, -1, -1):
+            behind[i] = np.clip(
+                behind[i], behind[i + 1] - step, behind[i + 1] + step
+            )
+        out[run[0] : run[-1] + 1] = 0.5 * (ahead + behind)
+    return out
+
+
+def tune_shift(length, notes, targets, step, centre=None):
     shift = np.zeros(length)
     voiced = np.zeros(length, dtype=bool)
     for note, target in zip(notes, targets, strict=True):
-        held = note.pitch
-        if centre is not None:
-            held = np.clip(
-                centre[note.first : note.last],
-                note.pitch - HELD_REACH,
-                note.pitch + HELD_REACH,
-            )
-        shift[note.first : note.last] = target - held
+        shift[note.first : note.last] = target - held_pitch(note, centre)
         voiced[note.first : note.last] = True
-    smoothed = uniform_filter1d(shift, max(glide, 1), mode="nearest")
-    return np.where(voiced, smoothed, 0.0)
+    return np.where(voiced, eased(shift, voiced, step), 0.0)
 
 
 def bridged(values, runs, longest):
@@ -441,7 +474,7 @@ def sing_new_tune(
     targets = follow_anchors(
         notes, targets, pitches, int(ANCHOR_S / hop_s), phrase_gap
     )
-    shift = tune_shift(len(smooth), notes, targets, int(GLIDE_S / hop_s), held)
+    shift = tune_shift(len(smooth), notes, targets, SHIFT_RATE * hop_s, held)
     pitch = widened(bridged(smooth, runs, gap), sung_runs, edge)
     shift = widened(shift, sung_runs, edge)
     keep = pitched(mono, librosa.midi_to_hz(pitch), runs, max(gap, edge))

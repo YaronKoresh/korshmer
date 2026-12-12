@@ -56,7 +56,7 @@ def test_each_seed_sings_its_own_tune():
 def test_notes_glide_to_their_new_pitch_and_rests_stay_put():
     notes = _notes((60, 64), length=30, gap=10)
 
-    shift = new_tune.tune_shift(80, notes, [62, 62], glide=4)
+    shift = new_tune.tune_shift(80, notes, [62, 62], step=0.5)
 
     assert shift[10] == pytest.approx(2.0)
     assert shift[50] == pytest.approx(-2.0)
@@ -135,13 +135,14 @@ def test_a_real_step_still_starts_a_new_note():
     assert [(n.first, n.pitch) for n in notes] == [(0, 60), (30, 62)]
 
 
-def test_a_drifting_note_lands_steady_on_its_new_pitch():
+def test_a_drifting_note_lands_on_its_new_pitch_and_keeps_its_life():
     centre = np.linspace(59.7, 60.3, 40)
     notes = new_tune.sung_notes(centre, [(0, 40)], shortest=13)
 
-    shift = new_tune.tune_shift(40, notes, [62], glide=1, centre=centre)
+    shift = new_tune.tune_shift(40, notes, [62], step=1.0, centre=centre)
 
-    assert np.allclose(centre + shift, 62.0)
+    assert np.mean(centre + shift) == pytest.approx(62.0)
+    assert np.ptp(centre + shift) == pytest.approx(np.ptp(centre))
 
 
 def test_a_short_break_in_a_note_moves_with_it():

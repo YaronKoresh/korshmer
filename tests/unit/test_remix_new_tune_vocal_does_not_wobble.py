@@ -1,5 +1,6 @@
 import librosa
 import numpy as np
+import pytest
 
 from korshmer.audio_processing import new_tune
 
@@ -50,6 +51,24 @@ def test_a_pitch_glitch_cannot_swing_the_shift_far():
     centre = np.full(20, 60.0)
     centre[8:11] = 72.0
 
-    shift = new_tune.tune_shift(20, notes, [62], glide=1, centre=centre)
+    shift = new_tune.tune_shift(20, notes, [62], step=1.0, centre=centre)
 
     assert np.all(np.abs(shift - 2.0) <= new_tune.HELD_REACH + 1e-9)
+
+
+def test_a_note_change_ramps_instead_of_jumping():
+    notes = [new_tune.SungNote(0, 20, 60), new_tune.SungNote(20, 40, 60)]
+
+    shift = new_tune.tune_shift(40, notes, [60, 64], step=0.5)
+
+    assert shift[0] == 0.0 and shift[-1] == 4.0
+    assert np.max(np.abs(np.diff(shift))) <= 0.5 + 1e-9
+
+
+def test_a_sung_note_keeps_its_own_vibrato():
+    centre = 60.0 + 0.3 * np.sin(np.arange(60) / 3.0)
+    notes = [new_tune.SungNote(0, 60, 60)]
+
+    shift = new_tune.tune_shift(60, notes, [62], step=1.0, centre=centre)
+
+    assert np.ptp(centre + shift) == pytest.approx(np.ptp(centre))
