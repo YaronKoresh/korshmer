@@ -260,7 +260,7 @@ def test_scratches_are_cut_in_rarely_and_close_the_clip(tmp_path):
     assert _changed(before, after).size < 0.12 * before.size
 
 
-def test_scratches_sit_under_the_music_instead_of_over_it(tmp_path):
+def test_scratches_ride_with_the_music_without_jumping_out(tmp_path):
     path, before = _loop(tmp_path / "loop.wav")
 
     result = _version(path, "scratch", folder=tmp_path)
@@ -270,7 +270,7 @@ def test_scratches_sit_under_the_music_instead_of_over_it(tmp_path):
         level = np.mean(after[first:last] ** 2) / np.mean(
             before[first:last] ** 2
         )
-        assert 10 * np.log10(level) < 1.5
+        assert 10 * np.log10(level) < 3.0
 
 
 def test_a_scratch_moves_the_record_forward_and_back_again():
@@ -318,8 +318,38 @@ def test_a_scratch_hand_moves_the_record_at_a_turntable_speed(fill, length):
 
     offsets, _fader = clip_versions.scratch_motion(fill, length, rng=rng)
 
-    fastest = np.abs(np.gradient(offsets)).max()
-    assert 1.0 < fastest < 4.0
+    speed = np.abs(np.gradient(offsets))
+    assert 0.3 < speed.max() < 2.0
+    assert speed.mean() < 1.0
+
+
+def test_scratch_strokes_are_no_shorter_than_an_eighth_of_a_beat(tmp_path):
+    path, _before = _loop(tmp_path / "loop.wav", bars=32)
+
+    for take in _takes(path, "scratch", tmp_path, range(1, 6)):
+        for _fill, first, last, _mix in take["events"]:
+            assert last - first >= BEAT / 8 * RATE - 2
+
+
+def test_a_scratch_keeps_the_low_body_of_its_sample():
+    time = np.arange(2 * RATE) / RATE
+    voice = 0.5 * np.sin(2 * np.pi * 150 * time).astype(np.float32)[:, None]
+
+    piece = clip_versions._vinyl(
+        clip_versions.scratch_piece(voice, 1000, 11025, RATE, "baby"), RATE
+    )[:, 0]
+
+    spectrum = np.abs(np.fft.rfft(piece)) ** 2
+    hz = np.fft.rfftfreq(piece.size, 1 / RATE)
+    assert spectrum[hz < 400].sum() > 0.5 * spectrum.sum()
+
+
+def test_a_slow_stroke_is_still_heard_like_a_real_record():
+    flat = np.ones((RATE, 1), dtype=np.float32)
+
+    gain = clip_versions.scratch_piece(flat, 0, 22050, RATE, "baby")[:, 0]
+
+    assert np.mean(gain > 0.5) > 0.8
 
 
 def test_two_strokes_by_hand_are_not_identical():

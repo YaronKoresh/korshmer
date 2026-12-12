@@ -86,29 +86,36 @@ SPOT_MIX = {
     "gap": (0.6, 0.9),
     "spark": (0.4, 0.7),
 }
-SCRATCH_BED = 0.7
+SCRATCH_BED = 0.55
 SCRATCH_LEVEL = 0.8
 SCRATCH_GAP_LEVEL = 0.6
 SCRATCH_SAMPLES = 3
-SCRATCH_REACH_SHARE = 0.6
+SCRATCH_REACH_SHARE = 0.35
+SCRATCH_FILL_REACH = {"transformer": 0.6, "tear": 0.85, "flare": 0.9}
+SCRATCH_STOP_SPEED = 0.12
+SCRATCH_SHORTEST = 2
+SCRATCH_BODY_HZ = 250.0
+SCRATCH_BODY = 0.9
+SCRATCH_TOP_HZ = 8000.0
+SCRATCH_BODY_SHARE_HZ = 1000.0
 SCRATCH_REACH_MOST_BEATS = 0.5
 SCRATCH_HAND_REACH = (0.8, 1.15)
 SCRATCH_HAND_SKEW = (0.05, 0.3)
 SCRATCH_PAD = 64
 SCRATCH_ALIAS_SHARE = 0.45
 SCRATCH_ALIAS_ORDER = 8
-SCRATCH_HISS = 0.06
-SCRATCH_HISS_HZ = (1500.0, 7000.0)
+SCRATCH_HISS = 0.025
+SCRATCH_HISS_HZ = (600.0, 4000.0)
 SCRATCH_SUSTAIN_FLOOR = 0.5
 SCRATCH_DULL_HZ = 900.0
-SCRATCH_LOW_CUT_HZ = 90.0
-SCRATCH_DRIVE = 1.6
+SCRATCH_LOW_CUT_HZ = 35.0
+SCRATCH_DRIVE = 2.5
 SCRATCH_FULL_SPEED = 1.0
 SCRATCH_STROKE_SHARE = 0.5
 SCRATCH_CUT_AT = 0.45
 SCRATCH_FILLS = ("baby", "forward", "chirp", "transformer", "flare", "tear")
 SCRATCH_REPEAT_CHANCE = 0.4
-SCRATCH_STROKES = ((1, 0.25), (2, 0.5), (4, 0.25))
+SCRATCH_STROKES = ((2, 0.35), (4, 0.5), (8, 0.15))
 SCRATCH_SINGLES = ("chirp", "flare", "forward", "baby")
 SHORT_SUMMARY = "it is shorter than one bar, so it was left as it was"
 SILENT_SUMMARY = "it is silent, so it was left as it was"
@@ -716,6 +723,7 @@ def plan_scratches(bars, rng, mono, sample_rate):
         steps = _steps(bars[index][1])
         mix = round(float(rng.uniform(*SPOT_MIX[kind])), 3)
         first, end = _where(rng, kind, detail, steps)
+        first = max(0, min(first, end - SCRATCH_SHORTEST))
         if kind in ("half", "spark"):
             lengths = [end - first]
         else:
@@ -763,6 +771,7 @@ def scratch_motion(fill, length, reach=None, rng=None):
     phase = (np.arange(length) % cycle) / cycle
     if reach is None:
         reach = SCRATCH_REACH_SHARE * cycle
+    reach *= SCRATCH_FILL_REACH.get(fill, 1.0)
     if rng is not None:
         reach *= float(rng.uniform(*SCRATCH_HAND_REACH))
         skew = float(rng.uniform(*SCRATCH_HAND_SKEW))
@@ -793,7 +802,7 @@ def _render(record, start, offsets, fader, sample_rate, rng=None):
     positions = start + offsets
     speed = np.abs(np.gradient(positions))
     moving = np.clip(speed / SCRATCH_FULL_SPEED, 0.0, 1.0)
-    gain = np.sqrt(moving) * fader
+    gain = np.clip(speed / SCRATCH_STOP_SPEED, 0.0, 1.0) * fader
     ramp = max(1, int(GATE_RAMP_S * sample_rate))
     gain = np.convolve(gain, np.ones(ramp) / ramp, mode="same")
     heard = _needle(record, positions, sample_rate)
@@ -822,6 +831,14 @@ def scratch_samples(mono, sample_rate, first, last, beat_length):
         return []
     seconds, weights = clip_tempo.onsets(region, sample_rate)
     hit = max(1, beat_length // 8)
+    sos = signal.butter(
+        FILTER_ORDER,
+        SCRATCH_BODY_SHARE_HZ,
+        btype="lowpass",
+        fs=sample_rate,
+        output="sos",
+    )
+    low = signal.sosfilt(sos, mono)
     scores = []
     for second, weight in zip(seconds, weights, strict=True):
         start = first + int(second * sample_rate)
@@ -830,7 +847,10 @@ def scratch_samples(mono, sample_rate, first, last, beat_length):
         attack = _rms(mono[start : start + hit])
         body = _rms(mono[start + hit : start + beat_length // 2])
         sustain = min(1.0, body / attack) if attack > 0 else 0.0
-        scores.append((weight * (SCRATCH_SUSTAIN_FLOOR + sustain), start))
+        heard = slice(start, start + beat_length // 2)
+        weight_low = _rms(low[heard]) / max(_rms(mono[heard]), 1e-9)
+        score = weight * (SCRATCH_SUSTAIN_FLOOR + sustain) * weight_low
+        scores.append((score, start))
     starts = [start for _score, start in sorted(scores, reverse=True)]
     starts = starts[:SCRATCH_SAMPLES]
     if not starts:
@@ -844,7 +864,14 @@ def scratch_samples(mono, sample_rate, first, last, beat_length):
 
 def _vinyl(piece, sample_rate):
     piece = _filtered(piece, sample_rate, "highpass", SCRATCH_LOW_CUT_HZ)
-    return (np.tanh(SCRATCH_DRIVE * piece) / SCRATCH_DRIVE).astype(np.float32)
+    body = _filtered(piece, sample_rate, "lowpass", SCRATCH_BODY_HZ)
+    piece = piece + np.float32(SCRATCH_BODY) * body
+    level = float(np.max(np.abs(piece))) if piece.size else 0.0
+    if level > 0:
+        piece = piece / np.float32(level)
+    piece = np.tanh(SCRATCH_DRIVE * piece) / np.tanh(SCRATCH_DRIVE)
+    piece = _filtered(piece, sample_rate, "lowpass", SCRATCH_TOP_HZ)
+    return piece.astype(np.float32)
 
 
 def _routines(events):
