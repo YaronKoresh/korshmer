@@ -141,6 +141,9 @@ INSTRUMENT_MIN_WIDTH = 64
 PAN_HELP = "Drag to pan left or right. Double-click to return to the centre."
 GESTURE_KEYS = (QEvent.Type.KeyPress, QEvent.Type.Wheel)
 LEVEL_BOX_WIDTH = 50
+LEVEL_BOX_ROOM = 14
+LEVEL_FIELD_INSET = 3
+LEVEL_BOX_STYLE = "QSpinBox { padding: 3px 2px; }"
 LEVEL_HELP = (
     "Level in percent. Type a number and press Enter, or use the Up and "
     "Down arrow keys to move in steps of 5."
@@ -201,14 +204,46 @@ class PanSlider(QSlider):
         self.setValue(0)
 
 
+class LevelBox(QSpinBox):
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self.fit_widest()
+            self.fit_field()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_field()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.fit_field()
+
+    def fit_field(self):
+        field = self.lineEdit()
+        place = field.geometry()
+        width = self.width() - 2 * LEVEL_FIELD_INSET
+        if width > 0 and place.width() < width:
+            field.setGeometry(
+                LEVEL_FIELD_INSET, place.y(), width, place.height()
+            )
+
+    def fit_widest(self):
+        widest = self.fontMetrics().horizontalAdvance(
+            f"{self.maximum()}{self.suffix()}"
+        )
+        self.setFixedWidth(max(LEVEL_BOX_WIDTH, widest + LEVEL_BOX_ROOM))
+
+
 def make_level_box(percent, maximum, on_change):
-    box = QSpinBox()
+    box = LevelBox()
     box.setRange(0, int(maximum))
     box.setSingleStep(LEVEL_STEP)
     box.setSuffix("%")
     box.setValue(int(round(percent)))
-    box.setFixedWidth(LEVEL_BOX_WIDTH)
     box.setButtonSymbols(QAbstractSpinBox.NoButtons)
+    box.setStyleSheet(LEVEL_BOX_STYLE)
+    box.fit_widest()
     box.setAlignment(Qt.AlignCenter)
     box.setKeyboardTracking(False)
     box.setToolTip(LEVEL_HELP)
