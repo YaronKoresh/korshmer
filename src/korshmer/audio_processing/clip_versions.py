@@ -22,32 +22,53 @@ FILTER_ORDER = 2
 LOWEST_HZ = 30.0
 HIGHEST_SHARE = 0.45
 ROLL_SHARES = (0.5, 0.25, 0.125, 0.125)
-ROLL_GRAINS = (0.25, 0.125, 0.0625, 0.03125)
+ROLL_RATES = (
+    (0.25, 0.125, 0.0625, 0.03125),
+    (0.125, 0.0625, 1 / 24, 1 / 48),
+    (0.25, 0.125, 1 / 24, 1 / 48),
+)
 ROLL_RISE_SEMITONES = 7.0
 ROLL_HIGHPASS_HZ = (30.0, 1400.0)
 ROLL_SWELL = (0.75, 1.1)
+ROLL_ACCENT = 0.8
+ROLL_TAKES = (0, 0, 1, 2)
 TAPE_LOWPASS_HZ = (16000.0, 500.0)
 TAPE_CURVE = 1.6
-HALF_TIME_LOWPASS_HZ = 5000.0
-FREEZE_GRAIN_S = 0.045
-FREEZE_DIVE = 0.5
-FREEZE_LOWPASS_HZ = (12000.0, 900.0)
+HALF_TIME_GRAIN_S = 0.04
+HALF_TIME_LOWPASS_HZ = (12000.0, 3500.0)
+DIVE_PATTERNS = ((4, 4, 2, 2, 1, 1, 1, 1), (2, 2, 2, 2, 2, 2, 1, 1, 1, 1))
+DIVE_SEMITONES = 12.0
+DIVE_LOWPASS_HZ = (14000.0, 900.0)
 REVERB_DECAY = 5.0
 REVERSE_LOW_CUT_HZ = 150.0
 REVERSE_LEVEL = 0.9
+FLIP_SIXTEENTHS = (4, 2)
 OVERLAY_DUCK = 0.35
 GATE_PATTERNS = (
     (1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1),
     (1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0),
     (1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 1),
+    (1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1),
+    (1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1),
 )
 GATE_SPREAD = 0.35
 GATE_HIGHPASS_HZ = (30.0, 600.0)
-STUTTER_GRAIN = 0.25
-STUTTER_GRAINS = (0.25, 0.125)
-STUTTER_GATE = 0.7
-STUTTER_DECAY = 0.93
-STUTTER_LOWPASS_HZ = (16000.0, 2500.0)
+STUTTER_PATTERNS = (
+    (2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1),
+    (3, 3, 2, 3, 3, 2),
+    (3, 3, 4, 2, 1, 1, 1, 1),
+    (4, 2, 2, 3, 3, 2),
+    (2, 1, 1, 2, 1, 1, 2, 2, 1, 1, 1, 1),
+    (1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 2, 2),
+)
+STUTTER_CHOPS = ((0,), (0, 0, 2, 0), (0, 2), (0, 0, 0, 3))
+STUTTER_LIFTS = ((), (7.0, 12.0), (5.0, 7.0), (12.0,), (-5.0, -12.0))
+STUTTER_GATE = (0.55, 0.85)
+STUTTER_DECAY = 0.97
+STUTTER_ACCENT = 0.8
+GROOVE_HZ = 200.0
+GROOVE_KEEP_CHANCE = 0.65
+GROOVE_PREROLL_S = 0.05
 THROW_DELAY_BEATS = 0.375
 THROW_TAKE_BEATS = 0.25
 THROW_REPEATS = 8
@@ -134,27 +155,37 @@ GLITCH_NAMES = {
     "roll": "stutter build",
     "tape_stop": "tape stop",
     "half_time": "half-time drop",
-    "freeze": "freeze dive",
+    "dive": "stutter dive",
     "reverse": "reverse swell",
+    "flip": "reverse chop",
     "gate": "rhythm gate",
     "stutter": "stutter edit",
     "throw": "delay throw",
     "dropout": "breath",
 }
 SPOT_GLITCHES = {
-    "rise": (("roll", (8, 16)), ("reverse", (4, 8)), ("gate", (16,))),
-    "fall": (("tape_stop", (4, 8)), ("freeze", (4,)), ("half_time", (8,))),
-    "turn": (("reverse", (4, 8)), ("roll", (4, 8)), ("stutter", (4,))),
-    "end": (("tape_stop", (8, 16)), ("freeze", (4, 8))),
+    "rise": (("roll", (8, 16)), ("reverse", (4, 8)), ("gate", (8, 16))),
+    "fall": (("tape_stop", (4, 8)), ("dive", (4, 8)), ("half_time", (8, 16))),
+    "turn": (
+        ("reverse", (4, 8)),
+        ("roll", (4, 8)),
+        ("stutter", (4, 8)),
+        ("flip", (4, 8)),
+    ),
+    "end": (("tape_stop", (8, 16)), ("dive", (8, 16)), ("half_time", (8, 16))),
     "phrase": (
         ("stutter", (2, 4, 8)),
         ("reverse", (4, 8)),
         ("roll", (4, 8)),
+        ("flip", (4, 8)),
+        ("gate", (8, 16)),
     ),
+    "half": (("stutter", (2, 4)), ("flip", (2, 4))),
 }
-GLITCH_SPOTS = ("turn", "end", "phrase", "gap")
+GLITCH_SPOTS = ("turn", "end", "phrase", "half", "gap")
 OVERLAY_GLITCHES = ("reverse", "throw")
-LEVELLED_GLITCHES = ("roll", "half_time", "freeze", "stutter")
+LEVELLED_GLITCHES = ("roll", "half_time", "dive", "stutter", "flip")
+GROOVE_GLITCHES = ("gate", "stutter", "flip")
 
 
 def version_seed(path, style, take):
@@ -243,6 +274,13 @@ def _played(source, start, speeds):
     return _read_at(source, start + np.cumsum(steps) - steps[0])
 
 
+def _cut_played(source, start, length, speed):
+    piece = _played(source, start, np.full(length, speed))
+    heard = np.arange(length) * speed
+    piece[heard > length - 1] = 0.0
+    return piece
+
+
 def _swept(piece, sample_rate, kind, first_hz, last_hz):
     length = piece.shape[0]
     if length == 0:
@@ -291,13 +329,38 @@ def _context(ctx, start, length):
     return ctx
 
 
+def _grid(length, ctx):
+    sixteenth = max(1.0, ctx["beat"] / 4)
+    count = max(1, int(round(length / sixteenth)))
+    return np.linspace(0, length, count + 1).astype(int)
+
+
+def _fit(pattern, count):
+    hits, total = [], 0
+    while total < count:
+        for size in reversed(pattern):
+            if total >= count:
+                break
+            take = min(size, count - total)
+            hits.append(take)
+            total += take
+    if len(hits) < 2:
+        hits = [1] * count
+    return hits[::-1]
+
+
+def _choice(rng, options):
+    return options[int(rng.integers(len(options)))]
+
+
 def _roll(source, start, length, sample_rate, ctx=None):
     ctx = _context(ctx, start, length)
+    rates = _choice(ctx["rng"], ROLL_RATES)
     pieces = []
     done = 0
     sections = len(ROLL_SHARES)
     for number, (share, grain_share) in enumerate(
-        zip(ROLL_SHARES, ROLL_GRAINS, strict=True)
+        zip(ROLL_SHARES, rates, strict=True)
     ):
         last = number == sections - 1
         part = length - done if last else int(round(share * length))
@@ -306,10 +369,16 @@ def _roll(source, start, length, sample_rate, ctx=None):
         grain_length = max(16, int(round(grain_share * length)))
         rise = ROLL_RISE_SEMITONES * ctx["amount"] * (done + part / 2) / length
         speed = 2.0 ** (rise / 12.0)
-        grain = _played(source, ctx["downbeat"], np.full(grain_length, speed))
+        grain = _cut_played(source, ctx["downbeat"], grain_length, speed)
         grain = _soft_edges(grain, sample_rate)
         times = -(-part // grain_length)
-        pieces.append(np.tile(grain, (times, 1))[:part])
+        at = done + np.arange(times) * grain_length
+        on_beat = (at % max(1, ctx["beat"])) < grain_length / 2
+        gains = np.where(on_beat, 1.0, ROLL_ACCENT).astype(np.float32)
+        tiled = (
+            np.tile(grain, (times, 1)) * np.repeat(gains, grain_length)[:, None]
+        )
+        pieces.append(tiled[:part])
         done += part
     built = np.concatenate(pieces)
     low, high = ROLL_HIGHPASS_HZ
@@ -330,20 +399,38 @@ def _tape_stop(source, start, length, sample_rate, ctx=None):
 
 
 def _half_time(source, start, length, sample_rate, ctx=None):
-    piece = _played(source, start, np.full(length, 0.5))
-    return _filtered(piece, sample_rate, "lowpass", HALF_TIME_LOWPASS_HZ)
+    grain = max(64, int(HALF_TIME_GRAIN_S * sample_rate))
+    hop = grain // 4
+    window = np.hanning(grain).astype(np.float32)
+    count = length // hop + 2
+    built = np.zeros((count * hop + grain, source.shape[1]), np.float32)
+    weight = np.zeros(built.shape[0], np.float32)
+    for number in range(count):
+        heard = start + int(0.5 * number * hop) - grain // 2
+        positions = heard + np.arange(grain, dtype=np.float64)
+        part = _read_at(source, positions)
+        built[number * hop : number * hop + grain] += part * window[:, None]
+        weight[number * hop : number * hop + grain] += window
+    middle = slice(grain // 2, grain // 2 + length)
+    piece = built[middle] / np.maximum(weight[middle], 1e-3)[:, None]
+    return _swept(piece, sample_rate, "lowpass", *HALF_TIME_LOWPASS_HZ)
 
 
-def _freeze(source, start, length, sample_rate, ctx=None):
-    grain_length = max(16, int(FREEZE_GRAIN_S * sample_rate))
-    share = np.arange(length) / max(length, 1)
-    speeds = 1.0 - (1.0 - FREEZE_DIVE) * share
-    phase = np.cumsum(speeds) % grain_length
-    piece = _read_at(source[start : start + grain_length + 2], phase)
-    window = np.sin(np.pi * phase / grain_length) ** 0.25
-    piece *= window[:, None].astype(np.float32)
-    piece = _swept(piece, sample_rate, "lowpass", *FREEZE_LOWPASS_HZ)
-    tail = max(1, length // 6)
+def _dive(source, start, length, sample_rate, ctx=None):
+    ctx = _context(ctx, start, length)
+    edges = _grid(length, ctx)
+    hits = _fit(_choice(ctx["rng"], DIVE_PATTERNS), edges.size - 1)
+    piece = np.zeros((length, source.shape[1]), dtype=np.float32)
+    step = 0
+    for number, size in enumerate(hits):
+        a, b = edges[step], edges[step + size]
+        share = number / max(1, len(hits) - 1)
+        semitones = -DIVE_SEMITONES * ctx["amount"] * share
+        hit = _played(source, start, np.full(b - a, 2.0 ** (semitones / 12)))
+        piece[a:b] = _soft_edges(hit, sample_rate)
+        step += size
+    piece = _swept(piece, sample_rate, "lowpass", *DIVE_LOWPASS_HZ)
+    tail = max(1, length // 8)
     piece[-tail:] *= np.linspace(1.0, 0.0, tail, dtype=np.float32)[:, None]
     return piece
 
@@ -382,10 +469,22 @@ def _reverse(source, start, length, sample_rate, ctx=None):
     return piece
 
 
+def _flip(source, start, length, sample_rate, ctx=None):
+    ctx = _context(ctx, start, length)
+    edges = _grid(length, ctx)
+    size = _choice(ctx["rng"], FLIP_SIXTEENTHS)
+    piece = np.zeros((length, source.shape[1]), dtype=np.float32)
+    for first in range(0, edges.size - 1, size):
+        a, b = edges[first], edges[min(first + size, edges.size - 1)]
+        part = source[start + a : start + b][::-1]
+        piece[a : a + part.shape[0]] = _soft_edges(part, sample_rate)
+    return piece
+
+
 def _gate(source, start, length, sample_rate, ctx=None):
     ctx = _context(ctx, start, length)
     rng = ctx["rng"]
-    pattern = np.array(GATE_PATTERNS[int(rng.integers(len(GATE_PATTERNS)))])
+    pattern = np.array(_choice(rng, GATE_PATTERNS))
     steps = max(4, int(round(4 * length / max(1, ctx["beat"]))))
     pattern = np.resize(pattern, steps)
     edges = np.linspace(0, length, pattern.size + 1).astype(int)
@@ -413,15 +512,30 @@ def _gate(source, start, length, sample_rate, ctx=None):
 
 def _stutter(source, start, length, sample_rate, ctx=None):
     ctx = _context(ctx, start, length)
-    grain_length = max(16, int(ctx.get("grain", STUTTER_GRAIN) * ctx["beat"]))
-    grain_length = min(grain_length, length)
-    sounding = max(8, int(STUTTER_GATE * grain_length))
-    grain = _soft_edges(source[start : start + sounding], sample_rate)
+    rng = ctx["rng"]
+    edges = _grid(length, ctx)
+    hits = _fit(_choice(rng, STUTTER_PATTERNS), edges.size - 1)
+    chops = _choice(rng, STUTTER_CHOPS)
+    lift = _choice(rng, STUTTER_LIFTS)
+    gate = float(rng.uniform(*STUTTER_GATE))
+    sixteenth = length / (edges.size - 1)
     piece = np.zeros((length, source.shape[1]), dtype=np.float32)
-    for number, at in enumerate(range(0, length, grain_length)):
-        part = grain[: length - at] * np.float32(STUTTER_DECAY**number)
-        piece[at : at + part.shape[0]] = part
-    return _swept(piece, sample_rate, "lowpass", *STUTTER_LOWPASS_HZ)
+    step = 0
+    for number, size in enumerate(hits):
+        a, b = edges[step], edges[step + size]
+        left = len(hits) - number
+        semitones = lift[-left] if left <= len(lift) else 0.0
+        take = start + int(round(chops[number % len(chops)] * sixteenth))
+        sounding = min(b - a, max(8, int(gate * (b - a))))
+        speed = 2.0 ** (semitones / 12)
+        hit = _cut_played(source, take, b - a, speed)[:sounding]
+        hit = _soft_edges(hit, sample_rate)
+        accent = 1.0 if step % 4 == 0 else STUTTER_ACCENT
+        piece[a : a + sounding] = hit * np.float32(
+            accent * STUTTER_DECAY**number
+        )
+        step += size
+    return piece
 
 
 def _throw(source, start, length, sample_rate, ctx=None):
@@ -657,8 +771,9 @@ GLITCH_MAKERS = {
     "roll": _roll,
     "tape_stop": _tape_stop,
     "half_time": _half_time,
-    "freeze": _freeze,
+    "dive": _dive,
     "reverse": _reverse,
+    "flip": _flip,
     "gate": _gate,
     "stutter": _stutter,
     "throw": _throw,
@@ -685,6 +800,21 @@ def _held_level(piece, bed, ceiling):
     return piece
 
 
+def _crossed(audio, sample_rate, kind):
+    sos = signal.butter(
+        FILTER_ORDER, GROOVE_HZ, btype=kind, fs=sample_rate, output="sos"
+    )
+    once = signal.sosfilt(sos, audio, axis=0)
+    return signal.sosfilt(sos, once, axis=0).astype(np.float32)
+
+
+def _over_groove(source, piece, start, sample_rate):
+    pre = min(start, int(GROOVE_PREROLL_S * sample_rate))
+    bed = source[start - pre : start + piece.shape[0]]
+    low = _crossed(bed, sample_rate, "lowpass")[pre:]
+    return _crossed(piece, sample_rate, "highpass") + low
+
+
 def _glitch(source, out, events, sample_rate, rng, enter, downbeats, beat):
     ceiling = float(np.max(np.abs(source))) if source.size else 0.0
     for kind, a, b, mix in events:
@@ -693,18 +823,22 @@ def _glitch(source, out, events, sample_rate, rng, enter, downbeats, beat):
         if length < 2:
             continue
         before = downbeats[downbeats <= a]
+        downbeat = int(before[-1]) if before.size else a
         ctx = {
             "beat": beat,
-            "downbeat": int(before[-1]) if before.size else a,
+            "downbeat": downbeat + _choice(rng, ROLL_TAKES) * beat,
             "amount": mix,
             "rng": rng,
-            "grain": STUTTER_GRAINS[int(rng.integers(len(STUTTER_GRAINS)))],
         }
         piece = GLITCH_MAKERS[kind](source, a, length, sample_rate, ctx)
         if kind in OVERLAY_GLITCHES:
             piece = source[a:b] * np.float32(1.0 - OVERLAY_DUCK * mix) + piece
         elif kind in LEVELLED_GLITCHES:
             piece = _held_level(piece, source[a:b], ceiling)
+        if kind == "gate" or (
+            kind in GROOVE_GLITCHES and rng.random() < GROOVE_KEEP_CHANCE
+        ):
+            piece = _over_groove(source, piece, a, sample_rate)
         peak = float(np.max(np.abs(piece))) if piece.size else 0.0
         if peak > ceiling > 0:
             piece = piece * np.float32(ceiling / peak)
