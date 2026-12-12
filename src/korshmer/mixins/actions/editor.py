@@ -3,6 +3,7 @@ import numbers
 import os
 import shutil
 import time
+from dataclasses import replace
 from functools import partial
 
 import pretty_midi
@@ -10,18 +11,19 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from korshmer.constants import DATA_DIR, FLUID_DIR, NOTE_NAMES, SF3_PATH
 from korshmer.event_bus import Event, publish
-from korshmer.key_finding import find_key, midi_notes
+from korshmer.midi_generation.remix_harmony import (
+    LAYER_MODE,
+    detected_key,
+    remix_options,
+)
 from korshmer.mixins.files import audio_file_filter
 from korshmer.mixins.path_guard import reject_unsafe_path
 from korshmer.utils.tempo import validate_bpm
 
 GENERATOR_TITLE = "MIDI Generator"
 REMIX_TITLE = "Make a Remix"
-REMIX_ROLES = ("drums", "bass", "chords", "pad")
-REMIX_LEAD_ROLE = "counter"
 REMIX_END_NAME = "Remix end"
 REMIX_END_CONTROL = 110
-LAYER_MODE = "Layer over editor"
 REMIX_NO_MELODY = (
     "Remix: no sung melody could be heard in the vocal, so no backing was made"
 )
@@ -92,14 +94,7 @@ class EditorActionsMixin:
 
     @staticmethod
     def _detected_key(pm):
-        notes = midi_notes(pm) if pm is not None else []
-        if notes:
-            try:
-                root_idx, scale = find_key(notes)
-                return NOTE_NAMES[root_idx], scale
-            except Exception as e:
-                logging.debug(f"Key detection fallback: {e}")
-        return "C", "Major"
+        return detected_key(pm)
 
     def on_piano_roll_quantize(self):
         arranger = self._editor()
@@ -293,19 +288,17 @@ class EditorActionsMixin:
 
     @staticmethod
     def _remix_options(choice, plan, root, scale, bpm, tracks, grid_offset):
-        roles = REMIX_ROLES + (REMIX_LEAD_ROLE,) if choice.lead else REMIX_ROLES
-        from korshmer.midi_generation import ComposeOptions
+        return remix_options(
+            choice, plan, root, scale, bpm, tracks, grid_offset
+        )
 
-        return ComposeOptions(
-            root=root,
-            scale=scale,
-            bpm=bpm,
-            style=choice.style,
-            roles=roles,
-            mode=LAYER_MODE,
-            existing_tracks=tracks,
-            grid_offset=grid_offset,
-            skip_empty_edges=plan is None,
+    @staticmethod
+    def _harmony_fits(harmony, plan, bpm):
+        return (
+            harmony is not None
+            and harmony.composition is not None
+            and plan is None
+            and abs(harmony.bpm - bpm) < 1e-6
         )
 
     @staticmethod
@@ -339,7 +332,11 @@ class EditorActionsMixin:
             publish(Event.STATUS_UPDATE, text=REMIX_NO_MELODY)
             QMessageBox.information(self, REMIX_TITLE, REMIX_NO_MELODY)
             return None
-        root, scale = self._detected_key(pm)
+        harmony = getattr(choice, "harmony", None)
+        if harmony is not None:
+            root, scale = harmony.root, harmony.scale
+        else:
+            root, scale = self._detected_key(pm)
         if plan is not None:
             pm = self._held_to(pm, plan.end_s)
         options = self._remix_options(
@@ -352,7 +349,13 @@ class EditorActionsMixin:
             self._editor_grid_offset(),
         )
         try:
-            composition = compose(options, existing=pm)
+            if self._harmony_fits(harmony, plan, bpm):
+                composition = harmony.composition
+                options = replace(
+                    harmony.options, existing_tracks=options.existing_tracks
+                )
+            else:
+                composition = compose(options, existing=pm)
         except Exception as e:
             logging.exception("Remix failed")
             publish(Event.STATUS_UPDATE, text="Remix failed")
@@ -369,7 +372,7 @@ class EditorActionsMixin:
         extras = [
             text
             for text in (
-                "the vocal sings a new tune" if choice.new_tune else "",
+                "new chords around the tuned vocal" if choice.new_tune else "",
                 "a lead melody answers it" if choice.lead else "",
                 plan_summary(plan),
             )

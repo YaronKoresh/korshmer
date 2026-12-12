@@ -11,7 +11,7 @@ from korshmer.audio_processing.remix_structure import RemixChoice
 from korshmer.ui.widgets.material.button import MaterialButton
 
 REMIX_DIALOG_TITLE = "Make a Remix"
-NEW_TUNE_LABEL = "Sing a new tune"
+NEW_TUNE_LABEL = "New chords around the vocal"
 NEW_TUNE_TIP = (
     "Moves the sung notes to a new melody in the same key, "
     "so the vocal sings a different tune with the same words and timing."
