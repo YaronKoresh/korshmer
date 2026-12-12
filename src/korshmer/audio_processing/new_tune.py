@@ -38,6 +38,7 @@ FINAL_SMOOTH_S = 0.03
 CONTOUR_WEIGHT = 2.0
 MAX_LEAP = 5
 MAX_STRETCH = 3
+DROPOUT_S = 0.3
 
 
 @dataclass(frozen=True)
@@ -375,6 +376,23 @@ def bridged(values, runs, longest):
     return out
 
 
+def through_dropouts(values, runs, longest):
+    out = [np.array(value, dtype=np.float64) for value in values]
+    merged = []
+    for start, stop in runs:
+        before = merged[-1][1] if merged else None
+        if before is not None and 0 < start - before <= longest:
+            steps = np.linspace(0.0, 1.0, start - before + 2)[1:-1]
+            for value in out:
+                value[before:start] = value[before - 1] + steps * (
+                    value[start] - value[before - 1]
+                )
+            merged[-1] = (merged[-1][0], stop)
+        else:
+            merged.append((start, stop))
+    return out, merged
+
+
 def joined(runs, longest):
     out = []
     for start, stop in runs:
@@ -507,6 +525,9 @@ def sing_new_tune(
     smooth, runs = found
     hop_s = tuning.HOP / tuning.ANALYSIS_RATE
     centre = tuning._centre(smooth, runs)
+    (smooth, centre), runs = through_dropouts(
+        (smooth, centre), runs, int(DROPOUT_S / hop_s)
+    )
     gap, edge = int(BRIDGE_S / hop_s), int(EDGE_S / hop_s)
     sung_runs = joined(runs, gap)
     held = bridged(centre, runs, gap)

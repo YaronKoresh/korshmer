@@ -94,3 +94,29 @@ def test_the_shift_changes_only_while_the_singer_moves():
 def test_new_intervals_stay_close_to_the_sung_ones():
     assert new_tune.unsingable_steps((60, 62), (60, 66)) == 1
     assert new_tune.unsingable_steps((60, 62), (60, 64)) == 0
+
+
+def test_a_held_note_keeps_one_shift_through_tracking_dropouts():
+    pitch = np.full(120, 80.0)
+    runs = [(0, 20), (32, 55), (65, 90), (100, 120)]
+    for start, stop in zip((20, 55, 90), (32, 65, 100), strict=True):
+        pitch[start:stop] = np.nan
+    (held,), joined = new_tune.through_dropouts([pitch], runs, 15)
+    notes = new_tune.sung_notes(held, joined, 5)
+
+    shift = new_tune.tune_shift(len(held), notes, [77] * len(notes), 0.5, held)
+
+    assert joined == [(0, 120)]
+    assert len(notes) == 1
+    assert np.allclose(shift, -3.0)
+
+
+def test_a_real_pause_is_not_bridged():
+    pitch = np.full(100, 60.0)
+    pitch[40:80] = np.nan
+    (held,), joined = new_tune.through_dropouts(
+        [pitch], [(0, 40), (80, 100)], 15
+    )
+
+    assert joined == [(0, 40), (80, 100)]
+    assert np.isnan(held[40:80]).all()
