@@ -1477,7 +1477,7 @@ def compose(options, existing=None):
         role: palette.choice(profile.programs[role])
         for role in genres.PITCHED_ROLES
     }
-    if layering:
+    if layering and options.style == AUTO_STYLE:
         role_programs = match_palette(palette, profile.programs, existing)
     role_programs["drums"] = profile.kit
     act_count = (total_bars - 1) // ACT_BARS + 1
