@@ -22,6 +22,7 @@ LIKE_REACH = 0.25
 LIKE_STEP = 4
 MIN_SHARED_FRAMES = 10
 TEASER_BARS = 2
+TEASER_REACH = 2.0
 LEVEL_SMOOTH_S = 0.25
 PROFILE_RATE = 22050
 PROFILE_HOP = 512
@@ -220,7 +221,7 @@ def hook_of(sections, profile):
     return (loudest,)
 
 
-def _teaser(spans, section, bar_s, profile):
+def _teaser(spans, section, bar_s):
     inside = [
         (max(start, section[0]), min(end, section[1]))
         for start, end in spans
@@ -235,13 +236,14 @@ def _teaser(spans, section, bar_s, profile):
         if span[1] - first > longest:
             break
         last = span
-    if last is not None:
-        return (
-            max(first - LEAD_S, section[0]),
-            min(last[1] + TAIL_S, section[1]),
-        )
-    cut = _quiet_near(spans, first + longest, 0.5 * bar_s, profile)
-    return (max(first - LEAD_S, section[0]), min(cut, section[1]))
+    if last is None:
+        last = inside[0]
+        if last[1] - first > TEASER_REACH * longest:
+            return None
+    return (
+        max(first - LEAD_S, section[0]),
+        min(last[1] + TAIL_S, section[1]),
+    )
 
 
 def _middle_break(sections):
@@ -275,7 +277,7 @@ def plan_structure(
     pieces = []
     teaser = None
     if hook is not None:
-        teaser = _teaser(spans, sections[hook[0]], bar_s, profile)
+        teaser = _teaser(spans, sections[hook[0]], bar_s)
     shift = _bars_up(origin + bars * bar_s - sung_from, bar_s) * bar_s
     if teaser is not None:
         lead = _shift_to(teaser[0], origin + (bars // 2) * bar_s, bar_s)

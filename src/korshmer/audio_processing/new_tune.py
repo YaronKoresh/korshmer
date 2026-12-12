@@ -27,7 +27,7 @@ CALL_ENDS = (2, 4, -3)
 ANSWER_END = 0
 FIT_WEIGHT = 1.5
 UNCHANGED_PENALTY = 50.0
-SHIFT_RATE = 24.0
+SHIFT_RATE = 40.0
 HELD_REACH = 1.0
 BRIDGE_S = 0.09
 EDGE_S = 0.03
@@ -37,6 +37,7 @@ PERIOD_REACH = 0.03
 FINAL_SMOOTH_S = 0.03
 CONTOUR_WEIGHT = 2.0
 MAX_LEAP = 5
+MAX_STRETCH = 3
 
 
 @dataclass(frozen=True)
@@ -144,7 +145,9 @@ def _drawn(rng, rhythm, spec, feel, head, end):
 
 def unsingable_steps(before, after):
     return sum(
-        (b2 - b1) * (a2 - a1) < 0 or abs(a2 - a1) > max(MAX_LEAP, abs(b2 - b1))
+        (b2 - b1) * (a2 - a1) < 0
+        or abs(a2 - a1) > max(MAX_LEAP, abs(b2 - b1))
+        or abs((a2 - a1) - (b2 - b1)) > MAX_STRETCH
         for b1, b2, a1, a2 in zip(
             before, before[1:], after, after[1:], strict=False
         )
@@ -307,13 +310,58 @@ def eased(shift, voiced, step):
     return out
 
 
+def _transition(centre, way, bounds, need):
+    low, boundary, high = bounds
+    lo = hi = boundary
+    while lo > low and (centre[lo] - centre[lo - 1]) * way > 0:
+        lo -= 1
+    while hi < high - 1 and (centre[hi + 1] - centre[hi]) * way > 0:
+        hi += 1
+    while hi - lo < need and (lo > low or hi < high - 1):
+        lo, hi = max(lo - 1, low), min(hi + 1, high - 1)
+    return lo, hi
+
+
+def follow_singer(shift, notes, helds, centre, step):
+    out = np.array(shift, dtype=np.float64)
+    pairs = zip(notes, notes[1:], helds, helds[1:], strict=False)
+    for first, second, before, after in pairs:
+        if first.last != second.first:
+            continue
+        start, end = out[first.first], shift[second.first]
+        if start == end:
+            continue
+        need = int(np.ceil(abs(end - start) / step))
+        bounds = (
+            (first.first + first.last) // 2,
+            second.first,
+            (second.first + second.last) // 2,
+        )
+        lo, hi = _transition(centre, np.sign(after - before), bounds, need)
+        if hi <= lo:
+            continue
+        sung = centre[lo : hi + 1]
+        ramp = np.linspace(0.0, 1.0, len(sung))
+        if hi - lo >= need and sung[-1] != sung[0]:
+            moved = (sung - sung[0]) / (sung[-1] - sung[0])
+            ramp = np.maximum.accumulate(np.clip(moved, 0.0, 1.0))
+        heard = sung[0] + start + ramp * (sung[-1] + end - sung[0] - start)
+        out[lo : hi + 1] = heard - sung
+    return out
+
+
 def tune_shift(length, notes, targets, step, centre=None):
     shift = np.zeros(length)
     voiced = np.zeros(length, dtype=bool)
-    for note, target in zip(notes, targets, strict=True):
-        shift[note.first : note.last] = target - held_pitch(note, centre)
+    helds = [held_pitch(note, centre) for note in notes]
+    for note, target, held in zip(notes, targets, helds, strict=True):
+        shift[note.first : note.last] = target - held
         voiced[note.first : note.last] = True
-    return np.where(voiced, eased(shift, voiced, step), 0.0)
+    if centre is None:
+        moved = eased(shift, voiced, step)
+    else:
+        moved = follow_singer(shift, notes, helds, centre, step)
+    return np.where(voiced, moved, 0.0)
 
 
 def bridged(values, runs, longest):

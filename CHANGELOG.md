@@ -8,8 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Remix teasers end where the singer pauses, not mid-word.
 - Remixes and layers in a chosen style use that style's instruments.
-- New-tune vocals glide gently, keep vibrato and follow the singer's direction.
+- New-tune vocals change notes with the singer's own timing, without wobbles.
 
 ## [1.7.0] - 2026-12-12
 

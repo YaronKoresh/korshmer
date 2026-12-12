@@ -39,11 +39,13 @@ def test_a_legato_line_moves_to_its_new_notes_without_swoops():
 
     heard = _sung_pitch(sung)
     wanted = np.full(len(heard), np.nan)
+    edge = int(0.1 * RATE / HOP)
     for start, end, pitch in tune.notes:
-        wanted[int(start * RATE / HOP) : int(end * RATE / HOP)] = pitch
+        first, last = int(start * RATE / HOP), int(end * RATE / HOP)
+        wanted[first + edge : last - edge] = pitch
     both = np.isfinite(heard) & np.isfinite(wanted)
     off = np.abs(heard - wanted)[both]
-    assert np.percentile(off, 95) < 0.65
+    assert np.percentile(off, 95) < 0.5
 
 
 def test_a_pitch_glitch_cannot_swing_the_shift_far():
@@ -72,3 +74,23 @@ def test_a_sung_note_keeps_its_own_vibrato():
     shift = new_tune.tune_shift(60, notes, [62], step=1.0, centre=centre)
 
     assert np.ptp(centre + shift) == pytest.approx(np.ptp(centre))
+
+
+def test_the_shift_changes_only_while_the_singer_moves():
+    centre = np.concatenate(
+        [np.full(20, 60.0), np.linspace(60.0, 62.0, 12)[1:], np.full(20, 62.0)]
+    )
+    notes = [new_tune.SungNote(0, 25, 60), new_tune.SungNote(25, 51, 62)]
+
+    shift = new_tune.tune_shift(
+        len(centre), notes, [64, 63], step=1.0, centre=centre
+    )
+
+    assert np.allclose(shift[:19], 4.0) and np.allclose(shift[32:], 1.0)
+    sung = centre + shift
+    assert np.all(np.diff(sung[18:33]) <= 1e-9)
+
+
+def test_new_intervals_stay_close_to_the_sung_ones():
+    assert new_tune.unsingable_steps((60, 62), (60, 66)) == 1
+    assert new_tune.unsingable_steps((60, 62), (60, 64)) == 0
