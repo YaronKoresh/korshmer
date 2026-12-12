@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import types
 
 import pretty_midi
 import pytest
@@ -448,3 +449,57 @@ def test_the_shortcut_dialog_can_put_the_default_keys_back(
     use_shortcut_dialog(monkeypatch, {}, reset=True)
     window.customise_shortcuts_action()
     assert "  Esc - Stop" in window.shortcut_help_text()
+
+
+def test_space_plays_and_pauses_without_an_error(window, monkeypatch):
+    toggles = record_calls(monkeypatch, window.control_bar, "toggle_play")
+    window.tabs.setCurrentWidget(window.arranger)
+    window.arranger.piano_roll.setFocus()
+    press(Qt.Key_Space)
+    window._handle_play_pause()
+    assert len(toggles) == 2
+
+
+def test_t_taps_the_tempo_while_a_drop_down_has_focus(window, monkeypatch):
+    taps = record_calls(monkeypatch, window, "on_tap_tempo")
+    window.tabs.setCurrentWidget(window.arranger)
+    window.arranger.combo_grid.setFocus()
+    before = window.arranger.combo_grid.currentText()
+    press(Qt.Key_T)
+    assert len(taps) == 1
+    assert window.arranger.combo_grid.currentText() == before
+
+
+@pytest.mark.parametrize("key", [Qt.Key_T, Qt.Key_Space])
+def test_keys_that_cannot_be_typed_into_a_number_box_still_work(
+    window, monkeypatch, key
+):
+    taps = record_calls(monkeypatch, window, "on_tap_tempo")
+    plays = record_calls(monkeypatch, window, "_handle_play_pause")
+    window.spin_bpm.setFocus()
+    press(key)
+    assert len(taps) + len(plays) == 1
+
+
+def test_digits_typed_into_a_number_box_stay_in_the_box(window, monkeypatch):
+    window.keyboard_shortcuts.register("tap_tempo", "5")
+    window._setup_keyboard_shortcuts()
+    taps = record_calls(monkeypatch, window, "on_tap_tempo")
+    window.spin_bpm.setFocus()
+    press(Qt.Key_5)
+    assert taps == []
+
+
+def test_tapping_the_tempo_says_what_happens(window, monkeypatch):
+    times = iter([10.0, 10.5])
+    monkeypatch.setattr(
+        main_module,
+        "time",
+        types.SimpleNamespace(monotonic=lambda: next(times)),
+    )
+    window.tap_tempo.reset()
+    window.on_tap_tempo()
+    assert "keep tapping" in window.enhanced_status_bar.action_label.text()
+    window.on_tap_tempo()
+    assert window.spin_bpm.value() == 120.0
+    assert "120.00 BPM" in window.enhanced_status_bar.action_label.text()

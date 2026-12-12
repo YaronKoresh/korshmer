@@ -9,12 +9,13 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from korshmer.ui.styling import HAIRLINE, SURFACE_FIELD, TEXT_FAINT, ui_font
 from korshmer.ui.utils.throttle import EventThrottle
 from korshmer.ui.viewmodels.spectrogram_vm import SpectrogramViewModel
-from korshmer.ui.widgets.material import MAT_BG, MAT_PRIMARY, MAT_TEXT
+from korshmer.ui.widgets.material import MAT_PRIMARY, MAT_TEXT
 from korshmer.visualization.spectrum import create_spectrogram_image
 
 
@@ -145,7 +146,13 @@ class SpectrogramWidget(QWidget):
         rect = self.rect()
         painter.setRenderHint(QPainter.Antialiasing)
         if not self.testAttribute(Qt.WA_StyledBackground):
-            painter.fillRect(rect, QColor(MAT_BG))
+            panel = QPainterPath()
+            panel.addRoundedRect(
+                QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6
+            )
+            painter.fillPath(panel, QColor(SURFACE_FIELD))
+            painter.setPen(QPen(QColor(HAIRLINE), 1))
+            painter.drawPath(panel)
         if self.vm.loading:
             painter.setPen(QColor(MAT_TEXT))
             painter.drawText(rect, Qt.AlignCenter, "Processing Audio...")
@@ -156,7 +163,7 @@ class SpectrogramWidget(QWidget):
             painter.setClipPath(path)
             painter.drawImage(rect, self.spectrogram_image)
             painter.setPen(QPen(QColor(255, 255, 255, 60), 1, Qt.DashLine))
-            painter.setFont(QFont("Tahoma", 8))
+            painter.setFont(ui_font(8))
             octaves = [130.81, 261.63, 523.25, 1046.50, 2093.00, 4186.01]
             labels = ["C3", "C4", "C5", "C6", "C7", "C8"]
             for freq, label in zip(octaves, labels, strict=False):
@@ -189,11 +196,11 @@ class SpectrogramWidget(QWidget):
                 painter.setPen(QColor(255, 255, 255))
                 painter.drawText(text_rect, Qt.AlignCenter, self.hover_text)
         else:
-            painter.setPen(QColor(0, 0, 0, 20))
-            for i in range(0, rect.width(), 20):
-                painter.drawLine(i, 0, i, rect.height())
-            painter.setPen(QColor(MAT_TEXT))
-            painter.setFont(QFont("Tahoma", 10))
+            painter.setPen(QColor(255, 255, 255, 10))
+            for i in range(20, rect.width(), 20):
+                painter.drawLine(i, 1, i, rect.height() - 2)
+            painter.setPen(QColor(TEXT_FAINT))
+            painter.setFont(ui_font(9))
             painter.drawText(rect, Qt.AlignCenter, "No Preview")
 
     def hz_to_y(self, freq, height):

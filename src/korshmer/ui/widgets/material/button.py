@@ -1,55 +1,70 @@
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QPushButton, QSizePolicy
 
 from korshmer.ui.styling import (
-    MAT_BG,
-    MAT_ERROR,
+    ACCENT,
+    ACCENT_HOVER,
+    ACCENT_INK,
+    ACCENT_PRESSED,
+    ACCENT_SOFT,
+    HAIRLINE_STRONG,
     MAT_HOVER,
     MAT_PRIMARY,
-    MAT_SUCCESS,
     MAT_TEXT,
+    SURFACE_CONTROL,
+    SURFACE_FIELD,
+    TEXT_SOFT,
 )
 
-DISABLED_BG = "#AEB8C6"
-DISABLED_TEXT = "#2E3744"
+DISABLED_BG = "#23272D"
+DISABLED_TEXT = "#8A929D"
+DISABLED_BORDER = "#2C3138"
+
+ROLE_COLORS = {
+    "primary": (ACCENT, ACCENT_HOVER, ACCENT_PRESSED, ACCENT_INK, ACCENT),
+    "success": ("#1D3528", "#24452F", "#173022", "#5FDB9A", "#2F6B4A"),
+    "danger": ("#3A1F22", "#4A2629", "#301A1C", "#FF7A80", "#6B2F35"),
+    "tonal": (
+        SURFACE_CONTROL,
+        MAT_HOVER,
+        SURFACE_FIELD,
+        MAT_TEXT,
+        HAIRLINE_STRONG,
+    ),
+}
+ROLE_COLORS["error"] = ROLE_COLORS["danger"]
+DEFAULT_COLORS = ROLE_COLORS["tonal"]
 
 
 class MaterialButton(QPushButton):
     def __init__(self, text, role="default", parent=None):
         super().__init__(text, parent)
-        self.setFixedHeight(30)
+        self.setFixedHeight(28)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.setCursor(Qt.PointingHandCursor)
         self.set_role(role)
 
     def set_role(self, role):
         self.role = role
-        if role == "primary":
-            self.bg_normal = MAT_PRIMARY
-            self.bg_hover = "#1557B0"
-            self.text_col = "white"
-        elif role == "success":
-            self.bg_normal = MAT_SUCCESS
-            self.bg_hover = "#2D8E47"
-            self.text_col = "white"
-        elif role == "danger" or role == "error":
-            self.bg_normal = MAT_ERROR
-            self.bg_hover = "#B71C1C"
-            self.text_col = "white"
-        elif role == "tonal":
-            self.bg_normal = "#E8F0FE"
-            self.bg_hover = "#D2E3FC"
-            self.text_col = MAT_PRIMARY
-        else:
-            self.bg_normal = MAT_BG
-            self.bg_hover = MAT_HOVER
-            self.text_col = MAT_TEXT
+        (
+            self.bg_normal,
+            self.bg_hover,
+            bg_pressed,
+            self.text_col,
+            border,
+        ) = ROLE_COLORS.get(role, DEFAULT_COLORS)
+        weight = 600 if role == "primary" else 500
 
         self.setStyleSheet(
             f"""
             QPushButton {{
                 background-color: {self.bg_normal};
                 color: {self.text_col};
+                border: 1px solid {border};
+                border-radius: 4px;
+                padding: 0px 6px;
+                font-weight: {weight};
             }}
 
             QPushButton:hover {{
@@ -57,12 +72,19 @@ class MaterialButton(QPushButton):
             }}
 
             QPushButton:pressed {{
-                padding-top: 2px;
+                background-color: {bg_pressed};
+            }}
+
+            QPushButton:checked {{
+                background-color: {ACCENT_SOFT};
+                color: {ACCENT_HOVER};
+                border-color: {ACCENT};
             }}
 
             QPushButton:disabled {{
                 background-color: {DISABLED_BG};
                 color: {DISABLED_TEXT};
+                border-color: {DISABLED_BORDER};
             }}
         """
         )
@@ -81,14 +103,28 @@ class MaterialToggleButton(QPushButton):
 
     def update_style(self):
         if self.isChecked():
-            bg = "#E8F0FE" if self.active_color == MAT_PRIMARY else "#FCE8E6"
-            fg = self.active_color
+            fg = QColor(self.active_color)
+            bg = QColor(fg)
+            bg.setAlpha(56)
+            border = fg.name()
+            bg_css = (
+                f"rgba({bg.red()}, {bg.green()}, {bg.blue()}, {bg.alpha()})"
+            )
+            fg_css = fg.name()
         else:
-            bg = MAT_BG
-            fg = MAT_TEXT
+            bg_css = SURFACE_CONTROL
+            fg_css = MAT_TEXT
+            border = HAIRLINE_STRONG
         self.setStyleSheet(
             f"""
-            QPushButton {{ background-color: {bg}; color: {fg}; }}
+            QPushButton {{
+                background-color: {bg_css};
+                color: {fg_css};
+                border: 1px solid {border};
+                border-radius: 4px;
+                padding: 0px;
+            }}
+            QPushButton:hover {{ background-color: {MAT_HOVER}; }}
         """
         )
 
@@ -105,17 +141,21 @@ class HelpButton(QPushButton):
         self.setGraphicsEffect(None)
         self.raise_()
         self.setStyleSheet(
-            """
-            HelpButton {
-                background-color: #1976D2;
-                color: white;
+            f"""
+            HelpButton {{
+                background-color: {SURFACE_CONTROL};
+                color: {TEXT_SOFT};
+                border: 1px solid {HAIRLINE_STRONG};
                 border-radius: 9px;
                 font-weight: bold;
-                font-size: 12px;
-            }
-            HelpButton:hover {
-                background-color: #1565C0;
-            }
+                font-size: 11px;
+                padding: 0px;
+            }}
+            HelpButton:hover {{
+                background-color: {ACCENT};
+                color: {ACCENT_INK};
+                border-color: {ACCENT};
+            }}
             """
         )
 

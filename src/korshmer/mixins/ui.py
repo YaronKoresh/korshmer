@@ -25,7 +25,8 @@ from korshmer.ui.layout_config import (
     RIGHT_PANEL_MARGINS,
     RIGHT_PANEL_MIN_WIDTH,
 )
-from korshmer.ui.theming.color_utils import MAT_BORDER, MAT_PRIMARY, MAT_TEXT
+from korshmer.ui.styling import ACCENT_HOVER, SURFACE_HOVER, TEXT_SOFT
+from korshmer.ui.theming.color_utils import MAT_ERROR, MAT_PRIMARY, MAT_TEXT
 from korshmer.ui.widgets.arranger.timeline import ArrangerTimeline
 from korshmer.ui.widgets.audio.file_drop_list import (
     FileDropList,
@@ -43,6 +44,25 @@ from korshmer.utils.filesystem import is_midi_path
 from .pages.generator import GeneratorPageMixin
 from .pages.main import MainPagesMixin
 from .pages.tools import ToolsPageMixin
+
+ROW_BUTTON_BASE = (
+    "QPushButton {{ font-size: 14px; border: none; background: transparent; "
+    "margin: 0px; padding: 0px; border-radius: 4px; color: {soft}; }}"
+    "QPushButton:hover {{ color: {hover}; background: {fill}; }}"
+)
+ROW_BUTTON_STYLE = ROW_BUTTON_BASE.format(
+    soft=TEXT_SOFT, hover=ACCENT_HOVER, fill=SURFACE_HOVER
+)
+ROW_DELETE_STYLE = ROW_BUTTON_BASE.format(
+    soft=TEXT_SOFT, hover=MAT_ERROR, fill=SURFACE_HOVER
+)
+LOGO_STYLE = "font-size: 17px; font-weight: bold; letter-spacing: 2px;"
+
+
+def section_label(text):
+    label = QLabel(text)
+    label.setObjectName("sectionLabel")
+    return label
 
 
 class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
@@ -75,19 +95,21 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
 
     def _setup_left_panel(self):
         left_panel = QWidget()
+        left_panel.setObjectName("browserPanel")
+        left_panel.setAttribute(Qt.WA_StyledBackground, True)
         left_panel.setMinimumWidth(LEFT_PANEL_MIN_WIDTH)
         l = QVBoxLayout(left_panel)
         l.setContentsMargins(0, 0, 0, 0)
         l.setSpacing(0)
 
         header = QFrame()
+        header.setObjectName("browserHeader")
         header.setFixedHeight(LEFT_PANEL_HEADER_HEIGHT)
-        header.setStyleSheet(f"border-bottom: 1px solid {MAT_BORDER};")
         hl = QHBoxLayout(header)
         hl.setContentsMargins(15, 0, 15, 0)
 
-        logo = MarqueeLabel("♫ KORSHMER")
-        logo.setStyleSheet(f"font-size: 18px; color: {MAT_PRIMARY};")
+        logo = MarqueeLabel("KORSHMER", color=MAT_PRIMARY)
+        logo.setStyleSheet(LOGO_STYLE)
         hl.addWidget(logo)
         hl.addStretch()
 
@@ -99,8 +121,8 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
         btn_box = QHBoxLayout()
         btn_box.setSpacing(8)
 
-        self.btn_add_file = MaterialButton("✚ File", role="primary")
-        self.btn_add_folder = MaterialButton("📂\ufe0e Folder", role="primary")
+        self.btn_add_file = MaterialButton("✚ File", role="tonal")
+        self.btn_add_folder = MaterialButton("📂\ufe0e Folder", role="tonal")
         self.btn_clear_list = MaterialButton("✕ Clear", role="danger")
 
         btn_box.addWidget(self.btn_add_file)
@@ -115,14 +137,14 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
         lcl.addWidget(self.btn_refresh)
         lcl.addWidget(self.btn_mix_preview)
 
-        self.lbl_input = QLabel("Songs to convert")
-        self.lbl_input.setStyleSheet("text-transform: uppercase;")
+        self.lbl_input = QLabel("SONGS TO CONVERT")
+        self.lbl_input.setObjectName("sectionLabel")
 
         self.input_list = FileDropList()
         self.input_list.setFocusPolicy(Qt.NoFocus)
 
-        self.lbl_output = QLabel("My music")
-        self.lbl_output.setStyleSheet("text-transform: uppercase;")
+        self.lbl_output = QLabel("MY MUSIC")
+        self.lbl_output.setObjectName("sectionLabel")
         self.output_list = OutputFileList()
         self.output_list.setFocusPolicy(Qt.NoFocus)
         self.output_list.setAcceptDrops(False)
@@ -146,9 +168,9 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
         self.spectrogram = SpectrogramWidget()
         self.visualizer = AudioVisualizer()
 
-        vl.addWidget(QLabel("Spectrogram"))
+        vl.addWidget(section_label("SPECTROGRAM"))
         vl.addWidget(self.spectrogram)
-        vl.addWidget(QLabel("Waveform"))
+        vl.addWidget(section_label("WAVEFORM"))
         vl.addWidget(self.visualizer)
         self.live_meters = LiveMeters()
         vl.addWidget(self.live_meters)
@@ -158,6 +180,8 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
 
     def _setup_right_panel(self):
         right_panel = QWidget()
+        right_panel.setObjectName("editorPanel")
+        right_panel.setAttribute(Qt.WA_StyledBackground, True)
         right_panel.setMinimumWidth(RIGHT_PANEL_MIN_WIDTH)
         l = QVBoxLayout(right_panel)
         l.setContentsMargins(*RIGHT_PANEL_MARGINS)
@@ -364,7 +388,7 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
         shown_name = file_name
         if is_output:
             shown_name = FileManagementService.display_name(file_name)
-        lbl_name = MarqueeLabel(shown_name, speed=1, color="#202124")
+        lbl_name = MarqueeLabel(shown_name, speed=1, color=MAT_TEXT)
         widget.setToolTip(file_name)
         lbl_name.setFixedHeight(28)
 
@@ -374,12 +398,7 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
         def setup_btn(btn):
             btn.setFixedWidth(28)
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setStyleSheet(
-                """
-                QPushButton { font-size: 14px; border: none; background: transparent; margin: 0px; padding: 0px; border-radius: 4px; color: #5F6368; }
-                QPushButton:hover { color: #1A73E8; background: #F1F3F4; }
-            """
-            )
+            btn.setStyleSheet(ROW_BUTTON_STYLE)
 
         if is_output:
             lower_path = file_path.lower()
@@ -445,12 +464,7 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
         b_del = QPushButton("✕")
         b_del.setToolTip("Delete")
         setup_btn(b_del)
-        b_del.setStyleSheet(
-            """
-            QPushButton { font-size: 14px; border: none; background: transparent; margin: 0px; padding: 0px; border-radius: 4px; color: #5F6368; }
-            QPushButton:hover { color: #D93025; background: #FCE8E6; }
-        """
-        )
+        b_del.setStyleSheet(ROW_DELETE_STYLE)
         b_del.clicked.connect(
             lambda: self.on_delete_click(
                 file_path, list_widget, item_ref, is_output

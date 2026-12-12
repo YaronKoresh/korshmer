@@ -76,13 +76,14 @@ def lightness(roll):
 def beats_drawn_as_bar_lines(roll, beats=12, seconds_at=None):
     row = roll.mapFromScene(0.0, 54 * roll.grid_size + 10.0).y()
     light = lightness(roll)[row]
-    darkness = {}
+    background = np.median(light)
+    contrast = {}
     for beat in range(1, beats + 1):
         seconds = seconds_at(beat) if seconds_at else beat * 60.0 / roll.tempo
         x = roll.mapFromScene(seconds * roll.pixels_per_second, 0.0).x()
-        darkness[beat] = light.max() - light[x - 2 : x + 2].min()
-    middle = (max(darkness.values()) + min(darkness.values())) / 2
-    return [beat for beat, dark in darkness.items() if dark > middle]
+        contrast[beat] = np.abs(light[x - 2 : x + 2] - background).max()
+    middle = (max(contrast.values()) + min(contrast.values())) / 2
+    return [beat for beat, ink in contrast.items() if ink > middle]
 
 
 def pick(combo, text):
@@ -476,7 +477,7 @@ def test_time_labels_stay_apart_when_a_fifteen_minute_song_is_fitted(qapp):
     settle()
 
     band = lightness(roll)[2:11]
-    inked = (band < 128).any(axis=0)
+    inked = (np.abs(band - np.median(band)) > 64).any(axis=0)
     assert 0.02 < inked.mean() < 0.6
     roll.close()
 

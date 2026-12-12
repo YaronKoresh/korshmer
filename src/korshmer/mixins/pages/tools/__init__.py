@@ -11,6 +11,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from korshmer.ui.styling import (
+    ACCENT_SOFT,
+    HAIRLINE_STRONG,
+    SURFACE_FIELD,
+    TEXT_SOFT,
+    TEXT_STRONG,
+)
 from korshmer.ui.theming.color_utils import MAT_PRIMARY
 from korshmer.ui.tool_index import collect_tools, search_tools
 
@@ -25,17 +32,17 @@ TOOL_SEARCH_HELP = (
 )
 NO_TOOL_FOUND = "No tool matches. Try another word."
 TOOL_COLUMN_WIDTH = 240
-INK = "#202124"
-SOFT_INK = "#5F6368"
-HAIRLINE = "#DADCE0"
+INK = TEXT_STRONG
+SOFT_INK = TEXT_SOFT
+HAIRLINE = HAIRLINE_STRONG
 RESULT_HEIGHT = 46
 SEARCH_STYLE = f"""
     QLineEdit {{
         border: 1px solid {HAIRLINE};
-        border-radius: 16px;
+        border-radius: 6px;
         padding: 6px 12px;
         font-size: 13px;
-        background: white;
+        background: {SURFACE_FIELD};
         color: {INK};
     }}
     QLineEdit:focus {{
@@ -46,8 +53,8 @@ SEARCH_STYLE = f"""
 RESULTS_STYLE = f"""
     QListWidget {{
         border: 1px solid {HAIRLINE};
-        border-radius: 8px;
-        background: white;
+        border-radius: 6px;
+        background: {SURFACE_FIELD};
         outline: none;
     }}
     QListWidget::item {{
@@ -55,7 +62,7 @@ RESULTS_STYLE = f"""
         padding: 0px;
     }}
     QListWidget::item:hover, QListWidget::item:selected {{
-        background: #E8F0FE;
+        background: {ACCENT_SOFT};
     }}
 """
 RESULT_TEXT = (

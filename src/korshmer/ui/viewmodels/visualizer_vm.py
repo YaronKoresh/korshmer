@@ -73,9 +73,9 @@ class VisualizerViewModel:
 
     def bar_color_rgb(self):
         energy = min(1.0, self.current_energy)
-        c_low = (26, 115, 232)
-        c_mid = (128, 0, 128)
-        c_high = (255, 0, 0)
+        c_low = (62, 168, 214)
+        c_mid = (255, 154, 61)
+        c_high = (240, 84, 92)
 
         if energy < 0.5:
             ratio = energy * 2.0

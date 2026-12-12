@@ -2,6 +2,37 @@ import math
 
 from PySide6.QtGui import QColor, QGradient, QLinearGradient, QRadialGradient
 
+from korshmer.ui.styling import (
+    BPM_SPINBOX_HIGHLIGHTED,
+    BPM_SPINBOX_NORMAL,
+    MAT_BG,
+    MAT_BORDER,
+    MAT_ERROR,
+    MAT_HOVER,
+    MAT_PRIMARY,
+    MAT_SUCCESS,
+    MAT_TEXT,
+    MAT_WARNING,
+    SURFACE_CONTROL,
+)
+
+__all__ = [
+    "BEAT_INDICATOR_OFF",
+    "BEAT_INDICATOR_ON",
+    "BPM_SPINBOX_HIGHLIGHTED",
+    "BPM_SPINBOX_NORMAL",
+    "MAT_BG",
+    "MAT_BORDER",
+    "MAT_ERROR",
+    "MAT_HOVER",
+    "MAT_PRIMARY",
+    "MAT_SUCCESS",
+    "MAT_TEXT",
+    "MAT_WARNING",
+    "argb",
+    "gradient",
+]
+
 
 def argb(rgba_hex):
     if rgba_hex.startswith("#"):
@@ -81,42 +112,5 @@ def gradient(*stops, deg=-1):
     return g
 
 
-MAT_TEXT = argb("#111111BB")
-MAT_BG = argb("#FFFFFFBB")
-MAT_HOVER = "#DDD"
-MAT_PRIMARY = "#1A73E8"
-MAT_ACCENT = "#00FFFF"
-MAT_SUCCESS = "#34A853"
-MAT_WARNING = "#FBBC04"
-MAT_ERROR = "#EA4335"
-MAT_BORDER = "#222"
-
-
-BPM_SPINBOX_NORMAL = """
-    QSpinBox {
-        background-color: #1a1a1a;
-        color: #00FFFF;
-        padding: 5px;
-        border-radius: 4px;
-        border: 1px solid #333;
-        font-size: 14px;
-        font-weight: bold;
-    }
-    QSpinBox:hover { border-color: #00FFFF; }
-"""
-
-BPM_SPINBOX_HIGHLIGHTED = """
-    QSpinBox {
-        background-color: #505050;
-        color: #00FFFF;
-        padding: 5px;
-        border-radius: 4px;
-        border: 2px solid #00FFFF;
-        font-size: 14px;
-        font-weight: bold;
-    }
-    QSpinBox:hover { border-color: #7c4dff; }
-"""
-
-BEAT_INDICATOR_OFF = "background-color: #444; border-radius: 8px;"
+BEAT_INDICATOR_OFF = f"background-color: {SURFACE_CONTROL}; border-radius: 8px;"
 BEAT_INDICATOR_ON = f"background-color: {MAT_PRIMARY}; border-radius: 8px;"

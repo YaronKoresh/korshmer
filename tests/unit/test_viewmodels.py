@@ -259,9 +259,9 @@ class TestVisualizerViewModel:
     def test_bar_color_idle(self):
         vm = VisualizerViewModel()
         r, g, b = vm.bar_color_rgb()
-        assert r == 26
-        assert g == 115
-        assert b == 232
+        assert r == 62
+        assert g == 168
+        assert b == 214
 
     def test_flash_alpha_zero(self):
         vm = VisualizerViewModel()

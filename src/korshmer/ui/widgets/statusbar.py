@@ -1,6 +1,8 @@
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QStatusBar, QWidget
 
+from korshmer.ui.styling import TEXT_SOFT
+
 MESSAGE_SECONDS = 6
 
 
@@ -20,12 +22,12 @@ class EnhancedStatusBar(QWidget):
         self._clear_timer.timeout.connect(self.clear_action)
 
         self.setStyleSheet(
-            """
-            QLabel {
-                color: #b0b0b0;
+            f"""
+            QLabel {{
+                color: {TEXT_SOFT};
                 font-size: 10px;
                 padding: 0 5px;
-            }
+            }}
         """
         )
 

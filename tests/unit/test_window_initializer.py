@@ -125,7 +125,7 @@ class TestWindowFrame:
         window.resize(200, 120)
         return window
 
-    def test_edge_is_solid_and_inside_is_translucent(self, qapp):
+    def test_edge_is_solid_and_inside_is_filled(self, qapp):
         from PySide6.QtGui import QImage, QPainter
 
         from korshmer.core.window_initializer import paint_window_frame
@@ -145,7 +145,7 @@ class TestWindowFrame:
             WINDOW_EDGE.green(),
             WINDOW_EDGE.blue(),
         )
-        assert middle.alpha() == WINDOW_FILL.alpha() < 255
+        assert middle.alpha() == WINDOW_FILL.alpha() == 255
         assert corner.alpha() == 0
 
     def test_content_is_inset_only_while_framed(self, qapp):

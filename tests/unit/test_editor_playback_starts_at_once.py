@@ -567,6 +567,7 @@ def test_the_app_loads_the_synth_once_its_window_is_shown(monkeypatch):
     monkeypatch.setattr(app_main, "install_crash_handler", lambda: None)
     monkeypatch.setattr(app_main, "register_exit_cleanup", lambda: None)
     monkeypatch.setattr(app_main, "load_plugins", lambda: None)
+    monkeypatch.setattr(app_main, "apply_studio_style", lambda app: None)
     monkeypatch.setattr(
         app_main, "QApplication", types.SimpleNamespace(instance=lambda: _App())
     )

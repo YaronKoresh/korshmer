@@ -96,8 +96,8 @@ def test_radio_buttons_have_a_visible_ring_in_both_states():
     on = sheet_source.index("QRadioButton::indicator:checked {{")
     unchecked = sheet_source[off:on]
     checked = sheet_source[on : sheet_source.index("}}", on)]
-    assert "border: 1px solid #5F6368" in unchecked
-    assert "background-color: white" in unchecked
+    assert "border: 1px solid {HAIRLINE_STRONG}" in unchecked
+    assert "background-color: {SURFACE_FIELD}" in unchecked
     assert "solid {MAT_PRIMARY}" in checked
     assert (
         os.path.basename(window_initializer.__file__) == "window_initializer.py"
