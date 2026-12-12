@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from korshmer.audio_processing import best_tempo, clip_polish
 from korshmer.ui.widgets.arranger.timeline import (
@@ -180,10 +180,9 @@ def test_a_double_time_clip_is_not_stretched_to_half_its_length(
     timeline.find_best_tempo(slow.id, choose=lambda c: c.balanced)
     _settle(timeline)
 
-    for clip in (slow, fast):
-        assert timeline.model.clip_by_id(clip.id).duration == pytest.approx(
-            16.0, rel=0.02
-        )
+    lengths = [timeline.model.clip_by_id(c.id).duration for c in (slow, fast)]
+    assert lengths[0] == pytest.approx(lengths[1], rel=0.02)
+    assert 16.0 / best_tempo.MOST_STRETCH - 0.3 <= lengths[0] <= 16.3
 
 
 def test_clips_without_a_beat_leave_the_editor_as_it_was(
@@ -200,3 +199,65 @@ def test_clips_without_a_beat_leave_the_editor_as_it_was(
 
     assert float(timeline.model.tempo) == pytest.approx(120.0)
     assert any("no steady beat" in text for text in said)
+
+
+def test_busy_playing_limits_how_fast_a_clip_can_go():
+    onsets = np.arange(0.0, 20.0, 0.125)
+
+    slowest, fastest = best_tempo.tempo_range(120.0, onsets, 20.0)
+
+    assert fastest == pytest.approx(150.0)
+    assert slowest == pytest.approx(120.0 / best_tempo.MOST_STRETCH)
+
+
+def test_sparse_playing_limits_how_slow_a_clip_can_go():
+    onsets = np.arange(0.0, 20.0, 0.4)
+
+    slowest, fastest = best_tempo.tempo_range(100.0, onsets, 20.0)
+
+    assert slowest == pytest.approx(80.0)
+    assert fastest == pytest.approx(100.0 * best_tempo.MOST_STRETCH)
+
+
+def test_the_beat_stays_between_the_slowest_and_fastest_beat():
+    slowest, fastest = best_tempo.tempo_range(70.0, [], 20.0)
+    assert slowest == pytest.approx(best_tempo.SLOWEST_BEAT_BPM)
+    slowest, fastest = best_tempo.tempo_range(180.0, [], 20.0)
+    assert fastest == pytest.approx(best_tempo.FASTEST_BEAT_BPM)
+
+
+def test_the_balance_is_the_middle_of_the_natural_range():
+    choices = best_tempo.tempo_choices([(120.0, 30.0)], [(120.0, 100.0, 150.0)])
+
+    assert choices.balanced == pytest.approx(125.0)
+    assert (choices.slowest, choices.fastest) == (100.0, 150.0)
+    assert choices.faster == pytest.approx(125.0 * SEMITONE, abs=0.01)
+    assert choices.slower == pytest.approx(125.0 / SEMITONE, abs=0.01)
+
+
+def test_clips_share_the_range_they_all_allow_on_the_same_beat():
+    choices = best_tempo.tempo_choices(
+        [(60.0, 5.0), (124.0, 20.0)],
+        [(60.0, 55.0, 64.0), (124.0, 116.0, 140.0)],
+    )
+
+    assert (choices.slowest, choices.fastest) == (116.0, 128.0)
+    assert choices.balanced == pytest.approx(122.0)
+
+
+def test_clips_without_a_shared_range_fall_back_to_the_least_stretch():
+    choices = best_tempo.tempo_choices(
+        [(80.0, 10.0), (125.0, 10.0)],
+        [(80.0, 76.0, 84.0), (125.0, 120.0, 130.0)],
+    )
+
+    assert choices.balanced == pytest.approx(100.0, abs=0.01)
+    assert choices.slowest is None and choices.fastest is None
+
+
+def test_the_window_shows_the_natural_range(qapp):
+    choices = best_tempo.TempoChoices(125.0, 132.43, 117.98, 100.0, 150.0)
+    dialog = BestTempoDialog(choices)
+
+    texts = [label.text() for label in dialog.findChildren(QLabel)]
+    assert "The clips sound natural from 100 to 150 BPM." in texts

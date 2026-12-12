@@ -11,11 +11,17 @@ from korshmer.ui.widgets.material.button import MaterialButton
 
 BEST_TEMPO_TITLE = "Find the Best BPM"
 BEST_TEMPO_TEXT = (
-    "These tempos fit the audio clips with the least stretching. "
-    "Half-time and double-time count as the same beat."
+    "These tempos come from how slow and how fast the audio clips can "
+    "play and still sound natural. Half-time and double-time count as the "
+    "same beat."
 )
 BALANCED_LABEL = "Balanced: {bpm:g} BPM"
-BALANCED_TIP = "The tempo that stretches all the clips the least."
+BALANCED_TIP = (
+    "The middle between the slowest and fastest tempos at which the clips "
+    "still sound natural, or, when they share no such tempo, the one that "
+    "stretches them least."
+)
+RANGE_TEXT = "The clips sound natural from {slowest:g} to {fastest:g} BPM."
 FASTER_LABEL = "A semitone faster: {bpm:g} BPM"
 FASTER_TIP = (
     "The balanced tempo sped up by the step of one semitone, about 6% "
@@ -36,6 +42,14 @@ class BestTempoDialog(QDialog):
         text = QLabel(BEST_TEMPO_TEXT)
         text.setWordWrap(True)
         layout.addWidget(text)
+        if choices.slowest is not None and choices.fastest is not None:
+            span = QLabel(
+                RANGE_TEXT.format(
+                    slowest=choices.slowest, fastest=choices.fastest
+                )
+            )
+            span.setWordWrap(True)
+            layout.addWidget(span)
 
         self.group = QButtonGroup(self)
         self.options = []
