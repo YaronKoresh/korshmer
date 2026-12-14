@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from korshmer.audio_processing import remix_structure
 from korshmer.audio_processing.remix_structure import RemixChoice
 from korshmer.midi_generation import sung_lead
-from korshmer.mixins.actions.editor import REMIX_ROLES
+from korshmer.midi_generation.remix_harmony import REMIX_ROLES
 
 if not QApplication.instance():
     QApplication(sys.argv)
@@ -182,12 +182,13 @@ def _sung_line(path, seconds=16.0, rate=22050):
     return str(path)
 
 
-def test_a_vocal_sung_to_a_new_tune_is_still_followed_by_the_backing(
+def test_new_chords_around_a_sung_vocal_are_still_followed_by_the_backing(
     window, tmp_path, monkeypatch
 ):
-    from korshmer.audio_processing import clip_polish
+    from korshmer.audio_processing import clip_polish, mdx_vocals
 
     monkeypatch.setattr(clip_polish, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(mdx_vocals, "ensure_mdx_model", lambda **_kw: None)
     voice = _sung_line(tmp_path / "voice.wav")
     clip = window.arranger.add_audio_clip(voice, 0.0, kind="vocals")
     _pick(window, monkeypatch, RemixChoice(style="Pop", new_tune=True))
@@ -197,6 +198,6 @@ def test_a_vocal_sung_to_a_new_tune_is_still_followed_by_the_backing(
     QApplication.processEvents()
 
     sung = window.arranger.model.clip_by_id(clip.id)
-    assert sung.path != voice and os.path.isfile(sung.path)
+    assert os.path.isfile(sung.path)
     assert window.shown == []
     assert window.arranger.model.note_count() > 50

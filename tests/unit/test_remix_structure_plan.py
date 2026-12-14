@@ -157,3 +157,20 @@ def test_spans_are_placed_where_the_clip_plays():
     placed = structure.placed_spans(spans, 10.0, 1.0, 4.0)
 
     assert placed == [(10.0, 10.5), (12.0, 13.0)]
+
+
+def test_the_teaser_ends_where_the_singer_pauses():
+    section = (8.0, 16.0)
+    spans = [(8.2, 13.9), (14.3, 15.8)]
+
+    start, end = structure._teaser(spans, section, BAR)
+
+    assert start == pytest.approx(8.2 - structure.LEAD_S)
+    assert end == pytest.approx(13.9 + structure.TAIL_S)
+
+
+def test_a_phrase_too_long_to_tease_gets_no_teaser():
+    section = (0.0, 20.0)
+    spans = [(0.2, 19.8)]
+
+    assert structure._teaser(spans, section, BAR) is None

@@ -59,6 +59,7 @@ dependencies = [
     "psutil>=5.9.0",
     "mutagen>=1.45.0",
     "pyloudnorm>=0.1.0",
+    "pyworld-prebuilt>=0.3.6",
     "websockets>=12.0",
     "keyring>=24.0.0",
     "pedalboard>=0.9.0"
@@ -78,7 +79,7 @@ opencl = [
     "pyopencl>=2024.1"
 ]
 build = [
-    "nuitka==4.4.1",
+    "nuitka==4.4.2",
     "pyinstaller>=6.0",
     "briefcase>=0.3.0",
     "build"
