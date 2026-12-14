@@ -354,6 +354,7 @@ class ComposeOptions:
     match: str = song_match.DEFAULT_MATCH
     grid_offset: float | None = None
     skip_empty_edges: bool = True
+    progression: tuple | None = None
 
 
 @dataclass
@@ -1365,6 +1366,11 @@ def _grid_offset(options, existing, bpm):
     return song_match.fold_offset(options.grid_offset, bpm)
 
 
+def fitted_progression(degrees, bars):
+    degrees = list(degrees)
+    return (degrees + degrees[-1:] * bars)[:bars]
+
+
 def compose(options, existing=None):
     root_idx = validate_options(options)
     bpm = validate_bpm(options.bpm)
@@ -1426,6 +1432,8 @@ def compose(options, existing=None):
         )
         total_bars = analysis.bars
         layer_prog = song_match.progression_for(analysis, options.match)
+        if options.progression:
+            layer_prog = fitted_progression(options.progression, total_bars)
         song_has_drums = any(
             i.is_drum and i.notes for i in existing.instruments
         )

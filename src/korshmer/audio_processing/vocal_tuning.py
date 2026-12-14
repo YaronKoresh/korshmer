@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 import librosa
 import numpy as np
+import pyworld
 from scipy.ndimage import median_filter, uniform_filter1d
 
 from korshmer.audio_processing.vocal_melody import (
@@ -16,6 +17,8 @@ HOP = 256
 FMIN = 65.0
 FMAX = 1000.0
 MIN_VOICED_PROB = 0.3
+SURE_VOICED_PROB = 0.6
+SHORTEST_TUNED_S = 0.3
 YIN_AGREEMENT = 0.5
 CENTRE_S = 0.2
 RETUNE_S = 0.08
@@ -28,16 +31,17 @@ MAX_CORRECTION = 1.5
 DEADBAND = 0.03
 MIN_KEY_NOTES = 8
 MIN_KEY_PITCHES = 3
-FADE_S = 0.01
+FADE_S = 0.015
 MAX_SHIFT = 4.0
 MIN_SHIFT = 1e-3
-SHIFT_WINDOW_S = 0.046
-SHIFT_OVERLAP = 8
-SHIFT_PADDING = 1
-PEAK_FLOOR = 1e-3
-PEAK_REACH = 2
-LIFTER_SHARE = 0.7
-MAX_FORMANT_GAIN = 4.0
+WORLD_FRAME_S = 0.005
+WORLD_MARGIN_S = 0.05
+WORLD_SHORTEST_S = 0.05
+WORLD_ENVELOPE_FRAMES = 3
+WORLD_NOISE_SHARE = 0.7
+LEVEL_WINDOW_S = 0.05
+BLEND_WINDOW_S = 0.02
+MAX_LEVEL_GAIN = 4.0
 DRIFT_S = 4.0
 MIN_DRIFT_NOTES = 4
 DRIFT_AGREEMENT = 0.6
@@ -207,7 +211,7 @@ def drift(centre, runs):
     return offset
 
 
-def corrections(smooth, runs, pitches):
+def corrections(smooth, runs, pitches, deadband=DEADBAND):
     centre = _centre(smooth, runs)
     offset = drift(centre, runs)
     shift = np.zeros(smooth.shape)
@@ -220,7 +224,7 @@ def corrections(smooth, runs, pitches):
         steady = np.clip(1.0 - (apart - GLIDE_START) / GLIDE_WIDTH, 0.0, 1.0)
         wanted = uniform_filter1d(wanted * steady, retune, mode="nearest")
         wanted *= _edge_ramp(stop - start)
-        wanted = np.sign(wanted) * np.maximum(np.abs(wanted) - DEADBAND, 0.0)
+        wanted = np.sign(wanted) * np.maximum(np.abs(wanted) - deadband, 0.0)
         shift[start:stop] = wanted
     return shift, centre
 
@@ -233,123 +237,97 @@ def _spans(shift, voiced):
     return [
         (run[0], run[-1] + 1)
         for run in np.split(index, breaks)
-        if np.any(shift[run[0] : run[-1] + 1] != 0.0)
+        if np.any(np.abs(shift[run[0] : run[-1] + 1]) >= MIN_SHIFT)
     ]
 
 
-def _frame_size(sample_rate):
-    size = 1 << int(np.ceil(np.log2(SHIFT_WINDOW_S * sample_rate)))
-    return max(size, 256)
+def _world_frames(frames_s, values, times):
+    return np.interp(times, frames_s, values)
 
 
-def _envelope(magnitude, lifter):
-    cepstrum = np.fft.irfft(np.log(magnitude + 1e-9))
-    cepstrum[lifter : len(cepstrum) - lifter + 1] = 0.0
-    return np.exp(np.fft.rfft(cepstrum).real)
-
-
-def _formant_gain(magnitude, ratio, lifter):
-    envelope = _envelope(magnitude, lifter)
-    bins = np.arange(len(magnitude))
-    moved = np.interp(bins / ratio, bins, envelope)
-    gain = envelope / np.maximum(moved, 1e-9)
-    return np.clip(gain, 1.0 / MAX_FORMANT_GAIN, MAX_FORMANT_GAIN)
-
-
-def _peak_regions(magnitude):
-    floor = magnitude.max() * PEAK_FLOOR
-    padded = np.pad(magnitude, PEAK_REACH, constant_values=-1.0)
-    near = np.lib.stride_tricks.sliding_window_view(padded, 2 * PEAK_REACH + 1)
-    peaks = np.flatnonzero(
-        (magnitude >= near.max(axis=1)) & (magnitude > floor)
-    )
-    if peaks.size == 0:
-        return peaks, np.zeros(len(magnitude), dtype=int)
-    edges = (peaks[:-1] + peaks[1:]) // 2
-    return peaks, np.searchsorted(edges, np.arange(len(magnitude)), "right")
-
-
-def _shifted_frame(spectra, mono, previous, offsets, ratio, hop, lifter):
-    size = 2 * (mono.shape[0] - 1)
-    magnitude = np.abs(mono)
-    peaks, region = _peak_regions(magnitude)
-    bins = np.arange(len(magnitude))
-    if peaks.size == 0:
-        return spectra, np.zeros(len(magnitude))
-    phase = np.angle(mono[peaks])
-    expected = 2 * np.pi * peaks * hop / size
-    drift = np.angle(np.exp(1j * (phase - previous[peaks] - expected)))
-    omega = (expected + drift) / hop
-    moves = np.rint(peaks * (ratio - 1.0)).astype(int)
-    turned = offsets[peaks] + (ratio - 1.0) * omega * hop
-    target = bins + moves[region]
-    inside = (target >= 0) & (target < len(magnitude))
-    rotation = np.exp(1j * (turned[region] - np.pi * moves[region]))
-    gain = _formant_gain(magnitude, ratio, lifter)
-    out = np.zeros_like(spectra)
-    for channel in range(spectra.shape[0]):
-        np.add.at(
-            out[channel], target[inside], (spectra[channel] * rotation)[inside]
+def _world_span(channel, sample_rate, times, hz, semitones):
+    """Re-sing one stretch of voice at its new pitch with the WORLD vocoder."""
+    signal = np.ascontiguousarray(channel, dtype=np.float64)
+    hz = pyworld.stonemask(signal, hz, times, sample_rate)
+    envelope = pyworld.cheaptrick(signal, hz, times, sample_rate, f0_floor=FMIN)
+    envelope = np.exp(
+        uniform_filter1d(
+            np.log(envelope + 1e-16), WORLD_ENVELOPE_FRAMES, axis=0
         )
-        out[channel] *= gain
-    return out, turned[region]
+    )
+    noise = pyworld.d4c(signal, hz, times, sample_rate)
+    voiced = hz > 0
+    noise[voiced] *= WORLD_NOISE_SHARE
+    moved = hz * 2.0 ** (semitones / 12.0)
+    sung = pyworld.synthesize(
+        moved, envelope, noise, sample_rate, WORLD_FRAME_S * 1000.0
+    )
+    out = np.zeros(len(signal))
+    out[: min(len(sung), len(out))] = sung[: len(out)]
+    return _matched_level(out, signal, sample_rate)
 
 
-def _spectral_shift(data, sample_rate, frames_s, f0, shift):
-    window = _frame_size(sample_rate)
-    size = window * SHIFT_PADDING
-    hop = window // SHIFT_OVERLAP
-    spectra = np.stack(
-        [
-            librosa.stft(
-                data[:, channel], n_fft=size, hop_length=hop, win_length=window
-            )
-            for channel in range(data.shape[1])
-        ]
+def _matched_level(sung, signal, sample_rate):
+    """Keep the loudness of the voice as it was sung, moment by moment."""
+    size = max(int(LEVEL_WINDOW_S * sample_rate), 1)
+    before = np.sqrt(np.maximum(uniform_filter1d(signal**2, size), 0.0))
+    after = np.sqrt(np.maximum(uniform_filter1d(sung**2, size), 0.0))
+    gain = before / np.maximum(after, 1e-9)
+    return sung * np.clip(gain, 1.0 / MAX_LEVEL_GAIN, MAX_LEVEL_GAIN)
+
+
+def _world_shift(data, sample_rate, frames_s, f0, shift, spans):
+    f0 = np.asarray(f0, dtype=np.float64)
+    known = np.isfinite(f0) & (f0 > 0)
+    hz_frames = np.where(known, f0, 0.0)
+    hop_s = HOP / ANALYSIS_RATE
+    margin = int(WORLD_MARGIN_S * sample_rate)
+    out = data.copy()
+    for start, stop in spans:
+        first = max(int(frames_s[start] * sample_rate) - margin, 0)
+        last = min(
+            int((frames_s[stop - 1] + hop_s) * sample_rate) + margin,
+            data.shape[0],
+        )
+        if last - first < int(WORLD_SHORTEST_S * sample_rate):
+            continue
+        times = np.arange(0.0, (last - first) / sample_rate, WORLD_FRAME_S)
+        clock = times + first / sample_rate
+        voiced = _world_frames(frames_s, known.astype(float), clock) > 0.5
+        hz = np.where(voiced, _world_frames(frames_s, hz_frames, clock), 0.0)
+        semitones = _world_frames(frames_s, shift, clock)
+        piece = data[first:last]
+        middle = piece.mean(axis=1)
+        voice = _world_span(middle, sample_rate, times, hz, semitones)
+        level = np.sqrt(np.mean(middle**2)) + 1e-12
+        balance = np.sqrt(np.mean(piece**2, axis=0)) / level
+        out[first:last] = voice[:, None] * balance[None, :]
+    return out
+
+
+def _crossfaded(data, shifted, fade, sample_rate):
+    """Blend into the new voice keeping the loudness even, however much the
+    two voices are in step with each other where they overlap."""
+    rise = np.sin(0.5 * np.pi * np.clip(fade, 0.0, 1.0))
+    fall = np.cos(0.5 * np.pi * np.clip(fade, 0.0, 1.0))
+    size = max(int(BLEND_WINDOW_S * sample_rate), 1)
+    a, b = data.mean(axis=1), shifted.mean(axis=1)
+    both = uniform_filter1d(a * b, size)
+    apart = np.sqrt(
+        np.maximum(
+            uniform_filter1d(a * a, size) * uniform_filter1d(b * b, size), 0.0
+        )
     )
-    mono = spectra.mean(axis=0)
-    times = np.arange(mono.shape[1]) * hop / sample_rate
-    moved = np.interp(times, frames_s, shift)
-    known = np.isfinite(f0)
-    hz = np.interp(times, frames_s[known], f0[known])
-    out = spectra.copy()
-    previous = np.angle(mono[:, 0])
-    offsets = np.zeros(mono.shape[0])
-    for frame in range(mono.shape[1]):
-        column = mono[:, frame]
-        if abs(moved[frame]) < MIN_SHIFT:
-            offsets[:] = 0.0
-        else:
-            lifter = max(
-                int(LIFTER_SHARE * sample_rate / max(hz[frame], FMIN)), 2
-            )
-            out[:, :, frame], offsets = _shifted_frame(
-                spectra[:, :, frame],
-                column,
-                previous,
-                offsets,
-                2.0 ** (moved[frame] / 12.0),
-                hop,
-                lifter,
-            )
-        previous = np.angle(column)
-    return np.stack(
-        [
-            librosa.istft(
-                out[channel],
-                hop_length=hop,
-                n_fft=size,
-                win_length=window,
-                length=data.shape[0],
-            )
-            for channel in range(data.shape[1])
-        ],
-        axis=1,
-    )
+    together = np.clip(both / np.maximum(apart, 1e-12), -0.9, 1.0)
+    power = rise**2 + fall**2 + 2.0 * together * rise * fall
+    even = 1.0 / np.sqrt(np.maximum(power, 1e-3))
+    return (fall * even)[:, None] * data + (rise * even)[:, None] * shifted
 
 
 def retuned(data, sample_rate, f0, shift):
     data = np.asarray(data, dtype=np.float64)
+    if not data.size or not np.isfinite(data).all() or sample_rate <= 0:
+        return data
     if data.ndim == 1:
         data = data[:, None]
     known = np.isfinite(f0)
@@ -361,26 +339,33 @@ def retuned(data, sample_rate, f0, shift):
         return data.copy()
     frames = np.arange(len(f0)) * HOP / ANALYSIS_RATE
     hop_s = HOP / ANALYSIS_RATE
-    fade = np.zeros(data.shape[0])
     ramp = max(int(FADE_S * sample_rate), 1)
+    inside = np.zeros(data.shape[0])
     for start, stop in spans:
         first = int(frames[start] * sample_rate)
         last = min(int((frames[stop - 1] + hop_s) * sample_rate), data.shape[0])
-        if last - first < 2 * ramp:
-            continue
-        fade[first:last] = 1.0
-        rise = np.linspace(0.0, 1.0, ramp, endpoint=False)
-        fade[first : first + ramp] = rise
-        fade[last - ramp : last] = np.minimum(
-            fade[last - ramp : last], rise[::-1]
-        )
+        if last - first >= 2 * ramp:
+            inside[first:last] = 1.0
+    moving = (np.abs(shift) >= MIN_SHIFT) & known
+    clock = np.arange(data.shape[0]) / sample_rate
+    nearest = np.clip(np.rint(clock / hop_s).astype(int), 0, len(moving) - 1)
+    fade = uniform_filter1d(moving[nearest] * inside, ramp)
     if not fade.any():
         return data.copy()
-    shifted = _spectral_shift(data, sample_rate, frames, f0, shift)
-    return data + fade[:, None] * (shifted - data)
+    shifted = _world_shift(data, sample_rate, frames, f0, shift, spans)
+    out = _crossfaded(data, shifted, fade, sample_rate)
+    return np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0)
 
 
-def tune_vocal(data, sample_rate, key=None, should_stop=None):
+def tune_vocal(
+    data,
+    sample_rate,
+    key=None,
+    should_stop=None,
+    deadband=DEADBAND,
+    min_voiced_prob=SURE_VOICED_PROB,
+    shortest_s=SHORTEST_TUNED_S,
+):
     data = np.asarray(data, dtype=np.float64)
     channels = data if data.ndim == 2 else data[:, None]
     mono = channels.mean(axis=1)
@@ -394,17 +379,19 @@ def tune_vocal(data, sample_rate, key=None, should_stop=None):
     if len(mono) < options.frame_length:
         return data, TuningReading(None, False, 0.0, 0.0, 0.0)
     f0, probability = _track_pitch(mono, options, None, should_stop)
-    f0 = np.where(probability >= MIN_VOICED_PROB, f0, np.nan)
+    f0 = np.where(probability >= min_voiced_prob, f0, np.nan)
     f0 = _refined_pitch(mono, f0)
     midi = librosa.hz_to_midi(f0)
     smooth, runs = _smooth_contour(midi, options)
+    shortest = int(shortest_s * ANALYSIS_RATE / HOP)
+    runs = [(start, stop) for start, stop in runs if stop - start >= shortest]
     if not runs:
         return data, TuningReading(None, False, 0.0, 0.0, 0.0)
     from_song = key is not None
     if key is None:
         key = _key_of(_sung_notes(_centre(smooth, runs), HOP / ANALYSIS_RATE))
     name, pitches = key if key is not None else (None, CHROMATIC)
-    shift, _centre_line = corrections(smooth, runs, pitches)
+    shift, _centre_line = corrections(smooth, runs, pitches, deadband)
     moved = shift != 0.0
     if not moved.any():
         return data, TuningReading(name, from_song, 0.0, 0.0, 0.0)
