@@ -6,8 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `python -m korshmer.mashup_lab` makes a mashup from song files outside the editor.
+
 ### Changed
 
+- Make a Mashup is rebuilt: every song stays on the beat, in verses and choruses, at full sound quality.
+- Make a Mashup keeps separated songs, so the next mashup of them starts at once.
 - Best BPM balances between each clip's slowest and fastest natural tempos.
 - Best BPM offers five speeds, from the slowest to the fastest natural tempo.
 
@@ -18,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - New-tune vocals change notes with the singer's own timing, without wobbles.
 - Remixes can build new chords around the vocal as sung, tuning only the lead voice gently, so voices never creak or sound off key.
 - Track and clip level boxes show their percent numbers on Windows.
+- Mashups name a selected song whose file was moved.
 
 ## [1.7.0] - 2026-12-12
 

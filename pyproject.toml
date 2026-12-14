@@ -61,7 +61,8 @@ dependencies = [
     "pyloudnorm>=0.1.0",
     "pyworld-prebuilt>=0.3.6",
     "websockets>=12.0",
-    "keyring>=24.0.0"
+    "keyring>=24.0.0",
+    "pedalboard>=0.9.0"
 ]
 
 [project.optional-dependencies]
