@@ -1,0 +1,66 @@
+import argparse
+import json
+import os
+import sys
+
+from korshmer.audio_processing import clip_stems, mashup
+
+
+def _separate(path, folder):
+    return clip_stems.separate_clip_file(
+        path, folder=folder, quality=mashup.STEM_QUALITY
+    )
+
+
+def takes_of(paths, stems_folder=None):
+    takes = []
+    for path in paths:
+        name = os.path.splitext(os.path.basename(path))[0]
+        print(f"listening to {name}", file=sys.stderr)
+        song = mashup.song_of(path)
+        parts = mashup.cached_stems(path, _separate, stems_folder)
+        takes.append(
+            mashup.Take(
+                name,
+                song,
+                parts.get(clip_stems.VOCALS),
+                parts.get(clip_stems.MUSIC),
+            )
+        )
+    return takes
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="python -m korshmer.mashup_lab",
+        description=(
+            "Make a mashup from song files without the editor. Separated "
+            "stems are kept, so a second run on the same songs starts at "
+            "once."
+        ),
+    )
+    parser.add_argument("songs", nargs="+", help="two or more song files")
+    parser.add_argument("--out", default=".", help="folder for the mashup")
+    parser.add_argument("--stems", default=None, help="folder for the stems")
+    parser.add_argument("--bar-beats", type=int, default=mashup.BAR_BEATS)
+    args = parser.parse_args(argv)
+    os.makedirs(args.out, exist_ok=True)
+    takes = takes_of(args.songs, args.stems)
+    result = mashup.build_mashup(
+        takes,
+        args.bar_beats,
+        folder=args.out,
+        step=lambda done, total: print(
+            f"mixing {done}/{total}", file=sys.stderr
+        ),
+    )
+    if result.path is None:
+        print(f"no mashup: {result.why}", file=sys.stderr)
+        return 1
+    print(json.dumps(result.report, indent=2, ensure_ascii=False))
+    print(result.path)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

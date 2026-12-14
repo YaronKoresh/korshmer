@@ -6,11 +6,22 @@ import soundfile as sf
 from PySide6.QtWidgets import QApplication
 
 from korshmer.audio_processing import clip_polish, clip_stems, mashup
-from korshmer.audio_processing.mashup import Fit, Material, Song, Turn
+from korshmer.audio_processing.mashup import Section, Song, Track
 from korshmer.ui.managers.context_menu import ContextMenuManager
 from korshmer.ui.widgets.arranger.timeline import ArrangerTimeline
 
 RATE = 22050
+FULL = mashup.SAMPLE_RATE
+NOTES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+FORM = (
+    ("intro", 4),
+    ("verse", 8),
+    ("chorus", 8),
+    ("break", 4),
+    ("verse", 8),
+    ("chorus", 8),
+    ("outro", 4),
+)
 
 
 @pytest.fixture
@@ -30,399 +41,264 @@ def _wav(path, seconds=2.0, hz=220.0, level=0.3):
     return str(path)
 
 
-def _song(bpm, seconds, hz, sung):
-    t = np.arange(int(RATE * seconds)) / RATE
-    beat = 60.0 / bpm
-    music = 0.05 * np.sin(2 * np.pi * hz / 2 * t)
-    noise = np.random.default_rng(int(bpm))
-    for number in range(int(seconds / beat)):
-        first = int(number * beat * RATE)
-        hit = np.arange(min(len(t) - first, int(0.08 * RATE)))
-        level = 0.8 if number % 4 == 0 else 0.4
-        music[first : first + hit.size] += (
-            level * noise.uniform(-1, 1, hit.size) * np.exp(-hit / 400)
-        )
-    vocal = 0.2 * np.sin(2 * np.pi * hz * t) * ((t > sung[0]) & (t < sung[1]))
+def _beats(bpm, count, drift=0.01):
+    times, at = [], 0.3
+    for number in range(count):
+        times.append(at)
+        at += 60.0 / (bpm * (1 + drift * np.sin(2 * np.pi * number / count)))
+    return np.asarray(times)
+
+
+def _put(buffer, sound, at, pan=0.5):
+    first = int(at * FULL)
+    last = min(len(buffer), first + len(sound))
+    buffer[first:last, 0] += sound[: last - first] * (1 - pan)
+    buffer[first:last, 1] += sound[: last - first] * pan
+
+
+def _note(hz, length, rich=True):
+    t = np.arange(length) / FULL
+    if not rich:
+        return np.sin(2 * np.pi * hz * t)
+    return sum(np.sin(2 * np.pi * hz * k * t) / k for k in range(1, 8))
+
+
+def _full_song(bpm, root, seed):
+    noise = np.random.default_rng(seed)
+    beats = _beats(bpm, sum(bars for _kind, bars in FORM) * 4 + 4)
+    size = int((beats[-1] + 1) * FULL)
+    music = np.zeros((size, 2))
+    vocal = np.zeros((size, 2))
+    home = NOTES[root]
+    number = 0
+    for kind, bars in FORM:
+        loud = 1.0 if kind == "chorus" else 0.55
+        chords = (5, 7, 0, 9) if kind == "chorus" else (0, 5, 7, 5)
+        for bar in range(bars):
+            degree = chords[bar % 4]
+            for count in range(4):
+                at, after = beats[number], beats[number + 1]
+                length = int((after - at) * FULL)
+                hit = np.arange(int(0.2 * FULL))
+                if count % 2 == 0:
+                    sweep = 50 + 80 * np.exp(-hit / FULL * 30)
+                    kick = np.sin(2 * np.pi * np.cumsum(sweep) / FULL)
+                    _put(
+                        music, kick * np.exp(-hit / FULL * 18) * 0.9 * loud, at
+                    )
+                else:
+                    snare = noise.standard_normal(hit.size)
+                    _put(
+                        music, snare * np.exp(-hit / FULL * 25) * 0.3 * loud, at
+                    )
+                tick = np.arange(int(0.04 * FULL))
+                for half in (0.0, 0.5):
+                    hat = np.diff(noise.standard_normal(tick.size + 1))
+                    _put(
+                        music,
+                        hat * np.exp(-tick / FULL * 120) * 0.1 * loud,
+                        at + half * (after - at),
+                        0.7,
+                    )
+                bass = 55 * 2 ** (((home + degree) % 12) / 12)
+                _put(music, _note(bass, length, False) * 0.3 * loud, at)
+                for step in (0, 4, 7):
+                    hz = 220 * 2 ** (((home + degree + step) % 12) / 12)
+                    _put(music, _note(hz, length) * 0.03 * loud, at, 0.35)
+                rest = bar % 4 == 3 and count >= 2
+                if kind in ("verse", "chorus") and not rest:
+                    tune = (0, 2, 4, 7) if kind == "verse" else (7, 9, 12, 9)
+                    hz = 330 * 2 ** (((home + tune[count]) % 12) / 12)
+                    edge = np.minimum(1, np.arange(length) / (0.02 * FULL))
+                    edge = np.minimum(
+                        edge, np.arange(length)[::-1] / (0.04 * FULL)
+                    )
+                    _put(vocal, _note(hz, length) * edge * 0.1, at)
+                number += 1
     return vocal.astype(np.float32), music.astype(np.float32)
 
 
-def _material(sung, played):
-    return Material(
-        tuple(-20.0 if on else None for on in sung),
-        tuple(-20.0 if on else None for on in played),
-    )
+def _full_take(tmp_path, name, bpm, root, seed):
+    vocal, music = _full_song(bpm, root, seed)
+    paths = []
+    for kind, audio in (("vocal", vocal), ("music", music)):
+        path = tmp_path / f"{name}_{kind}.wav"
+        sf.write(str(path), audio, FULL)
+        paths.append(str(path))
+    return mashup.Take(name, Song(bpm, root), *paths)
 
 
 def test_the_key_moves_the_shortest_way():
-    assert mashup.key_shift(Song(120, "C"), Song(120, "D")) == 2
-    assert mashup.key_shift(Song(120, "C"), Song(120, "A#")) == -2
-    assert mashup.key_shift(Song(120, "A", "Minor"), Song(120, "C")) == 0
+    assert mashup.key_shift(Song(120.0, "B"), 0) == 1
+    assert mashup.key_shift(Song(120.0, "D"), 0) == -2
+    assert mashup.key_shift(Song(120.0, "A", "Minor"), 0) == 0
+
+
+def test_the_common_key_needs_the_least_moving():
+    songs = [Song(120.0, "C"), Song(120.0, "D"), Song(120.0, "C")]
+
+    assert mashup.common_key(songs) == 0
 
 
 def test_half_and_double_time_count_as_close_tempos():
-    assert mashup.stretch_rate(120, 124) == pytest.approx(124 / 120)
-    assert mashup.stretch_rate(70, 140) == pytest.approx(1.0)
-    assert mashup.stretch_rate(160, 80) == pytest.approx(1.0)
+    assert mashup.tempo_ratio(64.0, 128.0) == pytest.approx(1.0)
+    assert mashup.tempo_ratio(256.0, 128.0) == pytest.approx(1.0)
 
 
-def test_the_song_closest_to_all_others_sets_tempo_and_key():
-    songs = [Song(100, "C"), Song(104, "D"), Song(108, "E")]
+def test_every_song_close_enough_in_tempo_is_kept():
+    bpm, reaches = mashup.common_tempo([120.0, 126.0, 62.0, 175.0, 100.0])
 
-    anchor, plans = mashup.common_ground(songs)
-
-    assert anchor == 1
-    assert [plan.semitones for plan in plans] == [2, 0, -2]
-    assert plans[1].rate == pytest.approx(1.0)
-
-
-def test_a_song_too_far_in_tempo_is_left_out():
-    anchor, plans = mashup.common_ground([Song(100), Song(102), Song(150)])
-
-    assert anchor in (0, 1)
-    assert plans[2] is None
-    assert plans[0] is not None and plans[1] is not None
+    assert bpm in (120.0, 126.0, 124.0)
+    assert reaches[:3] == ["full", "full", "full"]
+    assert reaches[3] is None
+    assert reaches[4] == "vocal"
 
 
-def test_a_stretched_part_gets_shorter():
-    audio = np.random.default_rng(0).normal(0, 0.1, (RATE, 1))
-
-    fitted = mashup.fitted(audio, RATE, Fit(1.25, 0, 0.0))
-
-    assert len(fitted) == pytest.approx(RATE / 1.25, rel=0.02)
-
-
-def test_the_bar_grid_starts_on_the_first_downbeat():
-    _vocal, music = _song(120, 12.0, 220.0, (0, 0))
-    late = np.concatenate([np.zeros(int(0.25 * RATE)), music])
-
-    origin = mashup.bar_origin(late, RATE, 120.0)
-
-    assert origin == pytest.approx(0.25, abs=0.03)
-
-
-def test_vocals_take_turns_over_the_music_of_other_songs():
-    sung = [False] + [True] * 8 + [False]
-    materials = [_material(sung, [True] * 10) for _ in range(3)]
-
-    turns = mashup.arrange(materials, budget=24)
-    solos = [turn for turn in turns if len(turn.voices) == 1]
-
-    singers = [turn.voices[0][0] for turn in solos]
-    assert singers == sorted(singers)
-    assert set(singers) == {0, 1, 2}
-    assert all(turn.backing != turn.voices[0][0] for turn in solos)
-    assert {turn.backing for turn in turns} == {0, 1, 2}
-
-
-def test_the_voice_and_the_music_never_change_at_the_same_moment():
-    sung = [False] + [True] * 8 + [False]
-    materials = [_material(sung, [True] * 10) for _ in range(3)]
-
-    turns = mashup.arrange(materials, budget=24)
-    sung_turns = [turn for turn in turns if turn.voices]
-
-    for before, after in zip(sung_turns, sung_turns[1:], strict=False):
-        voices_change = {s for s, _ in before.voices} != {
-            s for s, _ in after.voices
-        }
-        assert not (voices_change and before.backing != after.backing)
-
-
-def test_the_mashup_opens_and_closes_on_music_and_ends_on_a_duet():
-    sung = [False] + [True] * 8 + [False]
-    materials = [_material(sung, [True] * 10) for _ in range(2)]
-
-    turns = mashup.arrange(materials)
-
-    assert turns[0].voices == () and turns[-1].voices == ()
-    duet = turns[-2]
-    assert {song for song, _phrase in duet.voices} == {0, 1}
-    every_part = [turn for turn in turns if turn.voices]
-    assert all(len(turn.backing_phrases) == turn.length for turn in turns)
-    assert all(
-        materials[turn.backing].played[index] is not None
-        for turn in every_part
-        for index in turn.backing_phrases
+def test_sections_are_named_by_voice_level_and_repeats():
+    singing = np.array([0] * 4 + [1] * 16 + [0] * 4 + [1] * 16 + [0] * 4)
+    played = np.array(
+        [-30.0] * 4
+        + [-30.0] * 8
+        + [-24.0] * 8
+        + [-30.0] * 4
+        + [-30.0] * 8
+        + [-24.0] * 8
+        + [-30.0] * 4
+    )
+    verse = np.eye(12)[0] + np.eye(12)[7]
+    chorus = np.eye(12)[5] + np.eye(12)[9]
+    tones = np.array(
+        [verse] * 12 + [chorus] * 8 + [verse] * 12 + [chorus] * 8 + [verse] * 4
     )
 
+    sections = mashup.find_sections(singing.astype(float), played, tones)
 
-def test_a_cappella_and_instrumental_songs_still_make_a_mashup():
-    a_cappella = _material([True] * 8, [])
-    instrumental = _material([], [True] * 8)
-
-    turns = mashup.arrange([a_cappella, instrumental])
-
-    assert any(turn.voices for turn in turns)
-    assert all(turn.backing == 1 for turn in turns)
-
-
-def test_no_mashup_without_any_vocal_or_any_music():
-    assert mashup.arrange([_material([], [True] * 4)] * 2) == []
-    assert mashup.arrange([_material([True] * 4, [])] * 2) == []
-
-
-def test_every_vocal_moment_has_music_under_it():
-    phrase, beat = RATE, RATE // 16
-    tone = np.sin(2 * np.pi * 440 * np.arange(6 * phrase) / RATE)
-    voice = (0.3 * tone).astype(np.float32)[:, None]
-    band = np.full((6 * phrase, 1), 0.2, dtype=np.float32)
-    silent = np.zeros_like(band)
-    turns = [
-        Turn((), 1, 1, (0,)),
-        Turn(((0, 1),), 2, 1, (1, 2)),
-        Turn(((1, 0), (0, 3)), 2, 0, (4, 5)),
-        Turn((), 1, 0, (5,)),
-    ]
-
-    def mix(vocals, musics):
-        return mashup.render(turns, vocals, musics, [0, 0], phrase, beat, RATE)[
-            :, 0
-        ]
-
-    sung = np.abs(mix([voice, voice], [silent, silent]))
-    played = np.abs(mix([silent, silent], [band, band]))
-
-    blocks = len(sung) // beat
-    for block in range(blocks):
-        part = slice(block * beat, (block + 1) * beat)
-        if sung[part].max() > 1e-3:
-            assert played[part].max() > 0.05
-    assert sung[-phrase // 2 :].max() < 1e-6
-    assert len(sung) == 6 * phrase
-
-
-def _tone(hz, seconds):
-    t = np.arange(int(RATE * seconds)) / RATE
-    return (0.3 * np.sin(2 * np.pi * hz * t)).astype(np.float32)[:, None]
-
-
-def _strength(audio, hz):
-    spectrum = np.abs(np.fft.rfft(audio))
-    return spectrum[int(round(hz * len(audio) / RATE))] / len(audio)
-
-
-def test_the_next_song_blends_in_over_a_bar_before_it_takes_over():
-    phrase, beat = RATE, RATE // 16
-    bar = 4 * beat
-    musics = [_tone(2000, 8), _tone(2500, 8)]
-    silent = np.zeros((8 * RATE, 1), dtype=np.float32)
-    turns = [Turn((), 2, 0, (0, 1)), Turn((), 2, 1, (2, 3))]
-
-    out = mashup.render(
-        turns, [silent, silent], musics, [0, 0], phrase, beat, RATE
-    )[:, 0]
-    swap = 2 * phrase
-    blend = out[swap - bar : swap]
-    after = out[swap + bar + beat : swap + 2 * bar]
-
-    assert _strength(blend, 2000) > 0.02 and _strength(blend, 2500) > 0.02
-    assert _strength(out[: swap - bar], 2500) < 1e-3
-    assert _strength(after, 2000) < 1e-3
-    assert _strength(after, 2500) > 0.1
-
-
-def test_a_vocal_that_hands_over_rings_out_as_an_echo():
-    phrase, beat = RATE, RATE // 16
-    voice = _tone(440, 8)
-    band = np.full((8 * RATE, 1), 0.2, dtype=np.float32)
-    turns = [
-        Turn((), 1, 0, (0,)),
-        Turn(((0, 1),), 1, 0, (1,)),
-        Turn((), 2, 0, (2, 3)),
-        Turn((), 1, 0, (4,)),
-    ]
-    silent = np.zeros_like(band)
-
-    sung = mashup.render(turns, [voice], [silent], [0], phrase, beat, RATE)[
-        :, 0
-    ]
-    ended = 2 * phrase + beat
-
-    assert np.abs(sung[ended : ended + 2 * beat]).max() > 0.01
-    assert np.abs(sung[ended + 5 * beat :]).max() < 1e-6
-
-
-def _lines(hz, *spans, seconds=6.0):
-    t = np.arange(int(RATE * seconds)) / RATE
-    on = np.zeros_like(t, dtype=bool)
-    for low, high in spans:
-        on |= (t >= low) & (t < high)
-    return (0.3 * np.sin(2 * np.pi * hz * t) * on).astype(np.float32)[:, None]
-
-
-def _at(seconds):
-    return int(seconds * RATE)
-
-
-def test_sections_end_where_the_singer_rests():
-    sung = [False] + [True] * 8 + [False]
-    rests = [False] * 11
-    rests[3] = rests[7] = True
-
-    sections = mashup._sections(_material(sung, []).sung, tuple(rests))
-
-    assert sections == [(1, 2), (3, 4, 5, 6), (7, 8)]
-
-
-def test_a_line_sung_across_the_section_end_is_finished():
-    phrase, beat = RATE, RATE // 16
-    voice = _lines(440, (1.0, 2.3), (2.6, 5.0))
-    band = np.full((6 * RATE, 1), 0.2, dtype=np.float32)
-    turns = [
-        Turn((), 1, 0, (0,)),
-        Turn(((0, 1),), 1, 0, (1,)),
-        Turn((), 2, 0, (2, 3)),
-        Turn((), 1, 0, (4,)),
-    ]
-
-    sung = mashup.render(
-        turns, [voice], [np.zeros_like(band)], [0], phrase, beat, RATE
-    )[:, 0]
-
-    assert _strength(sung[_at(2.0) : _at(2.25)], 440) > 0.05
-    assert np.abs(sung[_at(2.35) :]).max() < 1e-6
-
-
-def test_the_next_singer_waits_for_the_last_line_to_end():
-    phrase, beat = RATE, RATE // 16
-    first = _lines(440, (1.0, 2.3))
-    second = _lines(660, (1.9, 2.2), (2.5, 3.9))
-    silent = np.zeros((6 * RATE, 1), dtype=np.float32)
-    turns = [
-        Turn((), 1, 0, (0,)),
-        Turn(((0, 1),), 1, 0, (1,)),
-        Turn(((1, 2),), 2, 0, (2, 3)),
-        Turn((), 1, 0, (4,)),
-    ]
-
-    sung = mashup.render(
-        turns, [first, second], [silent, silent], [0, 0], phrase, beat, RATE
-    )[:, 0]
-
-    handover = sung[_at(2.0) : _at(2.25)]
-    assert _strength(handover, 440) > 0.05
-    assert _strength(handover, 660) < 1e-3
-    assert np.abs(sung[_at(2.35) : _at(2.45)]).max() < 1e-6
-    assert _strength(sung[_at(2.6) : _at(3.8)], 660) > 0.05
-
-
-def _sing_from_second_one(voice):
-    phrase, beat = RATE, RATE // 16
-    silent = np.zeros((6 * RATE, 1), dtype=np.float32)
-    turns = [
-        Turn((), 1, 0, (0,)),
-        Turn(((0, 1),), 2, 0, (1, 2)),
-        Turn((), 2, 0, (3, 4)),
-    ]
-    return mashup.render(turns, [voice], [silent], [0], phrase, beat, RATE)[
-        :, 0
+    assert [(s.first, s.bars, s.kind) for s in sections] == [
+        (0, 4, "intro"),
+        (4, 8, "verse"),
+        (12, 8, "chorus"),
+        (20, 4, "break"),
+        (24, 8, "verse"),
+        (32, 8, "chorus"),
+        (40, 4, "outro"),
     ]
 
 
-def test_a_part_starts_with_the_line_sung_just_before_it():
-    sung = _sing_from_second_one(_lines(440, (0.7, 1.8), (2.1, 2.9)))
-
-    assert _strength(sung[_at(0.75) : _at(0.95)], 440) > 0.05
-    assert np.abs(sung[: _at(0.65)]).max() < 1e-6
-
-
-def test_a_part_never_jumps_in_from_the_middle_of_a_line():
-    sung = _sing_from_second_one(_lines(440, (0.2, 1.1), (1.35, 2.9)))
-
-    assert np.abs(sung[: _at(1.3)]).max() < 1e-6
-    assert _strength(sung[_at(1.4) : _at(2.0)], 440) > 0.05
-
-
-def _levels(*values):
-    return tuple(None if v is None else float(v) for v in values)
+def _track(name, sung_kinds, bars=40):
+    track = Track(name, Song(120.0), np.zeros((10, 4)), True, True)
+    sections, at = [], 0
+    for kind in sung_kinds:
+        sections.append(Section(at, 8, kind, kind in ("verse", "chorus")))
+        at += 8
+    track.sections = tuple(sections)
+    track.played = np.full(bars, -20.0)
+    track.sung = np.zeros(bars)
+    track.tones = np.tile(np.eye(12)[0], (bars, 1))
+    return track
 
 
-def test_calm_vocals_get_calm_music_and_strong_vocals_strong_music():
-    singer = Material(_levels(None, -30, -30, -30, -30, -18, -18, -18, -18), ())
-    player = Material(
-        (),
-        _levels(-30, -30, -30, -30, -30, -30, -18, -18, -18, -18, -30, -30),
-    )
+def test_every_singer_sings_a_verse_and_chorus_over_other_music():
+    kinds = ("intro", "verse", "chorus", "break", "outro")
+    tracks = [_track(name, kinds) for name in "abc"]
 
-    turns = mashup.arrange([singer, player], budget=8)
-    played = mashup.energies(player.played)
+    parts = mashup.arrange(tracks)
 
-    for turn in turns:
-        if not turn.voices:
-            continue
-        song, first = turn.voices[0]
-        sung = mashup.energies(singer.sung)[first : first + turn.length]
-        under = [played[i] for i in turn.backing_phrases]
-        assert np.mean(np.abs(np.subtract(sung, under))) < 0.2
-
-
-def test_energy_is_relative_to_each_song():
-    assert mashup.energies((-30.0, None, -20.0)) == (0.0, None, 1.0)
-    assert mashup.energies((-20.0, -21.0)) == pytest.approx(
-        (0.583, 0.417), abs=0.01
-    )
+    sung = [p for p in parts if p.vocal is not None]
+    assert parts[0].kind == "intro" and parts[0].vocal is None
+    assert parts[-1].kind == "outro" and parts[-1].vocal is None
+    assert [(p.vocal, p.kind) for p in sung] == [
+        (0, "verse"),
+        (0, "chorus"),
+        (1, "verse"),
+        (1, "chorus"),
+        (2, "verse"),
+        (2, "chorus"),
+    ]
+    assert all(p.music != p.vocal for p in sung)
+    assert all(a.music != b.music for a, b in zip(sung, sung[1:], strict=False))
+    assert {p.music for p in sung} == {0, 1, 2}
 
 
-def test_bleed_of_the_music_is_cleaned_out_of_the_vocal():
-    t = np.arange(2 * RATE) / RATE
-    voice = 0.3 * np.sin(2 * np.pi * 440 * t)
-    band = 0.3 * np.sin(2 * np.pi * 1500 * t)
-    vocal = (voice + 0.1 * band).astype(np.float32)[:, None]
-    music = (0.9 * band).astype(np.float32)[:, None]
+def test_a_song_far_in_tempo_only_sings():
+    kinds = ("intro", "verse", "chorus", "break", "outro")
+    tracks = [_track(name, kinds) for name in "abc"]
+    tracks[2].vocal_only = True
 
-    cleaned, rest = mashup.cleaner_stems(vocal, music)
+    parts = mashup.arrange(tracks)
 
-    middle = slice(RATE // 2, 3 * RATE // 2)
-    assert _strength(cleaned[middle, 0], 1500) < 0.2 * _strength(
-        vocal[middle, 0], 1500
-    )
-    assert _strength(cleaned[middle, 0], 440) == pytest.approx(
-        _strength(vocal[middle, 0], 440), rel=0.1
-    )
-    assert np.allclose(cleaned + rest, vocal + music, atol=1e-5)
+    assert 2 in {p.vocal for p in parts}
+    assert 2 not in {p.music for p in parts}
 
 
-def test_clip_separation_passes_the_asked_quality(
-    tmp_path, edits_folder, monkeypatch
-):
-    asked = []
-    monkeypatch.setattr(
-        clip_stems,
-        "vocals_of",
-        lambda mix, **kwargs: (
-            asked.append(kwargs.get("quality", clip_stems.CLIP_QUALITY))
-            or mix * 0.5
-        ),
-    )
+def test_music_with_a_silent_bar_is_not_put_under_a_voice():
+    track = _track("a", ("verse",))
+    track.played[5] = -60.0
+
+    assert not mashup.music_holds(track, 0, 8)
+    assert mashup.music_holds(track, 8, 8)
+
+
+def test_a_vocal_ends_at_the_first_breath():
+    vocal = np.zeros((FULL, 2), dtype=np.float32)
+    vocal[: FULL // 2] = 0.3
+
+    end = mashup.breath_after(vocal, FULL // 4, FULL, 0.3)
+
+    assert end == FULL // 2
+
+
+def test_uneven_beats_land_on_an_even_grid():
+    beats = _beats(120.0, 24, drift=0.05)
+    audio = np.zeros((int((beats[-1] + 1) * FULL), 2), dtype=np.float32)
+    for at in beats:
+        first = int(at * FULL)
+        audio[first : first + 200] = 0.8
+
+    out = mashup.warp_beats(audio, beats, 120.0, 0)
+
+    grid = 0.5 * FULL
+    for number in range(2, 20):
+        near = out[int(number * grid - 0.05 * FULL) :, 0]
+        found = int(np.argmax(np.abs(near) > 0.2)) - int(0.05 * FULL)
+        assert abs(found) / FULL < 0.01
+
+
+def test_separated_stems_are_reused(tmp_path, edits_folder):
     song = _wav(tmp_path / "song.wav")
+    calls = []
 
-    clip_stems.separate_clip_file(song, quality="best")
-    clip_stems.separate_clip_file(song)
+    def separate(path, folder):
+        calls.append(path)
+        return [(clip_stems.VOCALS, _wav(tmp_path / "v.wav"))]
 
-    assert asked == ["best", clip_stems.CLIP_QUALITY]
+    first = mashup.cached_stems(song, separate)
+    again = mashup.cached_stems(song, separate)
+
+    assert calls == [song]
+    assert first == again == {clip_stems.VOCALS: str(tmp_path / "v.wav")}
 
 
-def test_a_mashup_file_mixes_every_selected_song(tmp_path, edits_folder):
-    takes = []
-    for number, (bpm, hz, root) in enumerate(
-        ((120, 440.0, "C"), (124, 494.0, "D"), (118, 330.0, "A"))
-    ):
-        vocal, music = _song(bpm, 40.0, hz, (4.0, 36.0))
-        paths = []
-        for kind, audio in (("vocal", vocal), ("music", music)):
-            path = tmp_path / f"{kind}{number}.wav"
-            sf.write(str(path), audio, RATE)
-            paths.append(str(path))
-        takes.append(mashup.Take(f"Song {number}", Song(bpm, root), *paths))
+def test_a_full_mashup_is_on_the_beat_and_never_sings_alone(
+    tmp_path, edits_folder
+):
+    takes = [
+        _full_take(tmp_path, "one", 124.0, "A", 1),
+        _full_take(tmp_path, "two", 128.0, "C", 2),
+        _full_take(tmp_path, "three", 63.0, "E", 3),
+    ]
 
-    result = mashup.build_mashup(takes)
+    result = mashup.build_mashup(takes, folder=str(tmp_path))
     audio, rate = sf.read(result.path)
+    report = result.report
 
-    assert rate == RATE
-    assert set(result.singers) == {"Song 0", "Song 1", "Song 2"}
-    assert len(result.players) >= 2
-    assert np.max(np.abs(audio)) <= mashup.PEAK_LIMIT + 1e-6
-    assert "take turns" in mashup.summary(result)
+    assert rate == FULL and audio.shape[1] == 2
+    assert set(result.singers) == {"one", "two", "three"}
+    assert set(report["songs_used"]) == {"one", "two", "three"}
+    assert report["left_out"] == []
+    assert report["vocal_alone_bars"] == 0
+    assert report["off_beat_ms"] < 15
+    assert np.max(np.abs(audio)) <= 10 ** (mashup.LIMIT_DB / 20) + 1e-4
+    assert "verse and chorus" in mashup.summary(result)
 
 
 def _timeline(qapp):
@@ -450,7 +326,7 @@ def _run_mashup(timeline, clip, monkeypatch, tmp_path, made):
     monkeypatch.setattr(mashup, "song_of", lambda path: Song(120.0))
     asked = []
 
-    def build(takes, bar_beats, step=None):
+    def build(takes, bar_beats, folder=None, step=None):
         asked.append(takes)
         target = clip_polish.fixed_clip_path(takes[0].vocal, "mashup")
         sf.write(target, np.zeros((RATE, 2)), RATE)
@@ -524,3 +400,21 @@ def test_one_selected_clip_asks_for_more_songs(
     assert asked == []
     assert "select two or more" in said[-1]
     assert len(timeline.model.clips) == 2
+
+
+def test_a_moved_song_file_is_named_instead_of_the_selection(
+    qapp, tmp_path, edits_folder, monkeypatch
+):
+    timeline = _timeline(qapp)
+    clip = timeline.add_audio_clip(_wav(tmp_path / "here.wav"), 0.0)
+    gone = timeline.add_audio_clip(_wav(tmp_path / "moved.wav"), 4.0)
+    timeline.track_panel._set_selection([("clip", clip.id), ("clip", gone.id)])
+    gone.path = str(tmp_path / "music" / "moved.wav")
+    made = []
+
+    said = _run_mashup(timeline, clip, monkeypatch, tmp_path, made)
+
+    assert made == []
+    assert "moved or deleted" in said[-1]
+    assert f"'{gone.name}'" in said[-1]
+    assert "select two or more" not in said[-1]

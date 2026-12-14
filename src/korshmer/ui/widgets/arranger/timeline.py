@@ -120,6 +120,9 @@ MASHUP_NAME = "mashup"
 MASHUP_SELECT_MORE = (
     "select two or more song clips, then right-click one of them"
 )
+MASHUP_FILE_MISSING = (
+    "the song file was moved or deleted; add the clip again from its new place:"
+)
 MASHUP_PROBLEMS = {
     "tempo": "no two selected songs are close enough in tempo",
     "vocal": "no vocal was found in the selected songs",
@@ -1370,6 +1373,17 @@ class ArrangerTimeline(QWidget):
             self.model.clip_by_id(ident)
             for ident in self.mashup_clip_ids(clip_id)
         ]
+        missing = [
+            c.name
+            for c in chosen
+            if c is not None and not os.path.isfile(c.path)
+        ]
+        if missing:
+            names = ", ".join(f"'{name}'" for name in missing)
+            self.clip_edit_status.emit(
+                f"{CLIP_MASHUP_LABEL}: {MASHUP_FILE_MISSING} {names}"
+            )
+            return False
         clips = sorted(
             (c for c in chosen if c is not None and os.path.isfile(c.path)),
             key=lambda c: (c.start, c.id),
@@ -1399,17 +1413,22 @@ class ArrangerTimeline(QWidget):
         ]
         bar_beats = self.piano_roll.beats_per_bar
 
-        def parts_of(path, kind, cancelled, made):
+        def parts_of(path, kind, cancelled):
             if kind in clip_stems.KINDS:
                 return {kind: path}
-            try:
-                parts = clip_stems.separate_clip_file(
-                    path, should_stop=cancelled, quality=mashup.STEM_QUALITY
+
+            def separate(source, folder):
+                return clip_stems.separate_clip_file(
+                    source,
+                    folder=folder,
+                    should_stop=cancelled,
+                    quality=mashup.STEM_QUALITY,
                 )
+
+            try:
+                return mashup.cached_stems(path, separate)
             except clip_stems.ClipSeparationUnavailable:
                 return {}
-            made.extend(found for _kind, found in parts if found != path)
-            return dict(parts)
 
         def job(report, cancelled):
             def step(stage, done, total):
@@ -1425,7 +1444,7 @@ class ArrangerTimeline(QWidget):
                 step(MASHUP_LISTEN_STAGE, number, total)
                 song = mashup.song_of(path)
                 step(CLIP_SPLIT_STAGE, number, total)
-                parts = parts_of(path, kind, cancelled, made)
+                parts = parts_of(path, kind, cancelled)
                 takes.append(
                     mashup.Take(
                         name,
