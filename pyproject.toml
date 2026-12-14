@@ -77,7 +77,7 @@ opencl = [
     "pyopencl>=2024.1"
 ]
 build = [
-    "nuitka==4.4.1",
+    "nuitka==4.4.2",
     "pyinstaller>=6.0",
     "briefcase>=0.3.0",
     "build"
