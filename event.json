@@ -1,0 +1,1 @@
+{"action":"snapshot","number":60,"pull_request":{"number":60,"title":"Keep the new-tune vocal after remix","user":{"login":"YaronKoresh"},"head":{"ref":"fix/keep-new-tune-file","sha":"5ce841332c1eb84c9014221bfc5334a5dcda16f5"},"merged":true,"state":"closed","body":"The retuned vocal was deleted by split cleanup, so remix heard no melody. Also fixes a flaky test.","closes":"-"}}
