@@ -1,0 +1,1 @@
+{"action":"snapshot","number":64,"pull_request":{"number":64,"title":"Add automatic mashups","user":{"login":"YaronKoresh"},"head":{"ref":"feat/auto-mashup","sha":"8daa0afc323ca34c57a67b48fd5484ca8a9d42cf"},"merged":true,"state":"closed","body":"Mashups needed manual alignment. The timeline can now place a vocal over another song automatically.","closes":"-"}}
