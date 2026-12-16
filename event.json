@@ -1,0 +1,1 @@
+{"action":"snapshot","number":63,"pull_request":{"number":63,"title":"Add a studio LED peak meter","user":{"login":"YaronKoresh"},"head":{"ref":"feat/studio-peak-meter","sha":"63c656ada232c65bad436ff65925acb63ea53a3d"},"merged":true,"state":"closed","body":"The live meter was a plain progress bar. It now shows LED segments, a held peak and a clip light.","closes":"-"}}
