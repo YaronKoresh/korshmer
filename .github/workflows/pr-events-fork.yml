@@ -70,6 +70,12 @@ jobs:
               snap "$n" open.json
               record "links-$n-$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .updated_at' open.json | tr -dc 0-9)-$(git hash-object event.json | cut -c1-12)" pull_request
             done
+            gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&per_page=100" --paginate --jq '.[]' | jq -s . > closed.json
+            for n in $(jq '.[].number' closed.json); do
+              grep -qxF "refs/pr-events/closed-$n" existing && continue
+              snap "$n" closed.json
+              record "closed-$n" pull_request
+            done
             prs=$(updated_since 390)
           else
             prs=""
