@@ -1,0 +1,1 @@
+{"action":"snapshot","number":66,"pull_request":{"number":66,"title":"Show the transport clock as an LCD","user":{"login":"YaronKoresh"},"head":{"ref":"feat/transport-lcd-clock","sha":"789fefa59b24a04ad002dcf3cc0f0a5746f65837"},"merged":true,"state":"closed","body":"The transport clock looked like plain text. It now reads like a studio LCD display.","closes":"-"}}
