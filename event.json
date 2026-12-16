@@ -1,0 +1,1 @@
+{"action":"snapshot","number":59,"pull_request":{"number":59,"title":"Imported clips keep their own tempo","user":{"login":"YaronKoresh"},"head":{"ref":"fix/clip-keeps-own-tempo","sha":"8010eef4bd97ec1cbe6cf16282882ab50d5d3b0a"},"merged":true,"state":"closed","body":"Added clips get their BPM measured, so tempo changes stretch them from their real speed.","closes":"-"}}
