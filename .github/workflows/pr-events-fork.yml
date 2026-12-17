@@ -5,6 +5,7 @@ on:
     types: [completed]
   schedule:
     - cron: '23 */6 * * *'
+  workflow_dispatch:
 permissions:
   contents: write
   issues: read
@@ -13,6 +14,7 @@ jobs:
   snapshot:
     if: >-
       github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
       github.event.workflow_run.name != 'pr-events' ||
       github.event.workflow_run.head_repository.full_name != github.repository
     runs-on: ubuntu-latest
@@ -29,6 +31,17 @@ jobs:
           git ls-remote "$url" 'refs/pr-events/*' | cut -f2 > existing
           echo '{}' > none.json
           E="$GITHUB_EVENT_PATH"
+          openlist() {
+            p=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --paginate --jq '.[] | {number, title, user: .user.login, ref: .head.ref} | tojson') || return 0
+            i=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null) | {number, title, user: .user.login, body: ((.body // "")[:2000])} | tojson') || return 0
+            printf '%s\n' "$p" | jq -cs . > prs.json
+            printf '%s\n' "$i" | jq -cs . > issues.json
+            jq -cn --slurpfile p prs.json --slurpfile i issues.json '{prs: $p[0], issues: $i[0]}' > event.json
+            printf open_list > type
+            git add event.json type
+            c=$(git commit-tree "$(git write-tree)" -m open_list)
+            git push -q -f "$url" "$c:refs/pr-events/open-list" || true
+          }
           record() {
             grep -qxF "refs/pr-events/$1" existing && return 0
             printf '%s' "$2" > type
@@ -64,7 +77,7 @@ jobs:
               if [ -n "$n" ]; then snap "$n" pulls.json; record "$run" pull_request; fi
             fi
           fi
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" > open.json
             for n in $(jq '.[].number' open.json); do
               snap "$n" open.json
@@ -93,3 +106,4 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/pulls/$n/reviews" --paginate --jq '.[] | tojson' | while read -r o; do printf '%s' "$o" | save review "$n"; done
             gh api "repos/$GITHUB_REPOSITORY/pulls/$n/comments" --paginate --jq '.[] | tojson' | while read -r o; do printf '%s' "$o" | save review_comment "$n"; done
           done
+          openlist || true
