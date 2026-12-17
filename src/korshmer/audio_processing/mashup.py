@@ -33,8 +33,11 @@ PULSE_BEATS = (1, 2, 4)
 SPEED_TOLD = 0.03
 STEADY_GAPS = 9
 STEADY_DRIFT_BEATS = 16
-CHUNK_BEATS = 8
-VOCAL_CHUNK_BEATS = 16
+CHUNK_BEATS = 32
+VOCAL_CHUNK_BEATS = 32
+EVEN_BEATS_S = 0.02
+SAME_SPEED = 0.006
+VOCAL_ENTRY_BEATS = 0.5
 JOIN_FADE_S = 0.01
 JOIN_EARLY_S = 0.015
 JOIN_MARGIN_S = 0.1
@@ -72,7 +75,9 @@ CHORD_WEIGHT = 2.0
 FINE_HOP = 128
 FINE_FFT = 1024
 FINE_REACH_S = 0.05
-CROSSFADE_BEATS = 2
+CROSSFADE_BEATS = 4
+CROSSFADE_BRIGHT_HZ = 5000.0
+CROSSFADE_BRIGHT_SHARE = 0.6
 PART_LIFT_DB = {
     "intro": -2.0,
     "verse": -1.0,
@@ -104,7 +109,7 @@ LEAK_FREE = 0.2
 VOCAL_FADE_S = 0.03
 VOCAL_TAIL_BEATS = 4
 VOCAL_OVERLAP_BEATS = 1
-VOCAL_PICKUP_BEATS = 1
+VOCAL_PICKUP_BEATS = 2
 VOCAL_REST_S = 0.15
 VOCAL_QUIET_SHARE = 0.03
 MUSIC_LUFS = -16.0
@@ -700,15 +705,15 @@ def analyse(track, target_bpm, bar_beats=BAR_BEATS):
     return track
 
 
-def beat_times(track, first, last):
-    beats = track.beats
+def beat_times(track, first, last, beats=None):
+    beats = track.beats if beats is None else beats
     step = float(np.median(np.diff(beats)))
     index = np.arange(first, last + 1)
     inside = np.clip(index, 0, len(beats) - 1)
     return beats[inside] + (index - inside) * step
 
 
-def _stretched(audio, ratio, shift):
+def _stretched(audio, ratio, shift, voice=False):
     from pedalboard import time_stretch
 
     out = time_stretch(
@@ -717,15 +722,54 @@ def _stretched(audio, ratio, shift):
         stretch_factor=ratio,
         pitch_shift_in_semitones=float(shift),
         high_quality=True,
-        preserve_formants=True,
+        preserve_formants=bool(voice and shift),
     ).T
     return np.ascontiguousarray(out, dtype=np.float32)
 
 
-def warp_beats(audio, times, target_bpm, shift, chunk=CHUNK_BEATS):
+def even_beats(times):
+    """Beats without the small errors of finding them. A song at one
+    steady tempo gets evenly spaced beats; a song that wanders keeps its
+    slow drift only. Bending audio to every small error makes it warble."""
+    times = np.asarray(times, dtype=np.float64)
+    if len(times) < 3:
+        return times
+    index = np.arange(len(times))
+    slope, start = np.polyfit(index, times, 1)
+    line = start + slope * index
+    if float(np.max(np.abs(times - line))) <= EVEN_BEATS_S:
+        return line
+    return steadied(times)
+
+
+def _resampled(audio, length):
+    """The audio played a touch faster or slower to fill a length, with
+    no stretching at all."""
+    if len(audio) == length or len(audio) < 2 or length < 2:
+        return _take(audio, 0, length)
+    out = librosa.resample(
+        np.ascontiguousarray(audio.T),
+        orig_sr=SAMPLE_RATE * len(audio) / length,
+        target_sr=SAMPLE_RATE,
+        res_type="soxr_hq",
+    ).T
+    return _take(np.ascontiguousarray(out, dtype=np.float32), 0, length)
+
+
+def warp_beats(audio, times, target_bpm, shift, chunk=CHUNK_BEATS, voice=False):
     beat = 60.0 / target_bpm * SAMPLE_RATE
     count = len(times) - 1
     total = int(round(count * beat))
+    if count > 0 and not shift:
+        line = np.linspace(times[0], times[-1], count + 1)
+        speed = (times[-1] - times[0]) * SAMPLE_RATE / max(1, total)
+        if (
+            abs(speed - 1.0) <= SAME_SPEED
+            and float(np.max(np.abs(times - line))) <= EVEN_BEATS_S
+        ):
+            first = int(round(times[0] * SAMPLE_RATE))
+            last = int(round(times[-1] * SAMPLE_RATE))
+            return _resampled(_take(audio, first, last - first), total)
     out = np.zeros((total, audio.shape[1]), dtype=np.float32)
     fade = int(JOIN_FADE_S * SAMPLE_RATE)
     marks = np.round(times * SAMPLE_RATE).astype(np.int64)
@@ -741,7 +785,7 @@ def warp_beats(audio, times, target_bpm, shift, chunk=CHUNK_BEATS):
         ratio[: marks[lo] - first] = gaps[lo]
         for k in range(lo, hi):
             ratio[marks[k] - first : marks[k + 1] - first] = gaps[k]
-        stretched = _stretched(piece, ratio, shift)
+        stretched = _stretched(piece, ratio, shift, voice)
         lead = int(round((marks[lo] - first) / gaps[lo]))
         early = int(JOIN_EARLY_S * SAMPLE_RATE)
         place = int(round(lo * beat))
@@ -768,6 +812,7 @@ class Stems:
         self.loud = {}
         self.tones = {}
         self.leaks = {}
+        self.even = {}
 
     def gain(self, index, columns):
         key = (index, columns)
@@ -866,10 +911,14 @@ class Stems:
         at = track.downbeat + bar * self.bar_beats
         first = at - int(math.ceil(before / self.beat)) - 1
         last = at + int(math.ceil((length - before) / self.beat)) + 1
-        times = beat_times(track, first, last)
+        if index not in self.even:
+            self.even[index] = even_beats(track.beats)
+        times = beat_times(track, first, last, self.even[index])
         audio = track.audio[:, columns : columns + 2]
         chunk = VOCAL_CHUNK_BEATS if columns == 0 else CHUNK_BEATS
-        out = warp_beats(audio, times, self.bpm, track.shift, chunk)
+        out = warp_beats(
+            audio, times, self.bpm, track.shift, chunk, columns == 0
+        )
         if counted:
             self.done += 1
             self.step(self.done)
@@ -1152,6 +1201,21 @@ def breath_after(vocal, at, latest, loud):
     return at + int(found[0]) if found.size else latest
 
 
+def breath_before(vocal, at, loud):
+    """Where a singer last rests before a place, so a voice comes in
+    with its own first word and not in the middle of one."""
+    if at <= 0:
+        return None
+    mono = np.abs(_mono(vocal[:at]))
+    size = int(VOCAL_REST_S * SAMPLE_RATE)
+    if mono.size < size:
+        return None
+    quiet = (mono < loud * VOCAL_QUIET_SHARE).astype(np.int32)
+    run = np.convolve(quiet, np.ones(size, dtype=np.int32), "valid")
+    found = np.flatnonzero(run == size)
+    return int(found[-1]) + size if found.size else None
+
+
 def _ramp(length, rising):
     curve = np.sin(np.linspace(0.0, np.pi / 2, max(1, length))) ** 2
     return (curve if rising else curve[::-1]).astype(np.float32)
@@ -1177,9 +1241,16 @@ def _band(audio, low_hz, high_hz):
     return sosfiltfilt(sos, audio, axis=0).astype(np.float32)
 
 
+def _power_ramp(length, rising):
+    curve = np.sin(np.linspace(0.0, np.pi / 2, max(1, length)))
+    return (curve if rising else curve[::-1]).astype(np.float32)
+
+
 def _faded(piece, rising):
-    """A crossfade edge whose bass changes hands in the middle, so two
-    bass lines never play together for long."""
+    """A crossfade edge that keeps the level steady through the change.
+    The bass changes hands in the middle, so two bass lines never play
+    together for long, and the bright top of the song that leaves goes
+    first, so the new song opens up instead of cutting in."""
     length = len(piece)
     low = _band(piece, None, BASS_HZ)
     start, stop = LOW_SWAP
@@ -1188,7 +1259,27 @@ def _faded(piece, rising):
     )
     swap = np.sin(place * np.pi / 2) ** 2
     swap = (swap if rising else swap[::-1]).astype(np.float32)
-    return (piece - low) * _ramp(length, rising)[:, None] + low * swap[:, None]
+    rest = piece - low
+    out = rest * _power_ramp(length, rising)[:, None] + low * swap[:, None]
+    if not rising and length >= SAMPLE_RATE // 10:
+        from scipy.signal import butter, sosfiltfilt
+
+        sos = butter(
+            BAND_ORDER,
+            CROSSFADE_BRIGHT_HZ,
+            "highpass",
+            fs=SAMPLE_RATE,
+            output="sos",
+        )
+        bright = sosfiltfilt(sos, rest, axis=0).astype(np.float32)
+        early = np.clip(
+            np.linspace(0.0, 1.0, length) / CROSSFADE_BRIGHT_SHARE, 0.0, 1.0
+        )
+        gone = (np.cos(early * np.pi / 2) - _power_ramp(length, False)).astype(
+            np.float32
+        )
+        out = out + bright * gone[:, None]
+    return out
 
 
 def part_level_db(piece):
@@ -1372,7 +1463,20 @@ def _vocal_line(parts, stems, bar, beat, total):
         cut_short = bool(room) and end >= len(piece)
         piece = piece[:end]
         if not joined:
-            piece[:edge] *= np.linspace(0, 1, edge, dtype=np.float32)[:, None]
+            rest = breath_before(piece, early, stems.vocal_peak(part.vocal))
+            if rest is not None:
+                piece[: max(0, rest - edge)] = 0.0
+                lo = max(0, rest - edge)
+                piece[lo:rest] *= np.linspace(
+                    0, 1, rest - lo, dtype=np.float32
+                )[:, None]
+            else:
+                entry = min(len(piece), int(VOCAL_ENTRY_BEATS * beat))
+                first = max(0, early - entry) if early else 0
+                piece[:first] = 0.0
+                piece[first : first + entry] *= _ramp(
+                    len(piece[first : first + entry]), True
+                )[:, None]
         hands_over = (
             after is not None
             and after.vocal is not None

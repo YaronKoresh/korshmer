@@ -290,3 +290,107 @@ def test_a_grid_is_judged_by_how_hard_the_song_hits_on_it():
     off = on + 20 * hop
 
     assert mashup.on_beat(on, strength) > mashup.on_beat(off, strength)
+
+
+def _noise(seconds, seed):
+    rng = np.random.default_rng(seed)
+    size = int(seconds * mashup.SAMPLE_RATE)
+    return (rng.normal(size=(size, 2)) * 0.1).astype(np.float32)
+
+
+def test_a_song_already_at_the_tempo_is_played_as_recorded():
+    audio = _noise(12.0, 1)
+    beats = 1.0 + 0.5 * np.arange(17)
+
+    out = mashup.warp_beats(audio, beats, 120.0, 0)
+
+    first = mashup.SAMPLE_RATE
+    assert np.array_equal(out, audio[first : first + len(out)])
+
+
+def test_a_song_a_touch_off_the_tempo_is_not_stretched(monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("stretched")
+
+    monkeypatch.setattr(mashup, "_stretched", refuse)
+    audio = _noise(12.0, 2)
+    beats = 1.0 + 0.5 * np.arange(17)
+
+    out = mashup.warp_beats(audio, beats, 120.5, 0)
+
+    assert len(out) == int(round(16 * 60.0 / 120.5 * mashup.SAMPLE_RATE))
+    assert _level(out) == pytest.approx(_level(audio), abs=0.5)
+
+
+def test_small_errors_in_the_beats_do_not_bend_a_steady_song():
+    rng = np.random.default_rng(4)
+    beats = 2.0 + 0.5 * np.arange(120) + rng.normal(0.0, 0.004, 120)
+
+    even = mashup.even_beats(beats)
+
+    assert np.allclose(np.diff(even), np.diff(even)[0])
+    assert np.max(np.abs(even - beats)) < 0.02
+
+
+def test_only_a_voice_that_changes_pitch_keeps_its_formants(monkeypatch):
+    import pedalboard
+
+    asked = []
+
+    def stretch(audio, _rate, **options):
+        asked.append(options["preserve_formants"])
+        return audio
+
+    monkeypatch.setattr(pedalboard, "time_stretch", stretch)
+    audio = _noise(1.0, 3)
+
+    mashup._stretched(audio, 0.9, 2, voice=True)
+    mashup._stretched(audio, 0.9, 0, voice=True)
+    mashup._stretched(audio, 0.9, 2, voice=False)
+
+    assert asked == [True, False, False]
+
+
+def test_the_level_holds_steady_while_one_song_hands_over_to_the_next():
+    going = mashup._faded(_noise(2.0, 5), False)
+    coming = mashup._faded(_noise(2.0, 6), True)
+
+    joined = going + coming
+
+    size = len(joined) // 8
+    middle = _level(joined[3 * size : 5 * size])
+    assert middle == pytest.approx(_level(_noise(2.0, 5)), abs=2.5)
+
+
+def test_the_bright_top_of_the_leaving_song_goes_first():
+    from scipy.signal import butter, sosfiltfilt
+
+    whole = _noise(2.0, 7)
+    going = mashup._faded(whole.copy(), False)
+    sos = butter(4, 8000.0, "highpass", fs=mashup.SAMPLE_RATE, output="sos")
+    mid = butter(
+        4, (500.0, 2000.0), "bandpass", fs=mashup.SAMPLE_RATE, output="sos"
+    )
+    size = len(whole) // 8
+    at = slice(4 * size, 5 * size)
+
+    def drop(band):
+        return _level(sosfiltfilt(band, whole, axis=0)[at]) - _level(
+            sosfiltfilt(band, going, axis=0)[at]
+        )
+
+    assert drop(sos) > drop(mid) + 3.0
+
+
+def test_a_voice_comes_in_after_its_last_rest_and_not_mid_word():
+    rate = mashup.SAMPLE_RATE
+    vocal = np.full((rate, 2), 0.5, dtype=np.float32)
+    vocal[int(0.4 * rate) : int(0.7 * rate)] = 0.0
+
+    rest = mashup.breath_before(vocal, rate, 0.5)
+
+    assert rest == pytest.approx(int(0.7 * rate), abs=2)
+    assert (
+        mashup.breath_before(vocal[: int(0.3 * rate)], int(0.3 * rate), 0.5)
+        is None
+    )

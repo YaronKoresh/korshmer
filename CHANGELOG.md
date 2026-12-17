@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A chosen generator mood now holds at any tempo.
 - Mashups read half-time and double-time songs as the same tempo and slow songs rather than rush them.
 - Mashups tell how much faster or slower each song plays.
+- Mashups play a song already at the tempo as recorded and no longer bend audio to small beat errors.
+- Mashups hand over between songs across two bars at a steady level, and a voice comes in after a rest.
 
 ## [2.0.0] - 2026-12-14
 
