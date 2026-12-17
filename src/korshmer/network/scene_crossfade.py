@@ -69,14 +69,14 @@ class CrossfadeMixer:
     def _progress(self, frames: np.ndarray) -> np.ndarray:
         if self._total == 0:
             return np.ones_like(frames, dtype=np.float64)
-        return np.clip(frames / self._total, 0.0, 1.0)
+        return np.asarray(np.clip(frames / self._total, 0.0, 1.0))
 
     def _gain_curve(
         self, p: np.ndarray, w0: float, is_target: bool
     ) -> np.ndarray:
         if self.curve == "linear":
             g = w0 * (1.0 - p)
-            return g + p if is_target else g
+            return np.asarray(g + p if is_target else g)
         power = w0 * w0 * (1.0 - p)
         if is_target:
             power = power + p

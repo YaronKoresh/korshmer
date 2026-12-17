@@ -296,8 +296,7 @@ class GpuEffects:
             )
             with self._lock:
                 self._backend = self._cpu
-            result = getattr(self._cpu, operation)(*args)
-            return result
+            return np.asarray(getattr(self._cpu, operation)(*args))
 
     @staticmethod
     def _as_rows(audio: npt.ArrayLike) -> npt.NDArray[np.float64]:
@@ -366,7 +365,7 @@ class GpuEffects:
             empty: np.ndarray = samples.copy()
             return empty
         reverberated = self.convolve(samples, impulse_response)
-        return samples * (1.0 - wet) + reverberated * wet
+        return np.asarray(samples * (1.0 - wet) + reverberated * wet)
 
 
 _gpu_effects: GpuEffects | None = None
