@@ -5,6 +5,7 @@ import librosa
 import numpy as np
 import soundfile as sf
 
+from korshmer.audio_processing.core_analysis import shifted_keeping_formants
 from korshmer.audio_processing.tempo_estimation import estimate_tempo
 from korshmer.audio_processing.validation import (
     validate_pitch_shift_semitones,
@@ -71,7 +72,7 @@ def pitch_shift_file(input_path, output_path, semitones=0, n_steps=None):
     validate_pitch_shift_semitones(shift)
 
     y, sr = librosa.load(input_path, sr=None)
-    y_shifted = librosa.effects.pitch_shift(y, sr=sr, n_steps=shift)
+    y_shifted = shifted_keeping_formants(y, sr, shift)
     sf.write(output_path, y_shifted, sr)
 
 

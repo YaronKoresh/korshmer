@@ -52,6 +52,7 @@ KNOWN_STEM_MODELS = (
     "mdx_extra_q",
 )
 MIX_CHANNELS = 2
+VOCAL_CLIP_KIND = "vocals"
 BALANCED_KINDS = ("vocals", "audio", "music")
 BALANCE_CACHE_SIZE = 64
 PAN_SIDE_GAIN = float(np.sqrt(2.0))
@@ -770,6 +771,17 @@ def clip_layers(clips, sample_rate):
     return layers
 
 
+def _is_vocal_clip(clip):
+    return isinstance(clip, dict) and clip.get("kind") == VOCAL_CLIP_KIND
+
+
+def _summed(layers, total_length):
+    out = np.zeros((total_length, MIX_CHANNELS), dtype=np.float32)
+    for offset, data in layers:
+        out[offset : offset + data.shape[0]] += data
+    return out
+
+
 def mix_render_with_clips(
     render_path, clips, out_path, sample_rate=44100, headroom_db=-1.0
 ):
@@ -780,14 +792,32 @@ def mix_render_with_clips(
             layers.append((0, _load_stereo_at_rate(render_path, sample_rate)))
         except Exception as exc:
             logger.error(f"Could not load render {render_path}: {exc}")
-    layers.extend(clip_layers(clips, sample_rate))
+    sung = [c for c in clips or [] if _is_vocal_clip(c)]
+    layers.extend(
+        clip_layers([c for c in clips or [] if c not in sung], sample_rate)
+    )
+    voices = clip_layers(sung, sample_rate)
     layers = [(offset, data) for offset, data in layers if data.shape[0] > 0]
-    if not layers:
+    voices = [(offset, data) for offset, data in voices if data.shape[0] > 0]
+    if not layers and not voices:
         return None
-    total_length = max(offset + data.shape[0] for offset, data in layers)
-    mix = np.zeros((total_length, MIX_CHANNELS), dtype=np.float32)
-    for offset, data in layers:
-        mix[offset : offset + data.shape[0]] += data
+    total_length = max(
+        offset + data.shape[0] for offset, data in layers + voices
+    )
+    mix = _summed(layers, total_length)
+    if voices:
+        voice = _summed(voices, total_length)
+        if layers:
+            from korshmer.audio_processing import voice_room
+
+            mix = voice_room.make_room(
+                mix,
+                voice,
+                sample_rate,
+                voice_room.MIX_VOICE_DB,
+                voice_room.MIX_BROAD_DB,
+            )
+        mix = mix + voice
     peak = float(np.max(np.abs(mix))) if mix.size else 0.0
     ceiling = float(10 ** (float(headroom_db) / 20.0))
     if peak > ceiling and peak > 0:

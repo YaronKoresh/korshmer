@@ -126,6 +126,46 @@ MOOD_FEELS = {
 }
 
 
+SOFT_PROGRAMS = frozenset(
+    {0, 1, 2, 4, 5, 24, 25, 68, 71, 73, 74, 75, *range(40, 54), *range(88, 96)}
+)
+BELL_PROGRAMS = frozenset({8, 9, 10, 11, 12, 46, 108})
+HARSH_PROGRAMS = frozenset({29, 30, 31, *range(56, 64), *range(80, 88)})
+SLOW_PROGRAMS = frozenset({49, 89, 95})
+PROGRAM_TASTES = {
+    "Melancholic": (SOFT_PROGRAMS, HARSH_PROGRAMS),
+    "Dreamy": (SOFT_PROGRAMS | BELL_PROGRAMS, HARSH_PROGRAMS),
+    "Energetic": (frozenset(), SLOW_PROGRAMS),
+}
+STYLE_LEANS = {
+    "Melancholic": {"Rock": 0.1, "Phonk": 0.1, "Jazz": 0.7, "Lo-Fi": 1.3},
+    "Dreamy": {"Rock": 0.1, "Phonk": 0.1, "Hip-Hop": 0.7, "Lo-Fi": 1.3},
+    "Energetic": {"Lo-Fi": 0.3, "Jazz": 0.6},
+    "Uplifting": {"Phonk": 0.1, "Lo-Fi": 0.5},
+}
+STYLE_SUITS = 0.5
+CALM_MOODS = ("Melancholic", "Dreamy")
+DRIVING_MOODS = ("Energetic",)
+
+
+def chosen(name):
+    return name in MOOD_FEELS
+
+
+def style_lean(name, style):
+    return STYLE_LEANS.get(name, {}).get(style, 1.0)
+
+
+def suited_programs(pool, name):
+    pool = tuple(pool)
+    liked, avoided = PROGRAM_TASTES.get(name, (frozenset(), frozenset()))
+    return (
+        tuple(p for p in pool if p in liked)
+        or tuple(p for p in pool if p not in avoided)
+        or pool
+    )
+
+
 def mood_for(name):
     return MOOD_FEELS.get(name, MOOD_FEELS[DEFAULT_MOOD])
 

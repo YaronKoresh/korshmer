@@ -6,7 +6,8 @@ import numpy as np
 SEMITONE = 2.0 ** (1.0 / 12.0)
 SETTLE_ROUNDS = 8
 SETTLED = 1e-9
-DECIMALS = 2
+NATURAL_PULSE_BPM = 120.0
+PULSE_WEIGHT = 0.1
 OTHER_PULSE_OCTAVES = 0.75
 MOST_STRETCH = SEMITONE**4
 BUSIEST_EVENTS_PER_S = 10.0
@@ -26,6 +27,7 @@ class TempoChoices:
     slowest: float | None = None
     fastest: float | None = None
     natural: bool = False
+    best: float | None = None
 
 
 def same_pulse(bpm, near):
@@ -111,6 +113,33 @@ def shared_range(ranges, centre):
     return (slowest, fastest) if slowest <= fastest else None
 
 
+def whole(bpm):
+    return float(max(1, math.floor(float(bpm) + 0.5)))
+
+
+def stretch_cost(bpm, tempos):
+    found = _usable(tempos)
+    total = sum(weight for _, weight in found)
+    return (
+        sum(
+            weight * abs(math.log2(bpm / same_pulse(recorded, bpm)))
+            for recorded, weight in found
+        )
+        / total
+    )
+
+
+def best_of(options, tempos):
+    """The option that bends the recordings least, and among near ties
+    the one closest to a natural pulse."""
+
+    def cost(bpm):
+        pulse = abs(math.log2(bpm / NATURAL_PULSE_BPM))
+        return stretch_cost(bpm, tempos) + PULSE_WEIGHT * pulse
+
+    return min(options, key=lambda bpm: (round(cost(bpm), 9), bpm))
+
+
 def tempo_choices(tempos, ranges=None):
     balanced = balanced_tempo(tempos)
     if balanced is None:
@@ -124,11 +153,15 @@ def tempo_choices(tempos, ranges=None):
         balanced = 0.5 * (slowest + fastest)
         slower = 0.5 * (slowest + balanced)
         faster = 0.5 * (balanced + fastest)
+    slowest, slower, balanced, faster, fastest = (
+        whole(bpm) for bpm in (slowest, slower, balanced, faster, fastest)
+    )
     return TempoChoices(
-        balanced=round(balanced, DECIMALS),
-        faster=round(faster, DECIMALS),
-        slower=round(slower, DECIMALS),
-        slowest=round(slowest, DECIMALS),
-        fastest=round(fastest, DECIMALS),
+        balanced=balanced,
+        faster=faster,
+        slower=slower,
+        slowest=slowest,
+        fastest=fastest,
         natural=limits is not None,
+        best=best_of((slowest, slower, balanced, faster, fastest), tempos),
     )

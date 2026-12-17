@@ -18,7 +18,21 @@ SEMITONES_PER_OCTAVE = 12
 RELATIVE_MAJOR_STEPS = 3
 TEMPO_FOLDS = (0.5, 1.0, 2.0)
 MOST_STRETCH = 0.15
-MOST_VOCAL_STRETCH = 0.3
+MOST_VOCAL_STRETCH = 0.18
+MOST_SLOW_DOWN = (MOST_STRETCH, MOST_VOCAL_STRETCH)
+MOST_SPEED_UP = (0.1, 0.12)
+SPEED_UP_COST = 1.5
+SONG_WORTH = 0.4
+VOCAL_ONLY_WORTH = 0.5
+TEMPO_SEARCH_BPM = (60.0, 200.0)
+TEMPO_SEARCH_STEPS = 400
+OTHER_PULSES = (2 / 3, 3 / 4, 4 / 3, 3 / 2)
+CLEARER_PULSE = 1.15
+PULSE_REACH = 0.03
+PULSE_BEATS = (1, 2, 4)
+SPEED_TOLD = 0.03
+STEADY_GAPS = 9
+STEADY_DRIFT_BEATS = 16
 CHUNK_BEATS = 8
 VOCAL_CHUNK_BEATS = 16
 JOIN_FADE_S = 0.01
@@ -35,6 +49,12 @@ SHORTEST_PART_BARS = 8
 LONGEST_PART_BARS = 16
 INTRO_BARS = 8
 OUTRO_BARS = 8
+BREAK_BARS = 4
+SMALL_CAST = 3
+SMALL_CAST_ROUNDS = 2
+MOST_ROUNDS = 3
+MOST_BARS = 288
+PHRASE_BARS = (8, 16)
 SUNG_SHARE = 0.4
 LEVEL_FRAME = 1024
 TONE_HOP = 4096
@@ -52,7 +72,35 @@ CHORD_WEIGHT = 2.0
 FINE_HOP = 128
 FINE_FFT = 1024
 FINE_REACH_S = 0.05
-CROSSFADE_BEATS = 1
+CROSSFADE_BEATS = 2
+PART_LIFT_DB = {
+    "intro": -2.0,
+    "verse": -1.0,
+    "break": -2.0,
+    "chorus": 0.0,
+    "outro": -1.0,
+}
+PART_REACH_DB = 6.0
+PART_ACTIVE_DB = 30.0
+TONE_BANDS_HZ = (
+    (30.0, 120.0),
+    (120.0, 400.0),
+    (400.0, 1500.0),
+    (1500.0, 4000.0),
+    (4000.0, 12000.0),
+)
+TONE_REACH_DB = 3.0
+VOCAL_LOW_CUT_HZ = 90.0
+GOOD_FIT = 0.75
+CHORD_SHARE = 0.5
+SHARED_CHORD_TONES = 2
+ECHO_BEATS = 0.5
+ECHO_REPEATS = 3
+ECHO_DROP_DB = 8.0
+RISER_UNDER_MUSIC_DB = 20.0
+RISER_EDGE_S = 0.01
+LEAK_DUCK_DB = 6.0
+LEAK_FREE = 0.2
 VOCAL_FADE_S = 0.03
 VOCAL_TAIL_BEATS = 4
 VOCAL_OVERLAP_BEATS = 1
@@ -61,7 +109,11 @@ VOCAL_REST_S = 0.15
 VOCAL_QUIET_SHARE = 0.03
 MUSIC_LUFS = -16.0
 VOCAL_UNDER_MUSIC_LU = 1.0
-DUCK_DB = 2.0
+DUCK_DB = 1.0
+VOICE_DUCK_DB = 4.0
+VOICE_BAND_HZ = (300.0, 4000.0)
+BAND_ORDER = 2
+LOW_SWAP = (0.25, 0.75)
 DUCK_SMOOTH_S = 0.12
 LIMIT_DB = -1.0
 LIMIT_RELEASE_MS = 100.0
@@ -171,9 +223,10 @@ def tempo_ratio(bpm, target):
 def common_tempo(tempos):
     def reach(ratio):
         far = abs(math.log(ratio))
-        if far <= math.log(1 + MOST_STRETCH):
+        full, vocal = MOST_SPEED_UP if ratio > 1.0 else MOST_SLOW_DOWN
+        if far <= math.log(1 + full):
             return "full"
-        if far <= math.log(1 + MOST_VOCAL_STRETCH):
+        if far <= math.log(1 + vocal):
             return "vocal"
         return None
 
@@ -181,24 +234,27 @@ def common_tempo(tempos):
         low, high = COMFORT_BPM
         return max(0.0, math.log(low / bpm), math.log(bpm / high))
 
-    best = None
-    anchors = [bpm * fold for bpm in tempos for fold in TEMPO_FOLDS]
-    for anchor in anchors:
+    def judged(anchor):
         ratios = [tempo_ratio(bpm, anchor) for bpm in tempos]
         reaches = [reach(r) for r in ratios]
         cost = sum(
-            abs(math.log(r))
+            abs(math.log(r)) * (SPEED_UP_COST if r > 1.0 else 1.0)
             for r, k in zip(ratios, reaches, strict=True)
             if k is not None
         )
-        score = (
-            -reaches.count("full"),
-            -reaches.count("vocal"),
-            round(cost, 6),
-            outside(anchor),
+        worth = SONG_WORTH * (
+            reaches.count("full") + VOCAL_ONLY_WORTH * reaches.count("vocal")
         )
-        if best is None or score < best[0]:
-            best = (score, anchor, reaches)
+        kept = len(reaches) - reaches.count(None)
+        score = (kept < 2, -round(worth - cost, 6), outside(anchor))
+        return score, anchor, reaches
+
+    anchors = [bpm * fold for bpm in tempos for fold in TEMPO_FOLDS]
+    low = COMFORT_BPM[0]
+    anchors += [
+        float(a) for a in np.geomspace(low, 2 * low, TEMPO_SEARCH_STEPS)
+    ]
+    best = min((judged(anchor) for anchor in anchors), key=lambda j: j[0])
     return best[1], best[2]
 
 
@@ -277,11 +333,38 @@ def find_beats(audio, hint_bpm):
         return np.zeros(0)
     strength = _onsets(mono)
     start = hint_bpm if 60.0 <= hint_bpm <= 200.0 else 120.0
+    times = _tracked(mono, strength, start)
+    if len(times) < 8:
+        return times
+    found = 60.0 / float(np.median(np.diff(times)))
+    hits = (strength, _low_onsets(mono))
+    sure = bar_pulse(hits, found)
+    for step in OTHER_PULSES:
+        other = found * step
+        while other > TEMPO_SEARCH_BPM[1]:
+            other /= 2
+        while other < TEMPO_SEARCH_BPM[0]:
+            other *= 2
+        score = bar_pulse(hits, other)
+        if score <= CLEARER_PULSE * sure:
+            continue
+        again = _tracked(mono, strength, other, sure=True)
+        if len(again) < 8:
+            continue
+        pace = 60.0 / float(np.median(np.diff(again)))
+        turn = math.log2(pace / other)
+        if abs(turn - round(turn)) < 0.1:
+            times, sure = again, score
+    return times
+
+
+def _tracked(mono, strength, start, sure=False):
     _tempo, frames = librosa.beat.beat_track(
         onset_envelope=strength,
         sr=SAMPLE_RATE,
         hop_length=ONSET_HOP,
         start_bpm=start,
+        bpm=start if sure else None,
         tightness=BEAT_TIGHTNESS,
         trim=False,
     )
@@ -294,8 +377,41 @@ def find_beats(audio, hint_bpm):
     if np.mean(np.abs(gaps / step - 1.0) > BEAT_SPREAD_LIMIT) > BAD_BEAT_SHARE:
         first = float(np.median((times - times[0]) % step)) + times[0]
         count = int((len(mono) / SAMPLE_RATE - first) / step)
-        return first + step * np.arange(count)
+        rigid = first + step * np.arange(count)
+        loose = steadied(times)
+        return max((rigid, loose), key=lambda grid: on_beat(grid, strength))
     return refined(times, mono)
+
+
+def steadied(times):
+    """Beats with their jitter smoothed away but their slow drift kept,
+    for a song whose tempo wanders."""
+    from scipy.ndimage import median_filter, uniform_filter1d
+
+    times = np.asarray(times, dtype=np.float64)
+    if len(times) < STEADY_GAPS:
+        return times
+    gaps = median_filter(np.diff(times), size=STEADY_GAPS, mode="nearest")
+    even = times[0] + np.r_[0.0, np.cumsum(gaps)]
+    drift = uniform_filter1d(times - even, STEADY_DRIFT_BEATS, mode="nearest")
+    return even + drift
+
+
+def on_beat(times, strength):
+    """How strongly the song hits on a set of beats."""
+    frames = np.round(np.asarray(times) * SAMPLE_RATE / ONSET_HOP).astype(
+        np.int64
+    )
+    frames = frames[(frames >= 0) & (frames < len(strength))]
+    if not frames.size:
+        return 0.0
+    near = np.maximum.reduce(
+        [
+            strength[np.clip(frames + k, 0, len(strength) - 1)]
+            for k in (-1, 0, 1)
+        ]
+    )
+    return float(np.mean(near))
 
 
 def refined(times, mono):
@@ -334,13 +450,52 @@ def _evened(times, step):
     return np.asarray(fixed)
 
 
-def folded(beats, fold):
+def folded(beats, fold, strength=None):
+    """The beats at half or double time. Halving keeps the beats the
+    song hits harder, so the slower pulse lands on the beat and not
+    between beats."""
     if fold == 2.0:
         index = np.arange(0, len(beats) - 0.5, 0.5)
         return np.interp(index, np.arange(len(beats)), beats)
     if fold == 0.5:
-        return beats[::2]
+        if strength is None:
+            return beats[::2]
+        return max(
+            (beats[::2], beats[1::2]), key=lambda half: on_beat(half, strength)
+        )
     return beats
+
+
+def pulse(strength, bpm):
+    """How strongly a song repeats itself once every beat of a tempo."""
+    if bpm <= 0 or len(strength) < 4:
+        return 0.0
+    moves = np.asarray(strength, dtype=np.float64)
+    moves = moves - moves.mean()
+    lag = 60.0 / bpm * SAMPLE_RATE / ONSET_HOP
+    low = max(1, int(math.floor(lag * (1 - PULSE_REACH))))
+    high = min(len(moves) - 2, int(math.ceil(lag * (1 + PULSE_REACH))))
+    if high < low:
+        return 0.0
+    power = float(np.dot(moves, moves)) + 1e-12
+    return max(
+        float(np.dot(moves[:-k], moves[k:]))
+        / power
+        * len(moves)
+        / (len(moves) - k)
+        for k in range(low, high + 1)
+    )
+
+
+def bar_pulse(hits, bpm):
+    """How well a tempo fits the way the song repeats by the beat, the
+    half bar and the bar. Beats counted in threes against the song miss
+    its bars, so they score low here."""
+    return sum(
+        max(0.0, pulse(strength, bpm / beats))
+        for strength in hits
+        for beats in PULSE_BEATS
+    )
 
 
 def _low_onsets(mono):
@@ -524,9 +679,11 @@ def listen(track):
 
 
 def analyse(track, target_bpm, bar_beats=BAR_BEATS):
-    track.beats = folded(track.beats, tempo_fold(track.bpm, target_bpm))
-    track.bpm = 60.0 / float(np.median(np.diff(track.beats)))
     grid = _grid_audio(track)
+    fold = tempo_fold(track.bpm, target_bpm)
+    hits = _low_onsets(_mono(grid)) if fold == 0.5 else None
+    track.beats = folded(track.beats, fold, hits)
+    track.bpm = 60.0 / float(np.median(np.diff(track.beats)))
     track.downbeat = find_downbeat(grid, track.beats, bar_beats)
     starts = bar_starts(track, bar_beats)
     bars = max(0, len(starts) - 1)
@@ -560,6 +717,7 @@ def _stretched(audio, ratio, shift):
         stretch_factor=ratio,
         pitch_shift_in_semitones=float(shift),
         high_quality=True,
+        preserve_formants=True,
     ).T
     return np.ascontiguousarray(out, dtype=np.float32)
 
@@ -608,6 +766,8 @@ class Stems:
         self.beat = 60.0 / target_bpm * SAMPLE_RATE
         self.gains = {}
         self.loud = {}
+        self.tones = {}
+        self.leaks = {}
 
     def gain(self, index, columns):
         key = (index, columns)
@@ -631,7 +791,77 @@ class Stems:
             )
         return self.loud[index]
 
-    def get(self, index, columns, bar, before, length):
+    def balance(self, index, columns):
+        """How a stem's sound is spread over the tone bands, in dB."""
+        from scipy.signal import welch
+
+        mono = _mono(self.tracks[index].audio[:, columns : columns + 2])
+        if len(mono) < SAMPLE_RATE or not np.any(mono):
+            return None
+        freqs, power = welch(mono, SAMPLE_RATE, nperseg=4096)
+        total = float(power.sum()) + 1e-20
+        return [
+            10.0
+            * np.log10(
+                float(power[(freqs >= low) & (freqs < high)].sum()) / total
+                + 1e-12
+            )
+            for low, high in TONE_BANDS_HZ
+        ]
+
+    def tone_gains(self, index, columns):
+        """Small band gains that bring a stem's tone toward the middle
+        tone of all the songs, so the songs sound like one record."""
+        if columns not in self.tones:
+            found = {}
+            for number, track in enumerate(self.tracks):
+                wanted = track.has_vocal if columns == 0 else track.has_music
+                spread = self.balance(number, columns) if wanted else None
+                if spread is not None:
+                    found[number] = spread
+            middle = (
+                np.median(np.asarray(list(found.values())), axis=0)
+                if len(found) > 1
+                else None
+            )
+            self.tones[columns] = {
+                number: np.clip(
+                    middle - np.asarray(spread), -TONE_REACH_DB, TONE_REACH_DB
+                )
+                for number, spread in found.items()
+                if middle is not None
+            }
+        return self.tones[columns].get(index)
+
+    def toned(self, piece, index, columns):
+        gains = self.tone_gains(index, columns)
+        out = piece
+        if gains is not None:
+            for (low, high), gain in zip(TONE_BANDS_HZ, gains, strict=True):
+                if abs(gain) >= 0.25:
+                    out = out + (10 ** (gain / 20) - 1.0) * _band(
+                        piece, low, high
+                    )
+        if columns == 0:
+            out = out - _band(out, None, VOCAL_LOW_CUT_HZ)
+        return np.ascontiguousarray(out, dtype=np.float32)
+
+    def leak(self, index):
+        """How much of a song's own singing is left in its music."""
+        from korshmer.audio_processing import stem_quality
+
+        if index not in self.leaks:
+            track = self.tracks[index]
+            self.leaks[index] = (
+                stem_quality.rate_stem(
+                    music_of(track).T, vocal_of(track).T, SAMPLE_RATE
+                ).leak
+                if track.has_vocal and track.has_music
+                else 0.0
+            )
+        return self.leaks[index]
+
+    def get(self, index, columns, bar, before, length, counted=True):
         track = self.tracks[index]
         at = track.downbeat + bar * self.bar_beats
         first = at - int(math.ceil(before / self.beat)) - 1
@@ -640,10 +870,12 @@ class Stems:
         audio = track.audio[:, columns : columns + 2]
         chunk = VOCAL_CHUNK_BEATS if columns == 0 else CHUNK_BEATS
         out = warp_beats(audio, times, self.bpm, track.shift, chunk)
-        self.done += 1
-        self.step(self.done)
+        if counted:
+            self.done += 1
+            self.step(self.done)
         start = int(round((at - first) * self.beat)) - before
-        return _take(out, start, length) * self.gain(index, columns)
+        piece = _take(out, start, length) * self.gain(index, columns)
+        return self.toned(piece, index, columns)
 
 
 MUSIC_FOR = {
@@ -663,7 +895,52 @@ def music_holds(track, first, bars):
     return bool(np.all(track.played[first : first + bars] > floor))
 
 
+def _triads():
+    found = []
+    for root in range(SEMITONES_PER_OCTAVE):
+        for third in (4, 3):
+            found.append(
+                frozenset(
+                    (root + step) % SEMITONES_PER_OCTAVE
+                    for step in (0, third, 7)
+                )
+            )
+    return tuple(found)
+
+
+TRIADS = _triads()
+
+
+def bar_chords(tones):
+    """The chord each bar sounds most like, as the three notes of a major
+    or minor triad; a silent bar has none."""
+    chords = []
+    for tone in tones:
+        if not np.any(tone):
+            chords.append(None)
+            continue
+        chords.append(
+            max(TRIADS, key=lambda triad: sum(tone[note] for note in triad))
+        )
+    return chords
+
+
+def chords_agree(a, b):
+    if a is None or b is None:
+        return True
+    return len(a & b) >= SHARED_CHORD_TONES
+
+
+def chord_fit(sung, played):
+    pairs = list(zip(bar_chords(sung), bar_chords(played), strict=False))
+    if not pairs:
+        return 0.0
+    return sum(chords_agree(a, b) for a, b in pairs) / len(pairs)
+
+
 def harmony(singer, sung_bar, player, played_bar, bars):
+    """How well a singer's bars sit on a player's bars: the notes they
+    share, and bar by bar whether their chords go together."""
     a = singer.tones[sung_bar : sung_bar + bars]
     b = player.tones[played_bar : played_bar + bars]
     n = min(len(a), len(b))
@@ -671,19 +948,28 @@ def harmony(singer, sung_bar, player, played_bar, bars):
         return -1.0
     a = np.roll(a[:n], singer.shift, axis=1)
     b = np.roll(b[:n], player.shift, axis=1)
-    return float(np.mean([_cos(x, y) for x, y in zip(a, b, strict=False)]))
+    notes = float(np.mean([_cos(x, y) for x, y in zip(a, b, strict=False)]))
+    return (1.0 - CHORD_SHARE) * notes + CHORD_SHARE * chord_fit(a, b)
 
 
-def pick_music(singer, sung_bar, player, bars, kinds):
-    choices = [
-        first
-        for section in player.sections
-        if section.kind in kinds
-        for first in range(
-            section.first, section.first + section.bars, BLOCK_BARS
-        )
-        if music_holds(player, first, bars)
-    ]
+def music_level(track, first, bars):
+    return float(np.mean(track.played[first : first + bars]))
+
+
+def pick_music(singer, sung_bar, player, bars, kinds, above=None):
+    choices = []
+    for kind in kinds:
+        choices = [
+            first
+            for section in player.sections
+            if section.kind == kind
+            for first in range(
+                section.first, section.first + section.bars, BLOCK_BARS
+            )
+            if music_holds(player, first, bars)
+        ]
+        if choices:
+            break
     if not choices:
         choices = [
             first
@@ -694,26 +980,76 @@ def pick_music(singer, sung_bar, player, bars, kinds):
         return None
     return max(
         choices,
-        key=lambda f: (harmony(singer, sung_bar, player, f, bars), -f),
+        key=lambda f: (
+            above is None or music_level(player, f, bars) >= above,
+            harmony(singer, sung_bar, player, f, bars),
+            -f,
+        ),
     )
 
 
-def sung_parts(track):
+def _at_least(track, first, bars, grow_back):
+    wanted = PHRASE_BARS[1] if bars >= PHRASE_BARS[1] else PHRASE_BARS[0]
+    start = first + bars - wanted if grow_back else first
+    if start < 0 or start + wanted > len(track.sung):
+        wanted = min(bars, LONGEST_PART_BARS)
+        start = first + bars - wanted if grow_back else first
+    return start, wanted
+
+
+def has_more(track, turn):
+    """Whether a later turn still has a chorus the song has not used."""
+    choruses = [s for s in track.sections if s.sung and s.kind == "chorus"]
+    return turn == 0 or len(choruses) > turn
+
+
+def sung_parts(track, turn=0):
     sections = [s for s in track.sections if s.sung]
     if not sections:
         return []
+    turn = int(turn)
     choruses = [s for s in sections if s.kind == "chorus"]
-    chorus = choruses[0] if choruses else sections[-1]
+    chorus = (
+        choruses[min(turn, len(choruses) - 1)] if choruses else sections[-1]
+    )
+    after = 0
+    if turn:
+        earlier = choruses[min(turn, len(choruses)) - 1] if choruses else chorus
+        after = earlier.first + earlier.bars
     verses = [
-        s for s in sections if s.kind == "verse" and s.first < chorus.first
+        s
+        for s in sections
+        if s.kind == "verse" and after <= s.first < chorus.first
     ]
     parts = []
     if verses:
         verse = verses[-1]
-        bars = min(verse.bars, LONGEST_PART_BARS)
-        parts.append(("verse", verse.first + verse.bars - bars, bars))
-    parts.append(("chorus", chorus.first, min(chorus.bars, LONGEST_PART_BARS)))
+        parts.append(
+            ("verse", *_at_least(track, verse.first, verse.bars, True))
+        )
+    parts.append(
+        ("chorus", *_at_least(track, chorus.first, chorus.bars, False))
+    )
     return parts
+
+
+def music_for(singer, player, wanted):
+    """One song's music for every part a singer sings, never dropping
+    in level from one part to the next."""
+    starts, level, fits = [], None, []
+    for kind, first, bars in wanted:
+        start = pick_music(singer, first, player, bars, MUSIC_FOR[kind], level)
+        if start is None:
+            return None
+        rises = level is None or music_level(player, start, bars) >= level
+        level = music_level(player, start, bars)
+        starts.append(start)
+        fits.append((rises, harmony(singer, first, player, start, bars)))
+    return (
+        starts,
+        all(rises for rises, _fit in fits),
+        float(np.mean([fit for _rises, fit in fits])),
+    )
 
 
 def arrange(tracks):
@@ -729,29 +1065,45 @@ def arrange(tracks):
         return []
     uses = dict.fromkeys(players, 0)
     parts = []
-    for singer in singers:
-        for kind, first, bars in sung_parts(tracks[singer]):
-            kinds = MUSIC_FOR[kind]
-            last = parts[-1].music if parts else None
-            options = [p for p in players if p not in (singer, last)]
-            options = options or [p for p in players if p != singer]
-            best = None
-            for player in options:
-                start = pick_music(
-                    tracks[singer], first, tracks[player], bars, kinds
-                )
-                if start is None:
-                    continue
-                fit = harmony(
-                    tracks[singer], first, tracks[player], start, bars
-                )
-                score = (-uses[player], fit)
-                if best is None or score > best[0]:
-                    best = (score, player, start)
-            if best is not None:
-                _score, player, start = best
-                uses[player] += 1
-                parts.append(Part(kind, bars, player, start, singer, first))
+    repeats = SMALL_CAST_ROUNDS if len(singers) <= SMALL_CAST else 1
+    turns = [
+        (singer, turn)
+        for turn in range(MOST_ROUNDS)
+        for singer in singers
+        if turn < repeats or has_more(tracks[singer], turn)
+    ]
+    for singer, again in turns:
+        if sum(part.bars for part in parts) >= MOST_BARS:
+            break
+        wanted = sung_parts(tracks[singer], again)
+        last = parts[-1].music if parts else None
+        best = None
+        for player in players:
+            if player == singer:
+                continue
+            found = music_for(tracks[singer], tracks[player], wanted)
+            if found is None:
+                continue
+            starts, rises, fit = found
+            score = (
+                -uses[player],
+                fit >= GOOD_FIT,
+                player != last,
+                rises,
+                fit,
+                -((player - singer) % len(tracks)),
+            )
+            if best is None or score > best[0]:
+                best = (score, player, starts)
+        if best is None:
+            continue
+        _score, player, starts = best
+        uses[player] += 1
+        lead = starts[0] - BREAK_BARS
+        if parts and music_holds(tracks[player], lead, BREAK_BARS):
+            parts.append(Part("break", BREAK_BARS, player, lead))
+        for (kind, first, bars), start in zip(wanted, starts, strict=True):
+            parts.append(Part(kind, bars, player, start, singer, first))
     if not parts:
         return []
     head = parts[0]
@@ -805,6 +1157,124 @@ def _ramp(length, rising):
     return (curve if rising else curve[::-1]).astype(np.float32)
 
 
+def _band(audio, low_hz, high_hz):
+    from scipy.signal import butter, sosfiltfilt
+
+    if len(audio) < SAMPLE_RATE // 10:
+        return np.zeros_like(audio)
+    if low_hz is None:
+        sos = butter(
+            BAND_ORDER, high_hz, "lowpass", fs=SAMPLE_RATE, output="sos"
+        )
+    else:
+        sos = butter(
+            BAND_ORDER,
+            (low_hz, high_hz),
+            "bandpass",
+            fs=SAMPLE_RATE,
+            output="sos",
+        )
+    return sosfiltfilt(sos, audio, axis=0).astype(np.float32)
+
+
+def _faded(piece, rising):
+    """A crossfade edge whose bass changes hands in the middle, so two
+    bass lines never play together for long."""
+    length = len(piece)
+    low = _band(piece, None, BASS_HZ)
+    start, stop = LOW_SWAP
+    place = np.clip(
+        (np.linspace(0.0, 1.0, length) - start) / (stop - start), 0.0, 1.0
+    )
+    swap = np.sin(place * np.pi / 2) ** 2
+    swap = (swap if rising else swap[::-1]).astype(np.float32)
+    return (piece - low) * _ramp(length, rising)[:, None] + low * swap[:, None]
+
+
+def part_level_db(piece):
+    """The level of a part while it sounds, leaving its rests out."""
+    mono = _mono(piece)
+    count = len(mono) // LEVEL_FRAME
+    if count == 0:
+        return SILENT_DB
+    frames = mono[: count * LEVEL_FRAME].reshape(count, LEVEL_FRAME)
+    levels = _db(np.mean(frames**2, axis=1))
+    loud = float(levels.max())
+    if loud <= SILENT_DB / 2:
+        return SILENT_DB
+    active = levels[levels > loud - PART_ACTIVE_DB]
+    return float(_db(np.mean(10.0 ** (active / 10.0))))
+
+
+def part_gains(levels, kinds):
+    """Gains in dB that bring every part to the middle level, a verse
+    just under a chorus, so the level does not jump between songs."""
+    known = [level for level in levels if level > SILENT_DB / 2]
+    if not known:
+        return [0.0] * len(levels)
+    middle = float(np.median(known))
+    return [
+        float(
+            np.clip(
+                middle + PART_LIFT_DB.get(kind, 0.0) - level,
+                -PART_REACH_DB,
+                PART_REACH_DB,
+            )
+        )
+        if level > SILENT_DB / 2
+        else 0.0
+        for level, kind in zip(levels, kinds, strict=True)
+    ]
+
+
+def echoes(source, beat):
+    """A fading echo of the last half beat, to carry a voice that stops
+    into the next singer."""
+    step = max(1, int(ECHO_BEATS * beat))
+    last = np.array(source[-step:], dtype=np.float32)
+    if len(last) < step:
+        return np.zeros((0, 2), dtype=np.float32)
+    last *= np.hanning(step).astype(np.float32)[:, None]
+    out = np.zeros((step * ECHO_REPEATS, 2), dtype=np.float32)
+    for turn in range(1, ECHO_REPEATS + 1):
+        out[(turn - 1) * step : turn * step] = last * 10 ** (
+            -ECHO_DROP_DB * turn / 20
+        )
+    return out
+
+
+def riser(length, level):
+    """A soft swell of bright noise that grows toward a chorus."""
+    if length <= 0 or level <= 0:
+        return np.zeros((max(0, length), 2), dtype=np.float32)
+    noise = np.random.default_rng(length).standard_normal(length)
+    bright = np.diff(noise, prepend=0.0)
+    bright /= float(np.sqrt(np.mean(bright**2))) + 1e-9
+    swell = np.linspace(0.0, 1.0, length) ** 2
+    edge = min(length, int(RISER_EDGE_S * SAMPLE_RATE))
+    swell[-edge:] *= np.linspace(1.0, 0.0, edge)
+    mono = (bright * swell * level).astype(np.float32)
+    return np.repeat(mono[:, None], 2, axis=1)
+
+
+def with_risers(music, parts, bar):
+    out = music
+    at = 0
+    for number, part in enumerate(parts):
+        before = parts[number - 1] if number else None
+        if part.kind == "chorus" and before is not None and at >= bar:
+            if before.kind != "chorus":
+                heard = music[at - bar : at]
+                level = float(np.sqrt(np.mean(heard**2))) * 10 ** (
+                    -RISER_UNDER_MUSIC_DB / 20
+                )
+                if out is music:
+                    out = music.copy()
+                out[at - bar : at] += riser(bar, level)
+        at += part.bars * bar
+    return out
+
+
 def _follows(before, part, kind):
     if before is None:
         return False
@@ -824,6 +1294,7 @@ def _music_bed(parts, stems, bar, beat, total):
     out = np.zeros((total, 2), dtype=np.float32)
     fade = int(CROSSFADE_BEATS * beat)
     at = 0
+    pieces, levels = [], []
     for number, part in enumerate(parts):
         length = part.bars * bar
         before = parts[number - 1] if number else None
@@ -839,14 +1310,31 @@ def _music_bed(parts, stems, bar, beat, total):
             else 0
         )
         piece = stems.get(part.music, 2, part.music_bar, lo, lo + length + hi)
+        leak = stems.leak(part.music)
+        if leak > LEAK_FREE:
+            own = stems.get(
+                part.music, 0, part.music_bar, lo, len(piece), counted=False
+            )
+            piece = voice_ducked(
+                piece,
+                own,
+                LEAK_DUCK_DB * leak,
+                0.0,
+                stems.vocal_peak(part.music),
+            )
+        levels.append(part_level_db(piece[lo : lo + length]))
         if lo:
-            piece[: 2 * lo] *= _ramp(2 * lo, True)[:, None]
+            piece[: 2 * lo] = _faded(piece[: 2 * lo], True)
         if hi:
-            piece[-2 * hi :] *= _ramp(2 * hi, False)[:, None]
-        start = at - lo
-        first, last = max(0, start), min(total, start + len(piece))
-        out[first:last] += piece[first - start : last - start]
+            piece[-2 * hi :] = _faded(piece[-2 * hi :], False)
+        pieces.append((at - lo, piece))
         at += length
+    gains = part_gains(levels, [part.kind for part in parts])
+    for (start, piece), gain in zip(pieces, gains, strict=True):
+        first, last = max(0, start), min(total, start + len(piece))
+        out[first:last] += piece[first - start : last - start] * 10 ** (
+            gain / 20
+        )
     return out
 
 
@@ -858,6 +1346,7 @@ def _vocal_line(parts, stems, bar, beat, total):
     overlap = int(VOCAL_OVERLAP_BEATS * beat)
     at = 0
     sung_until = 0
+    pieces, levels = [], []
     for number, part in enumerate(parts):
         length = part.bars * bar
         if part.vocal is None:
@@ -880,15 +1369,31 @@ def _vocal_line(parts, stems, bar, beat, total):
         end = breath_after(
             piece, early + length, len(piece), stems.vocal_peak(part.vocal)
         )
+        cut_short = bool(room) and end >= len(piece)
         piece = piece[:end]
         if not joined:
             piece[:edge] *= np.linspace(0, 1, edge, dtype=np.float32)[:, None]
-        piece[-edge:] *= np.linspace(1, 0, edge, dtype=np.float32)[:, None]
+        hands_over = (
+            after is not None
+            and after.vocal is not None
+            and after.vocal != part.vocal
+        )
+        tail_echo = echoes(piece, beat) if hands_over else piece[:0]
+        out_edge = min(len(piece), int(beat)) if cut_short else edge
+        piece[-out_edge:] *= _ramp(out_edge, False)[:, None]
         place = at - early
-        first, last = max(0, place), min(total, place + len(piece))
-        out[first:last] += piece[first - place : last - place]
-        sung_until = place + len(piece)
+        if len(tail_echo):
+            piece = np.concatenate([piece, tail_echo])
+        levels.append(part_level_db(piece[early : early + length]))
+        pieces.append((place, piece))
+        sung_until = place + len(piece) - len(tail_echo)
         at += length
+    gains = part_gains(levels, ["chorus"] * len(levels))
+    for (place, piece), gain in zip(pieces, gains, strict=True):
+        first, last = max(0, place), min(total, place + len(piece))
+        out[first:last] += piece[first - place : last - place] * 10 ** (
+            gain / 20
+        )
     return out
 
 
@@ -898,28 +1403,23 @@ def render(parts, stems):
     total = sum(p.bars for p in parts) * bar
     music = _music_bed(parts, stems, bar, beat, total)
     vocal = _vocal_line(parts, stems, bar, beat, total)
-    music = ducked(music, vocal)
+    music = with_risers(ducked(music, vocal), parts, bar)
     out = music + vocal
     opening = min(bar, total)
     out[:opening] *= _ramp(opening, True)[:, None]
     closing = min(parts[-1].bars * bar, total)
-    out[total - closing :] *= np.linspace(1, 0, closing, dtype=np.float32)[
-        :, None
-    ]
+    out[total - closing :] *= _ramp(closing, False)[:, None]
     return limited(out), music, vocal
 
 
 def ducked(music, vocal):
-    from scipy.ndimage import uniform_filter1d
+    return voice_ducked(music, vocal, VOICE_DUCK_DB, DUCK_DB)
 
-    size = max(1, int(DUCK_SMOOTH_S * SAMPLE_RATE))
-    level = uniform_filter1d(np.abs(_mono(vocal)), size)
-    if not np.any(level > 0):
-        return music
-    loud = float(np.percentile(level[level > 0], 95))
-    presence = np.clip(level / max(loud, 1e-9), 0.0, 1.0)
-    gain = 10 ** (-DUCK_DB * presence / 20)
-    return (music * gain[:, None]).astype(np.float32)
+
+def voice_ducked(music, vocal, voice_db, broad_db, loud=None):
+    from korshmer.audio_processing.voice_room import make_room
+
+    return make_room(music, vocal, SAMPLE_RATE, voice_db, broad_db, loud)
 
 
 def limited(audio):
@@ -1113,11 +1613,24 @@ def _listed(names):
     return f"{', '.join(quoted[:-1])} and {quoted[-1]}"
 
 
+def speed_notes(changes):
+    """What to tell about each song that plays faster or slower than
+    it was recorded."""
+    notes = []
+    for name, ratio in changes.items():
+        if abs(ratio - 1.0) < SPEED_TOLD:
+            continue
+        way = "faster" if ratio > 1.0 else "slower"
+        notes.append(f"'{name}' plays {abs(ratio - 1.0):.0%} {way}")
+    return notes
+
+
 def summary(result):
     said = [
         f"vocals of {_listed(result.singers)} sing their verse and chorus "
         f"over the music of {_listed(result.players)} in {result.parts} parts"
     ]
+    said.extend(speed_notes(result.report.get("tempo_changes", {})))
     if result.left_out:
         said.append(f"{_listed(result.left_out)} left out, too far in tempo")
     return ", ".join(said)

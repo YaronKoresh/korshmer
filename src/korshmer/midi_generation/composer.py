@@ -150,6 +150,9 @@ AUTO_MODE_MISMATCH = 0.5
 AUTO_BLEND_KEEP = 0.45
 AUTO_BLEND_PARTNERS = 2
 AUTO_USUAL_WEIGHT = 2.0
+MOOD_MODES = {moods.BRIGHT: "Major", moods.DARK: "Minor"}
+BACKBEAT_DRUMS = (engine._SNARE, engine._CLAP)
+HALF_TIME_BACKBEAT = 8
 AUTO_MOOD_SLOW = 90.0
 AUTO_MOOD_FAST = 124.0
 AUTO_MOODS = {
@@ -470,6 +473,53 @@ def match_palette(rng, programs, existing):
     return matched
 
 
+def mood_mode(scale, mood):
+    leaning = moods.mood_for(mood).harmony if moods.chosen(mood) else 0
+    minor = _is_minor_like(scale)
+    if not leaning or minor == (leaning < 0) or len(SCALES[scale]) != 7:
+        return 0, scale
+    wanted = MOOD_MODES[leaning]
+    for shift, name in mode_options(scale):
+        if name == wanted:
+            return shift, name
+    return 0, scale
+
+
+def mood_groove(pattern, mood, bpm):
+    if mood in moods.CALM_MOODS and bpm >= AUTO_MOOD_FAST:
+        calm = {}
+        for pitch, steps in pattern.items():
+            if pitch in BACKBEAT_DRUMS:
+                calm[pitch] = [HALF_TIME_BACKBEAT]
+            elif pitch == engine._KICK:
+                late = [s for s in steps if s > HALF_TIME_BACKBEAT]
+                calm[pitch] = [0, *late[:1]]
+            else:
+                calm[pitch] = [s for s in steps if s % 4 == 0] or steps[:1]
+        return calm
+    if mood in moods.DRIVING_MOODS and bpm < AUTO_MOOD_SLOW:
+        return {
+            pitch: sorted(
+                {s // 2 + half for s in steps if s % 2 == 0 for half in (0, 8)}
+            )
+            or list(steps)
+            for pitch, steps in pattern.items()
+        }
+    return pattern
+
+
+def mood_style(rng, bpm, scale, mood):
+    fits = {
+        s: style_fit(s, bpm, scale) * moods.style_lean(mood, s)
+        for s in AUTO_STYLE_CENTRES
+    }
+    best = max(fits.values())
+    ranked = sorted(s for s in fits if fits[s] >= AUTO_BLEND_KEEP * best)
+    if rng is None:
+        return max(ranked, key=lambda s: (fits[s], s))
+    return rng.choices(ranked, weights=[fits[s] for s in ranked])[0]
+
+
 def _tempo_style(bpm, scale):
     minor = _is_minor_like(scale)
     for limit, minor_style, major_style in AUTO_STYLE_TEMPOS:
@@ -489,8 +539,12 @@ def style_fit(style, bpm, scale):
     return fit
 
 
-def blend_partners(lead, bpm, scale, existing=None):
-    candidates = [s for s in AUTO_STYLE_CENTRES if s != lead]
+def blend_partners(lead, bpm, scale, existing=None, mood="Auto"):
+    candidates = [
+        s
+        for s in AUTO_STYLE_CENTRES
+        if s != lead and moods.style_lean(mood, s) >= moods.STYLE_SUITS
+    ]
     if existing is not None:
         shares = _program_shares(existing)
         synth = sum(v for p, v in shares.items() if p in SYNTH_PROGRAMS)
@@ -521,9 +575,15 @@ def draw_lead_style(rng, bpm, scale):
     return rng.choices(ranked, weights=weights)[0]
 
 
-def resolve_style(style, bpm, scale, existing=None, rng=None):
+def resolve_style(style, bpm, scale, existing=None, rng=None, mood="Auto"):
     if style != AUTO_STYLE:
         return style
+    if existing is None and moods.chosen(mood):
+        scale = mood_mode(harmony_scale(scale), mood)[1]
+        lead = mood_style(rng, bpm, scale, mood)
+        return genres.blend_name(
+            (lead, *blend_partners(lead, bpm, scale, mood=mood))
+        )
     if existing is not None:
         lead = song_style(existing, bpm, scale)
     elif rng is not None:
@@ -1384,6 +1444,7 @@ def compose(options, existing=None):
         options.scale,
         existing if layering else None,
         rng=random.Random(f"style:{seed}"),
+        mood=options.mood,
     )
     song_gains = None
     rng = random.Random(seed)
@@ -1462,7 +1523,10 @@ def compose(options, existing=None):
     minor_like = _is_minor_like(options.scale)
     feel = genre_feel.feel_for(style)
     home_shift = 0
+    felt = "Auto" if layering else options.mood
     if not layering:
+        home_shift, harm_scale = mood_mode(harm_scale, felt)
+    if not layering and not home_shift:
         home_shift, harm_scale = home_mode(harm_scale, feel.home_modes)
     if home_shift:
         minor_like = _is_minor_like(harm_scale)
@@ -1478,7 +1542,10 @@ def compose(options, existing=None):
                     min(SONG_PALETTE, len(set(pool))),
                 )
             )
-            for role, pool in profile.programs.items()
+            for role, pool in (
+                (role, moods.suited_programs(pool, felt))
+                for role, pool in profile.programs.items()
+            )
         },
     )
     role_programs = {
@@ -1713,7 +1780,7 @@ def compose(options, existing=None):
         )
         section_lo = (start_bar + section.start_bar) * bar
         section_hi = section_lo + section.bars * bar
-        groove = state["pattern"]
+        groove = mood_groove(state["pattern"], felt, bpm)
         if section.name in LIGHT_SECTIONS and not occurrence and not layering:
             groove = light_pattern(
                 groove, genres.primary(style) in _FIXED_GROOVES

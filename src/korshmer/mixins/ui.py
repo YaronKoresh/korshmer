@@ -327,6 +327,10 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
             self, "remix_over_vocals"
         ):
             self.arranger.remix_ready.connect(self.remix_over_vocals)
+        if hasattr(self.arranger, "music_ready") and hasattr(
+            self, "master_editor_music"
+        ):
+            self.arranger.music_ready.connect(self.master_editor_music)
         if hasattr(self.arranger, "midi_exported"):
             self.arranger.midi_exported.connect(
                 lambda p: publish(

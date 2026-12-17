@@ -1,5 +1,6 @@
 import atexit
 import logging
+import math
 import os
 import queue
 from collections import deque
@@ -41,6 +42,7 @@ from korshmer.ui.styling import HAIRLINE_STRONG, SURFACE_CONTROL, TEXT_FAINT
 from korshmer.ui.viewmodels.arranger_vm import ArrangerViewModel
 from korshmer.ui.viewmodels.editor_vm import (
     TempoNormalizeError,
+    clamp_pitch,
     compute_clip_waveform,
 )
 from korshmer.ui.widgets.arranger.track_panel import TrackPanel
@@ -114,6 +116,21 @@ REMIX_TUNE_NAME = "tuned to new chords"
 REMIX_VOCAL_LIFT_DB = 4.0
 REMIX_SHORTEST_PIECE_S = 0.05
 CLIP_MASHUP_LABEL = "Make a Mashup"
+MAKE_MUSIC_LABEL = "Make Music"
+MAKE_MUSIC_TIP = (
+    "One click from a recording or songs to finished music: several "
+    "selected songs become a mashup, one clip becomes a remix with its "
+    "voice fixed, then everything moves to the start, takes its best "
+    "BPM and is mastered to a file"
+)
+MUSIC_KEY_STAGE = "Listening to the key so the notes can follow it"
+MUSIC_NOTES_KEY = "the notes now follow the key of the audio"
+MUSIC_NOTES_LENGTH = "the notes now last as long as the audio"
+MUSIC_NO_CLIP = "record yourself or add a song first"
+MUSIC_BUSY = "wait for the running clip work to finish first"
+MUSIC_NO_BACKING = "no music could be made for this clip"
+MUSIC_STOPPED = "stopped; the editor keeps what was made so far"
+MUSIC_MASTERING = "the song is in the editor; now mastering it to a file"
 MASHUP_LISTEN_STAGE = "Listening to the tempo and key of each song"
 MASHUP_MATCH_STAGE = "Matching the songs and finding their bars"
 MASHUP_MIX_STAGE = "Arranging and mixing the mashup"
@@ -512,6 +529,7 @@ class ArrangerTimeline(QWidget):
     tracks_changed = Signal()
     clip_edit_status = Signal(str)
     remix_ready = Signal(int, object, object)
+    music_ready = Signal()
     time_signature_changed = Signal(int)
 
     def __init__(self, parent=None):
@@ -523,6 +541,7 @@ class ArrangerTimeline(QWidget):
         self._clip_edit_workers = []
         self._clip_edit_files = set()
         self._version_takes = {}
+        self._music = None
         self.notes_audio = notes_audio
         self._saved_clip_files = set()
         layout = QVBoxLayout(self)
@@ -692,7 +711,13 @@ class ArrangerTimeline(QWidget):
             "feedback. The saved recording stays dry."
         )
 
+        self.btn_make_music = MaterialButton(MAKE_MUSIC_LABEL, "primary")
+        self.btn_make_music.setToolTip(MAKE_MUSIC_TIP)
+        self.btn_make_music.setAccessibleName(MAKE_MUSIC_LABEL)
+        self.btn_make_music.clicked.connect(lambda: self.make_music())
+
         toolbar.addWidget(self.btn_rec)
+        toolbar.addWidget(self.btn_make_music)
         toolbar.addWidget(self.btn_monitor)
         toolbar.addWidget(self.btn_perf)
         toolbar.addWidget(self.btn_loop)
@@ -1208,13 +1233,9 @@ class ArrangerTimeline(QWidget):
             if other.source is None and (other.id == clip.id or not other.muted)
         ]
 
-    def _ask_best_tempo(self, choices):
-        from korshmer.ui.widgets.dialogs.best_tempo import BestTempoDialog
-
-        dialog = BestTempoDialog(choices, parent=self)
-        if dialog.exec() != BestTempoDialog.DialogCode.Accepted:
-            return None
-        return dialog.chosen_bpm()
+    @staticmethod
+    def _pick_best_tempo(choices):
+        return choices.best
 
     def find_best_tempo(self, clip_id, choose=None):
         from korshmer.audio_processing import best_tempo, clip_polish
@@ -1269,7 +1290,7 @@ class ArrangerTimeline(QWidget):
             return {
                 "best_tempo": best_tempo.tempo_choices(tempos, ranges),
                 "measured": measured,
-                "choose": choose or self._ask_best_tempo,
+                "choose": choose or self._pick_best_tempo,
                 "made": [],
             }
 
@@ -1315,7 +1336,8 @@ class ArrangerTimeline(QWidget):
         self.piano_roll.set_tempo(bpm)
         self.tempo_changed.emit(float(self.piano_roll.tempo))
         self.clip_edit_status.emit(
-            f"{CLIP_BEST_TEMPO_LABEL}: the editor now runs at {bpm:g} BPM "
+            f"{CLIP_BEST_TEMPO_LABEL}: the editor now runs at {bpm:g} BPM, "
+            f"the one that bends the clips least "
             f"(from {choices.slowest:g} through {choices.slower:g}, "
             f"{choices.balanced:g} and {choices.faster:g} to "
             f"{choices.fastest:g})"
@@ -1331,6 +1353,7 @@ class ArrangerTimeline(QWidget):
         return [
             (label, lambda _=False, run=run: run(clip_id))
             for label, run in (
+                (MAKE_MUSIC_LABEL, self.make_music),
                 (CLIP_ALIGN_LABEL, self.align_clip_to_beat),
                 (CLIP_NOISE_LABEL, self.remove_clip_noise),
                 (CLIP_QUALITY_LABEL, self.improve_clip_quality),
@@ -1345,6 +1368,251 @@ class ArrangerTimeline(QWidget):
                 (CLIP_MASHUP_LABEL, self.make_mashup),
             )
         ]
+
+    def music_running(self):
+        return self._music is not None
+
+    def _music_songs(self, clip_id):
+        if clip_id is not None:
+            return self.mashup_clip_ids(clip_id)
+        for chosen in (
+            self.track_panel.selected_clip_ids(),
+            self.piano_roll._selected_clip_ids(),
+        ):
+            if chosen:
+                return list(chosen)
+        heard = sorted(
+            (clip for clip in self.model.clips if not clip.muted),
+            key=lambda clip: (clip.start, clip.id),
+        )
+        return [clip.id for clip in heard]
+
+    def make_music(self, clip_id=None):
+        self.piano_roll.sync_model_from_scene()
+        songs = [
+            ident
+            for ident in self._music_songs(clip_id)
+            if self.model.clip_by_id(ident) is not None
+        ]
+        if not songs:
+            self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {MUSIC_NO_CLIP}")
+            return False
+        if self._music is not None or self.clip_edit_running():
+            self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {MUSIC_BUSY}")
+            return False
+        notes = [note.id for note in self.model.notes]
+        if len(songs) > 1:
+            steps = [self._music_mashup, self._music_to_start]
+            if notes:
+                steps[1:1] = [self._music_made_clip, self._music_key]
+                steps += [self._music_tempo, self._music_length]
+        else:
+            steps = [
+                self._music_remix,
+                self._music_fix,
+                self._music_to_start,
+                self._music_tempo,
+            ]
+            if notes:
+                steps = [self._music_key, *steps, self._music_length]
+        self._music = {
+            "clip": songs[0],
+            "songs": songs,
+            "notes": notes,
+            "steps": [*steps, self._music_done],
+        }
+        self.remix_ready.connect(self._music_heard_vocal)
+        self._music_next()
+        return True
+
+    def _music_tick(self):
+        if self._music is not None:
+            QTimer.singleShot(0, self._music_next)
+
+    def _music_next(self):
+        while self._music is not None and not self.clip_edit_running():
+            step = self._music["steps"].pop(0)
+            if step() is False:
+                self._music_stop()
+
+    def _music_stop(self):
+        if self._music is None:
+            return
+        self._music = None
+        self.remix_ready.disconnect(self._music_heard_vocal)
+        self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {MUSIC_STOPPED}")
+
+    def _music_heard_vocal(self, clip_id, _choice, _plan):
+        if self._music is not None:
+            self._music["clip"] = clip_id
+            self._music["vocal"] = True
+
+    def _music_mashup(self):
+        clip_id = self._music["clip"]
+        clips = len(self.model.clips)
+        if not self.make_mashup(clip_id, self._music["songs"]):
+            return False
+        self._music["steps"].insert(
+            0, lambda: len(self.model.clips) > clips or False
+        )
+        return True
+
+    def _music_remix(self):
+        from korshmer.audio_processing.remix_structure import RemixChoice
+
+        return bool(self.make_remix(self._music["clip"], RemixChoice()))
+
+    def _music_made_clip(self):
+        heard = [clip for clip in self.model.clips if not clip.muted]
+        if heard:
+            self._music["clip"] = max(heard, key=lambda clip: clip.id).id
+        return True
+
+    def _music_own_notes(self):
+        own = set(self._music["notes"])
+        drums = {
+            ident for ident, track in self.model.tracks.items() if track.is_drum
+        }
+        notes = [note for note in self.model.notes if note.id in own]
+        return notes, [n for n in notes if n.track_id not in drums]
+
+    def _music_key(self):
+        from korshmer.audio_processing.stem_session import detect_session_key
+
+        clip = self.model.clip_by_id(self._music["clip"])
+        if clip is None or self.piano_roll.vm.divisions_per_octave != 12:
+            return True
+        path = clip.path
+
+        def job(report, _cancelled):
+            report(MUSIC_KEY_STAGE, 0, 1)
+            return {"notes_key": detect_session_key(path), "made": []}
+
+        started = self._start_clip_edit(
+            clip.id, MAKE_MUSIC_LABEL, ("notes_key",), job
+        )
+        return bool(started)
+
+    def _apply_notes_key(self, result):
+        from korshmer.midi_generation import note_fit
+
+        self._refresh_clip_edit_bar()
+        if self._music is None:
+            return
+        _all, tuned = self._music_own_notes()
+        if not tuned:
+            return
+        root, scale = result["notes_key"]
+        _shift, pitches = note_fit.fitted_pitches(
+            [(note.pitch, note.duration) for note in tuned], root, scale
+        )
+        moved = {
+            note.id: pitch
+            for note, pitch in zip(tuned, pitches, strict=True)
+            if pitch != note.pitch
+        }
+        if not moved:
+            return
+
+        def retune():
+            for note in self.model.notes:
+                if note.id in moved:
+                    note.pitch = clamp_pitch(moved[note.id])
+
+        self.piano_roll._apply_edit(retune)
+        self._on_model_changed()
+        self.clip_edit_status.emit(
+            f"{MAKE_MUSIC_LABEL}: {MUSIC_NOTES_KEY} ({root} {scale})"
+        )
+
+    def _music_length(self):
+        from korshmer.midi_generation import note_fit
+
+        self.piano_roll.sync_model_from_scene()
+        own, _tuned = self._music_own_notes()
+        heard = [clip for clip in self.model.clips if not clip.muted]
+        if not own or not heard:
+            return True
+        end = max(clip.start + clip.duration for clip in heard)
+        bar_s, origin = self._remix_bars()
+        offsets = note_fit.loop_offsets(
+            min(note.start for note in own),
+            max(note.start + note.duration for note in own),
+            end,
+            bar_s,
+            origin,
+        )
+        late = [note.id for note in own if note.start >= end]
+        if not offsets and not late:
+            return True
+
+        def fit():
+            self.model.remove_notes(late)
+            for offset in offsets:
+                for note in own:
+                    start = note.start + offset
+                    if start < end:
+                        self.model.add_note(
+                            note.track_id,
+                            note.pitch,
+                            start,
+                            note.duration,
+                            note.velocity,
+                        )
+
+        self.piano_roll._apply_edit(fit)
+        self._on_model_changed()
+        self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {MUSIC_NOTES_LENGTH}")
+        return True
+
+    def _music_fix(self):
+        self.piano_roll.sync_model_from_scene()
+        made = len(self.model.notes) > len(self._music["notes"])
+        if not self._music.get("vocal") or not made:
+            self.clip_edit_status.emit(
+                f"{MAKE_MUSIC_LABEL}: {MUSIC_NO_BACKING}"
+            )
+            return False
+        self.fix_clip_automatically(self._music["clip"])
+        return True
+
+    def _music_to_start(self):
+        self.piano_roll.sync_model_from_scene()
+        starts = [clip.start for clip in self.model.clips if not clip.muted]
+        starts += [note.start for note in self.model.notes]
+        if not starts:
+            return True
+        bar_s, origin = self._remix_bars()
+        shift = math.floor((min(starts) - origin) / bar_s + 1e-6) * bar_s
+        if shift <= 0:
+            return True
+
+        def move():
+            for clip in self.model.clips:
+                clip.start = max(0.0, clip.start - shift)
+            self.model.shift_notes(
+                [note.id for note in self.model.notes], -shift
+            )
+
+        self.piano_roll._apply_edit(move)
+        self._on_model_changed()
+        return True
+
+    def _music_tempo(self):
+        clip = self.model.clip_by_id(self._music["clip"])
+        if clip is None or clip.muted:
+            heard = [found for found in self.model.clips if not found.muted]
+            clip = heard[0] if heard else None
+        if clip is not None:
+            self.find_best_tempo(clip.id)
+        return True
+
+    def _music_done(self):
+        self._music = None
+        self.remix_ready.disconnect(self._music_heard_vocal)
+        self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {MUSIC_MASTERING}")
+        self.music_ready.emit()
+        return True
 
     def make_glitch_version(self, clip_id):
         from korshmer.audio_processing.clip_versions import GLITCH
@@ -1398,14 +1666,14 @@ class ArrangerTimeline(QWidget):
                 return list(chosen)
         return [clip_id]
 
-    def make_mashup(self, clip_id):
+    def make_mashup(self, clip_id, clip_ids=None):
         self.piano_roll.sync_model_from_scene()
         clip = self.model.clip_by_id(clip_id)
         if clip is None or self.clip_edit_running(clip_id):
             return None
         chosen = [
             self.model.clip_by_id(ident)
-            for ident in self.mashup_clip_ids(clip_id)
+            for ident in clip_ids or self.mashup_clip_ids(clip_id)
         ]
         missing = [
             c.name
@@ -1861,9 +2129,15 @@ class ArrangerTimeline(QWidget):
             report(CLIP_SPLIT_STAGE, int(100 * fraction), 100)
 
         report(CLIP_SPLIT_STAGE, 0, 100)
+        from korshmer.audio_processing import stem_quality
+
+        rated = {}
         try:
             parts = clip_stems.separate_clip_file(
-                audio.path, progress=progress, should_stop=cancelled
+                audio.path,
+                progress=progress,
+                should_stop=cancelled,
+                rated=rated,
             )
         except clip_stems.ClipSeparationUnavailable:
             parts = []
@@ -1890,7 +2164,15 @@ class ArrangerTimeline(QWidget):
                     fixed(piece, together, kind, part_report, cancelled),
                 )
             )
-        result = {"split": split, "made": [path for _kind, path in parts]}
+        result = {
+            "split": split,
+            "made": [path for _kind, path in parts],
+            "stem_quality": {
+                kind: found.told()
+                for kind, found in rated.items()
+                if found.label != stem_quality.CLEAN
+            },
+        }
         if "align" in steps:
             result["shift"] = clip_polish.clip_file_beat_shift(
                 audio.path,
@@ -1915,6 +2197,7 @@ class ArrangerTimeline(QWidget):
         worker.edit_cancelled.connect(self._on_clip_edit_cancelled)
         worker.edit_progress.connect(self._on_clip_edit_progress)
         worker.finished.connect(self._refresh_clip_edit_bar)
+        worker.finished.connect(self._music_tick)
         self._clip_edit_workers.append(worker)
         self.clip_edit_status.emit(f"{label}: working on '{clip.name}'")
         self._show_clip_edit_progress(label, clip.name, "Starting", 0)
@@ -1944,6 +2227,7 @@ class ArrangerTimeline(QWidget):
         self.clip_edit_status.emit(
             f"{label}: cancelled, '{name}' was left as it was"
         )
+        self._music_stop()
         self._refresh_clip_edit_bar()
 
     def _on_tempo_followed(self, earlier_bpm, bpm):
@@ -2158,6 +2442,13 @@ class ArrangerTimeline(QWidget):
         self._on_model_changed()
         self._drop_unused_clip_files()
         self._refresh_clip_edit_bar()
+        rough = result.get("stem_quality")
+        if rough:
+            told = ", ".join(f"{kind} {text}" for kind, text in rough.items())
+            self.clip_edit_status.emit(
+                f"'{clip.name}': the {told} came out less than clean, so "
+                "the pauses there were turned down"
+            )
         return added
 
     def _split_part(self, clip, fixed, start, name, kind):
@@ -2231,6 +2522,9 @@ class ArrangerTimeline(QWidget):
             return
         if "mashup" in result:
             self._apply_mashup(clip, result)
+            return
+        if "notes_key" in result:
+            self._apply_notes_key(result)
             return
         if "remix" in result:
             self._apply_remix(clip, result)
@@ -2330,6 +2624,7 @@ class ArrangerTimeline(QWidget):
         clip = self.model.clip_by_id(clip_id)
         name = clip.name if clip is not None else "the clip"
         text = f"{label} could not finish for '{name}': {problem}"
+        self._music_stop()
         self._refresh_clip_edit_bar()
         self.clip_edit_status.emit(text)
         if label != CLIP_FOLLOW_LABEL:

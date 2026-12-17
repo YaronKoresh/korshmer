@@ -420,7 +420,8 @@ def test_right_clicking_an_audio_clip_offers_the_automatic_fixes_first(
 
     _menu, labels = _clip_menu_labels(timeline, clip)
 
-    assert labels[:4] == [
+    assert labels[:5] == [
+        "Make Music",
         "Align Clip to the Beat",
         "Remove Background Noise",
         "Improve Level and Quality",
