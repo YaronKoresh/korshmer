@@ -1402,10 +1402,14 @@ class ArrangerTimeline(QWidget):
             return False
         notes = [note.id for note in self.model.notes]
         if len(songs) > 1:
-            steps = [self._music_mashup, self._music_to_start]
+            steps = [
+                self._music_mashup,
+                self._music_to_start,
+                self._music_tempo,
+            ]
             if notes:
                 steps[1:1] = [self._music_made_clip, self._music_key]
-                steps += [self._music_tempo, self._music_length]
+                steps.append(self._music_length)
         else:
             steps = [
                 self._music_remix,
@@ -1771,6 +1775,7 @@ class ArrangerTimeline(QWidget):
                 "made": made,
                 "clips": [ident for ident, *_rest in sources],
                 "summary": mashup.summary(result),
+                "bpm": result.report.get("bpm"),
             }
 
         return job
@@ -1798,6 +1803,8 @@ class ArrangerTimeline(QWidget):
             name=f"{name} ({MASHUP_NAME})",
         )
         made.color = clip.color
+        if result.get("bpm"):
+            made.tempo_base = (path, validate_bpm(result["bpm"]))
         self._queue_waveform(made)
         self.piano_roll.sync_with_model()
         self._start_visible_waveforms()

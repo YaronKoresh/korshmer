@@ -147,7 +147,7 @@ def test_a_voice_that_hands_over_leaves_a_fading_echo():
     assert peaks[0] < 0.4 * 0.5
 
 
-def test_a_soft_swell_leads_into_a_chorus_and_nowhere_else():
+def test_a_build_up_leads_into_a_chorus_and_nowhere_else():
     bar = RATE
     music = _tone(220.0, 4.0, 0.3)
     parts = [
@@ -165,7 +165,6 @@ def test_a_soft_swell_leads_into_a_chorus_and_nowhere_else():
     assert not np.any(added[2 * bar :])
     swell = added[bar : 2 * bar, 0]
     assert np.abs(swell[-bar // 4 :]).mean() > np.abs(swell[: bar // 4]).mean()
-    assert _level(added[bar : 2 * bar]) < _level(music[bar : 2 * bar]) - 15.0
 
 
 def test_a_singer_far_from_the_tempo_is_left_out_rather_than_rushed():

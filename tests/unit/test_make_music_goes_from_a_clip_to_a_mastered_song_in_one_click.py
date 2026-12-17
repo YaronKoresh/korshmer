@@ -145,9 +145,12 @@ def test_several_songs_become_a_mashup_without_selecting_them(
     assert timeline.make_music() is True
     _finish(timeline)
 
-    assert calls == [("mashup", tuple(clip.id for clip in clips))]
-    assert ready == [True]
     made = [c for c in timeline.model.clips if not c.muted]
+    assert calls == [
+        ("mashup", tuple(clip.id for clip in clips)),
+        ("tempo", made[0].id, False),
+    ]
+    assert ready == [True]
     assert [c.start for c in made] == [pytest.approx(0.5)]
 
 
@@ -165,7 +168,8 @@ def test_only_the_selected_songs_are_mashed_up(qapp, tmp_path, monkeypatch):
     timeline.make_music()
     _finish(timeline)
 
-    assert [set(call[1]) for call in calls] == [{clips[1].id, clips[2].id}]
+    mashups = [call for call in calls if call[0] == "mashup"]
+    assert [set(call[1]) for call in mashups] == [{clips[1].id, clips[2].id}]
 
 
 def test_it_stops_when_no_music_could_be_made_for_the_clip(

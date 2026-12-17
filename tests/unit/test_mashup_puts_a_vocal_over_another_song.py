@@ -389,6 +389,11 @@ def test_a_full_mashup_is_on_the_beat_and_never_sings_alone(
     assert report["off_beat_ms"] < 15
     assert np.max(np.abs(audio)) <= 10 ** (mashup.LIMIT_DB / 20) + 1e-4
     assert "verse and chorus" in mashup.summary(result)
+    assert report["bpm"] == round(report["bpm"])
+    assert report["not_heard"] == []
+    assert report["glitches"] >= 3 and report["scratches"] >= 2
+    kinds = [part["kind"] for part in report["parts"]]
+    assert "release" in kinds and kinds[-1] == "outro"
 
 
 def _timeline(qapp):
@@ -421,7 +426,12 @@ def _run_mashup(timeline, clip, monkeypatch, tmp_path, made):
         target = clip_polish.fixed_clip_path(takes[0].vocal, "mashup")
         sf.write(target, np.zeros((RATE, 2)), RATE)
         return mashup.MashupResult(
-            target, tuple(t.name for t in takes), ("x",), (), 4
+            target,
+            tuple(t.name for t in takes),
+            ("x",),
+            (),
+            4,
+            report={"bpm": 126.0},
         )
 
     monkeypatch.setattr(mashup, "build_mashup", build)
@@ -459,6 +469,7 @@ def test_a_mashup_uses_every_selected_clip(
     assert [take.name for take in asked[3]] == [c.name for c in clips[:3]]
     assert made.name == " x ".join(c.name for c in clips[:3]) + " (mashup)"
     assert made.start == clips[0].start and not made.muted
+    assert made.tempo_base == (made.path, 126.0)
     assert all(c.muted for c in clips[:3]) and not clips[3].muted
     assert "is ready" in said[-1]
 
@@ -546,9 +557,9 @@ def test_a_mashup_stops_growing_at_its_longest_length(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("bars", "phrase"), [(8, 8), (12, 8), (16, 16), (20, 16), (40, 16)]
+    ("bars", "phrase"), [(8, 8), (12, 12), (16, 16), (20, 16), (40, 16)]
 )
-def test_parts_last_whole_phrases_of_eight_or_sixteen_bars(bars, phrase):
+def test_parts_last_whole_sections_of_eight_to_sixteen_bars(bars, phrase):
     track = _track("a", ("verse",), bars=64)
 
     assert mashup._at_least(track, 8, bars, False) == (8, phrase)
