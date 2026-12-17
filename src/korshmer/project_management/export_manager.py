@@ -210,7 +210,7 @@ def quantize_pcm(
         samples = steps.astype(np.int16)
     else:
         samples = steps.astype(np.int32) * 2 ** (32 - bit_depth)
-    return samples
+    return np.asarray(samples)
 
 
 def write_riff_info(path: Path, metadata: dict[str, str]) -> bool:
@@ -733,7 +733,7 @@ class ExportManager:
             f"Export gain lowered by {20 * np.log10(peak / ceiling):.2f} dB "
             f"to keep the true peak under {ceiling_db} dBTP"
         )
-        return audio_data * (ceiling / peak)
+        return np.asarray(audio_data * (ceiling / peak))
 
     def _measure_lufs(
         self, audio_data: np.ndarray, sample_rate: int = 44100

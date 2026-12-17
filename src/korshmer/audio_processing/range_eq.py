@@ -20,8 +20,7 @@ class RangeEQ:
             return weight
         else:
             exponent = 1.0 / (1.0 + (abs(curve_val) / 1.5))
-            weight = pos**exponent
-            return weight
+            return float(pos**exponent)
 
     def _design_peaking_sos(
         self, freq: float, gain_db: float, bw_oct: float

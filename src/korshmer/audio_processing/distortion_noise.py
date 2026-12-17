@@ -99,7 +99,7 @@ class Saturation:
     ) -> np.ndarray:
         validate_effect_number(drive, "Drive", 0.0, 20.0)
         x = audio_data * drive
-        return x / (1 + abs(x) ** 1.5) ** (1 / 1.5)
+        return np.asarray(x / (1 + abs(x) ** 1.5) ** (1 / 1.5))
 
     @passthrough_empty_audio
     def tube_saturation(
