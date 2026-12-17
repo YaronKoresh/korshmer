@@ -128,8 +128,11 @@ const BUG_FIX_ISSUE_REFERENCE_PATTERN = /\b(?:fix|fixes|fixed)\s*:?\s+(?:(?:[\w.
 const SECURITY_ADVISORY_ID_PATTERN = /\b(?:cve-\d{4}-\d{4,}|ghsa-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\b/;
 const VULNERABILITY_FIX_PATCH_PATTERN = /\b(sanitiz\w*|escape_?html|html\.escape|markupsafe|bleach\.clean|dompurify|shlex\.quote|secure_filename|safe_load|defusedxml|parameteriz\w*|prepared statement|timingsafeequal|compare_digest)\b|dangerouslysetinnerhtml|\.innerhtml\b|shell\s*=\s*true|\beval\s*\(|\bpickle\.loads?\s*\(|\byaml\.load\s*\(|\bos\.path\.(?:realpath|commonpath)\s*\(/;
 const PROTECTIVE_SECURITY_CONSTRUCT_PATTERN = /\b(compare_digest|timingsafeequal|secure_filename|shlex\.quote|defusedxml|safe_load|html\.escape|escape_html|markupsafe|bleach\.clean|dompurify|os\.path\.commonpath)\b/;
-const INTEGRITY_VALUE_PATTERN = /\b(checksums?|hexdigest|digests?|signatures?|sha256|sha512)\b/;
+const INTEGRITY_VALUE_PATTERN = /\b(checksums?|hexdigest|sha256|sha512)\b/;
+const AMBIGUOUS_INTEGRITY_VALUE_PATTERN = /\b(digests?|signatures?)\b/;
 const INTEGRITY_CHECK_PATTERN = /!=|==|\b(mismatch\w*|verif\w*|invalid|reject\w*|raise)\b/;
+const INTEGRITY_FAILURE_PATTERN = /\b(mismatch\w*|verif\w*|invalid|reject\w*|raise)\b/;
+const CRYPTOGRAPHIC_CONTEXT_PATTERN = /\b(hmac\w*|hash\w*|crypto\w*|sha-?\d+|md5|checksums?|hexdigest|pkcs\w*|rsa|ecdsa|ed25519|jwt|jws|public[_-]?key|private[_-]?key|secret\w*)\b/;
 const CODEQL_SECURITY_NOTIFICATION_PATTERN = /\b(codeql|code scanning)\b[\s\S]{0,80}\b(alerts?|notifications?)\b|\b(alerts?|notifications?)\b[\s\S]{0,80}\b(codeql|code scanning)\b/;
 const BEFORE_AFTER_ALERT_COUNT_PATTERN = /\b(?:before|from)\b[^0-9]{0,24}(\d+)[^0-9]{0,24}\b(?:after|to)\b[^0-9]{0,24}(\d+)/;
 const TRANSITION_ALERT_COUNT_PATTERN = /\b(?:alerts?|notifications?)\b[^0-9]{0,24}(\d+)\s*(?:->|→|to)\s*(\d+)/;
@@ -1048,7 +1051,16 @@ function hasProtectiveSecurityChange(rawPatch) {
   return patchLinesWithPrefix(rawPatch, "+")
     .map((line) => stripDiffLinePrefix(line))
     .some((line) => PROTECTIVE_SECURITY_CONSTRUCT_PATTERN.test(line)
-      || INTEGRITY_VALUE_PATTERN.test(line) && INTEGRITY_CHECK_PATTERN.test(line));
+      || hasIntegrityCheck(line));
+}
+
+function hasIntegrityCheck(line) {
+  if (INTEGRITY_VALUE_PATTERN.test(line)) {
+    return INTEGRITY_CHECK_PATTERN.test(line);
+  }
+  return AMBIGUOUS_INTEGRITY_VALUE_PATTERN.test(line)
+    && INTEGRITY_CHECK_PATTERN.test(line)
+    && (INTEGRITY_FAILURE_PATTERN.test(line) || CRYPTOGRAPHIC_CONTEXT_PATTERN.test(line));
 }
 
 function hasVulnerabilityEvidence(text, hasSecurityPath = false) {

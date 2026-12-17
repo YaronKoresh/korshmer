@@ -936,6 +936,35 @@ test("PR analyzer labels an added checksum verification as security", () => {
   assert.ok(labels.includes("security"));
 });
 
+test("PR analyzer does not read a plain signature or digest comparison as security", () => {
+  const labels = labelsOf(createPatchSnapshot(
+    "feat(motion): track moving regions",
+    "src/example/motion.ts",
+    [
+      "+    if (known && known.signature !== signature && !hasInteracted) {",
+      "+    const isSame = previous.digest === next.digest;"
+    ]
+  ));
+
+  assert.ok(!labels.includes("security"));
+});
+
+test("PR analyzer labels a signature comparison with cryptographic context as security", () => {
+  const withContext = labelsOf(createPatchSnapshot(
+    "fix(webhook): check the payload signature",
+    "src/example/webhook.ts",
+    ["+    if (signature !== hmacOf(payload, secret)) return false;"]
+  ));
+  const withFailure = labelsOf(createPatchSnapshot(
+    "fix(webhook): check the payload signature",
+    "src/example/webhook.py",
+    ["+    if signature != expected:", "+        raise ValueError(\"invalid signature\")"]
+  ));
+
+  assert.ok(withContext.includes("security"));
+  assert.ok(withFailure.includes("security"));
+});
+
 test("PR analyzer labels a leak fix from the code it adds", () => {
   const labels = labelsOf(createPatchSnapshot(
     "fix(audio): release decoded buffers after playback",
