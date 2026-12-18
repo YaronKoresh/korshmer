@@ -189,6 +189,29 @@ def test_it_stops_when_no_music_could_be_made_for_the_clip(
     assert timeline_module.MUSIC_STOPPED in said[-1]
 
 
+def test_a_step_waits_for_the_result_of_the_step_before_it(
+    qapp, tmp_path, monkeypatch
+):
+    timeline = _timeline(qapp)
+    timeline.add_audio_clip(_wav(tmp_path / "noise.wav"), 0.0)
+    _staged(timeline, monkeypatch, backing=False, vocal=False)
+    remix = timeline.make_remix
+
+    def quick(clip_id, choice=None):
+        worker = remix(clip_id, choice)
+        worker.wait()
+        return worker
+
+    monkeypatch.setattr(timeline, "make_remix", quick)
+    said, _ready = _listen(timeline)
+
+    timeline.make_music()
+    _finish(timeline)
+
+    assert timeline_module.MUSIC_NO_BACKING in said[-2]
+    assert timeline_module.MUSIC_STOPPED in said[-1]
+
+
 def test_a_failing_step_stops_the_rest(qapp, tmp_path, monkeypatch):
     timeline = _timeline(qapp)
     clip = timeline.add_audio_clip(_wav(tmp_path / "me.wav"), 0.0)

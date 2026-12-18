@@ -542,6 +542,7 @@ class ArrangerTimeline(QWidget):
         self._clip_edit_files = set()
         self._version_takes = {}
         self._music = None
+        self._music_jobs = 0
         self.notes_audio = notes_audio
         self._saved_clip_files = set()
         layout = QVBoxLayout(self)
@@ -1430,11 +1431,16 @@ class ArrangerTimeline(QWidget):
         return True
 
     def _music_tick(self):
+        self._music_jobs = max(0, self._music_jobs - 1)
         if self._music is not None:
             QTimer.singleShot(0, self._music_next)
 
     def _music_next(self):
-        while self._music is not None and not self.clip_edit_running():
+        while (
+            self._music is not None
+            and not self._music_jobs
+            and not self.clip_edit_running()
+        ):
             step = self._music["steps"].pop(0)
             if step() is False:
                 self._music_stop()
@@ -2206,6 +2212,7 @@ class ArrangerTimeline(QWidget):
         worker.finished.connect(self._refresh_clip_edit_bar)
         worker.finished.connect(self._music_tick)
         self._clip_edit_workers.append(worker)
+        self._music_jobs += 1
         self.clip_edit_status.emit(f"{label}: working on '{clip.name}'")
         self._show_clip_edit_progress(label, clip.name, "Starting", 0)
         worker.start()
