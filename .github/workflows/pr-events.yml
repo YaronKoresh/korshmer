@@ -34,7 +34,7 @@ jobs:
           git ls-remote "$url" 'refs/pr-events/*' | cut -f2 > existing
           E="$GITHUB_EVENT_PATH"
           openlist() {
-            p=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --paginate --jq '.[] | {number, title, user: .user.login, ref: .head.ref} | tojson') || return 0
+            p=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --paginate --jq '.[] | {number, title, user: .user.login, ref: .head.ref, body: ((.body // "")[:2000])} | tojson') || return 0
             i=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null) | {number, title, user: .user.login, body: ((.body // "")[:2000])} | tojson') || return 0
             printf '%s\n' "$p" | jq -cs . > prs.json
             printf '%s\n' "$i" | jq -cs . > issues.json
