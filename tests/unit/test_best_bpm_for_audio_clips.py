@@ -4,14 +4,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication
 
 from korshmer.audio_processing import best_tempo, clip_polish
 from korshmer.ui.widgets.arranger.timeline import (
     CLIP_BEST_TEMPO_LABEL,
     ArrangerTimeline,
 )
-from korshmer.ui.widgets.dialogs.best_tempo import BestTempoDialog
 
 RATE = 44100
 SEMITONE = 2.0 ** (1.0 / 12.0)
@@ -62,10 +61,10 @@ def test_one_tempo_is_its_own_balance_with_semitone_steps_either_side():
     choices = best_tempo.tempo_choices([(100.0, 30.0)])
 
     assert choices.balanced == pytest.approx(100.0)
-    assert choices.faster == pytest.approx(100.0 * SEMITONE, abs=0.01)
-    assert choices.slower == pytest.approx(100.0 / SEMITONE, abs=0.01)
-    assert choices.fastest == pytest.approx(100.0 * SEMITONE**2, abs=0.01)
-    assert choices.slowest == pytest.approx(100.0 / SEMITONE**2, abs=0.01)
+    assert choices.faster == pytest.approx(100.0 * SEMITONE, abs=0.5)
+    assert choices.slower == pytest.approx(100.0 / SEMITONE, abs=0.5)
+    assert choices.fastest == pytest.approx(100.0 * SEMITONE**2, abs=0.5)
+    assert choices.slowest == pytest.approx(100.0 / SEMITONE**2, abs=0.5)
     assert not choices.natural
 
 
@@ -93,23 +92,6 @@ def test_half_time_and_double_time_count_as_the_same_beat():
 def test_no_usable_tempo_gives_no_choice():
     assert best_tempo.tempo_choices([]) is None
     assert best_tempo.tempo_choices([(None, 5.0), (0.0, 5.0)]) is None
-
-
-def test_the_window_offers_five_tempos_from_fastest_to_slowest(qapp):
-    choices = best_tempo.TempoChoices(125.0, 137.5, 112.5, 100.0, 150.0, True)
-    dialog = BestTempoDialog(choices)
-
-    labels = [button.text() for button, _bpm in dialog.options]
-    assert labels == [
-        "Fastest: 150 BPM",
-        "Faster: 137.5 BPM",
-        "Balanced: 125 BPM",
-        "Slower: 112.5 BPM",
-        "Slowest: 100 BPM",
-    ]
-    assert dialog.chosen_bpm() == 125.0
-    dialog.options[4][0].setChecked(True)
-    assert dialog.chosen_bpm() == 100.0
 
 
 def test_right_clicking_a_clip_offers_the_best_bpm(qapp, tmp_path):
@@ -153,7 +135,7 @@ def test_the_chosen_tempo_runs_the_editor_and_stretches_the_clips(
     balanced = offered[0].balanced
     assert balanced == pytest.approx(100.0, abs=1.0)
     bpm = float(timeline.model.tempo)
-    assert bpm == pytest.approx(balanced * share, abs=0.02)
+    assert bpm == pytest.approx(balanced * share, abs=0.5)
     first = timeline.model.clip_by_id(first.id)
     second = timeline.model.clip_by_id(second.id)
     found_first = first.tempo_base[1]
@@ -238,8 +220,8 @@ def test_the_balance_is_the_middle_of_the_natural_range():
 
     assert choices.balanced == pytest.approx(125.0)
     assert (choices.slowest, choices.fastest) == (100.0, 150.0)
-    assert choices.faster == pytest.approx(137.5)
-    assert choices.slower == pytest.approx(112.5)
+    assert choices.faster == 138.0
+    assert choices.slower == 113.0
     assert choices.natural
 
 
@@ -263,9 +245,47 @@ def test_clips_without_a_shared_range_fall_back_to_the_least_stretch():
     assert not choices.natural
 
 
-def test_the_window_shows_the_natural_range(qapp):
-    choices = best_tempo.TempoChoices(125.0, 137.5, 112.5, 100.0, 150.0, True)
-    dialog = BestTempoDialog(choices)
+def test_every_offered_tempo_is_a_whole_number():
+    choices = best_tempo.tempo_choices([(123.3, 30.0)], [(123.3, 101.7, 149.2)])
 
-    texts = [label.text() for label in dialog.findChildren(QLabel)]
-    assert "The clips sound natural from 100 to 150 BPM." in texts
+    offered = (
+        choices.slowest,
+        choices.slower,
+        choices.balanced,
+        choices.faster,
+        choices.fastest,
+    )
+    assert all(bpm == round(bpm) for bpm in offered)
+    assert choices.best in offered
+
+
+def test_the_best_tempo_bends_the_recording_least():
+    choices = best_tempo.tempo_choices([(140.0, 30.0)], [(140.0, 100.0, 150.0)])
+
+    assert choices.balanced == 125.0
+    assert choices.best == 138.0
+
+
+def test_between_equal_bends_the_best_tempo_is_nearest_a_natural_pulse():
+    choices = best_tempo.tempo_choices([(80.0, 10.0), (125.0, 10.0)])
+
+    assert choices.best == choices.fastest == 112.0
+    assert 80.0 <= choices.best <= 125.0
+
+
+def test_half_time_counts_as_the_same_beat_for_the_best_tempo():
+    assert best_tempo.best_of((70.0, 100.0), [(140.0, 10.0)]) == 70.0
+
+
+def test_the_best_tempo_is_taken_without_asking(qapp, tmp_path, fixed_files):
+    timeline = _timeline(qapp, 120.0)
+    clip = timeline.add_audio_clip(_click_loop(tmp_path / "a.wav", 90.0))
+    said = []
+    timeline.clip_edit_status.connect(said.append)
+
+    timeline.find_best_tempo(clip.id)
+    _settle(timeline)
+
+    bpm = float(timeline.model.tempo)
+    assert bpm == round(bpm)
+    assert any("bends the clips least" in text for text in said)

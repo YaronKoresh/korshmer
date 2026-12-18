@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Make Music turns a recording or songs into mastered music in one click.
+- Make Music fits notes in the editor to the key, tempo and length of the audio.
+- Separated vocals and music are rated, and a part that is not clean has its pauses turned down.
+
+### Changed
+
+- Find the Best BPM picks a whole-number tempo by itself, without asking.
+- Mashups use more of each song, in phrases of 8 or 16 bars, up to three rounds.
+- Mashup music makes room for the voice and hands the bass over between songs.
+- Mashup parts meet at one level and one tone, and the chords of singer and music are matched bar by bar.
+- Mashups carry a voice over with an echo, swell softly into a chorus and end on a smooth fade.
+- A mashup leaves out a singer who would need more than 18% of speeding up, and follows a wandering beat.
+- The exported editor mix makes room for vocal clips, and Pitch Shift keeps the formants of a voice.
+
+### Fixed
+
+- Mashups build from verse to chorus on one song's music.
+- Mashups build tension, change singer and music apart and use every song.
+- Mashups of two or three songs give every singer a second round.
+- Remixes of spoken words play a full song in the chosen style.
+- A chosen generator mood now holds at any tempo.
+- Mashups read half-time and double-time songs as the same tempo and slow songs rather than rush them.
+- Mashups tell how much faster or slower each song plays.
+- Mashups play a song already at the tempo as recorded and no longer bend audio to small beat errors.
+- Mashups hand over between songs across two bars at a steady level, and a voice comes in after a rest.
+
 ## [2.0.0] - 2026-12-14
 
 ### Added

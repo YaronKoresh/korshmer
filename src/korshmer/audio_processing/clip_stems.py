@@ -168,8 +168,17 @@ def _fitted(vocals, frames):
 
 
 def separate_clip_file(
-    path, folder=None, progress=None, should_stop=None, quality=CLIP_QUALITY
+    path,
+    folder=None,
+    progress=None,
+    should_stop=None,
+    quality=CLIP_QUALITY,
+    rated=None,
 ):
+    """Splits a clip into vocals and music. Each kept part is rated, and
+    a part that is not clean has its pauses turned down a little; pass a
+    dict as ``rated`` to receive the rating of each part."""
+    from korshmer.audio_processing import stem_quality
     from korshmer.audio_processing.clip_polish import fixed_clip_path
     from korshmer.audio_processing.separation_engine import (
         SAMPLE_RATE,
@@ -200,6 +209,12 @@ def separate_clip_file(
             or _residual_of_vocals(data, vocals, levels, SAMPLE_RATE)
         ):
             continue
+        other = music if kind == VOCALS else vocals
+        found = stem_quality.rate_stem(data, other, SAMPLE_RATE)
+        if found.label != stem_quality.CLEAN:
+            data = stem_quality.cleaned(data, SAMPLE_RATE)
+        if rated is not None:
+            rated[kind] = found
         target = fixed_clip_path(path, kind, folder)
         sf.write(target, data.T, SAMPLE_RATE, subtype=STEM_SUBTYPE)
         parts.append((kind, target))

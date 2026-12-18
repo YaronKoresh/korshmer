@@ -1,4 +1,5 @@
 import librosa
+import numpy as np
 import soundfile as sf
 
 from .basic_effects import trim_audio_silence as trim_file_or_audio
@@ -59,6 +60,24 @@ def run_demucs(
         ) from exit_request
 
 
+def shifted_keeping_formants(y, sr, shift):
+    """Moves the pitch and keeps the formants, so a voice or an acoustic
+    instrument keeps its own character instead of sounding small or big."""
+    from pedalboard import time_stretch
+
+    audio = np.ascontiguousarray(np.atleast_2d(y), dtype=np.float32)
+    out = time_stretch(
+        audio,
+        float(sr),
+        stretch_factor=1.0,
+        pitch_shift_in_semitones=float(shift),
+        high_quality=True,
+        preserve_formants=True,
+    )
+    out = out[:, : audio.shape[1]]
+    return out[0] if np.ndim(y) == 1 else out
+
+
 def pitch_shift_file(input_path, output_path, semitones=0, n_steps=None):
 
     shift = n_steps if n_steps is not None else semitones
@@ -67,7 +86,7 @@ def pitch_shift_file(input_path, output_path, semitones=0, n_steps=None):
     y, sr = librosa.load(input_path, sr=None)
     validate_audio_not_empty(y)
 
-    y_shifted = librosa.effects.pitch_shift(y, sr=sr, n_steps=shift)
+    y_shifted = shifted_keeping_formants(y, sr, shift)
     sf.write(output_path, y_shifted, sr)
 
 

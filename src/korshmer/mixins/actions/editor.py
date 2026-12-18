@@ -13,6 +13,7 @@ from korshmer.constants import DATA_DIR, FLUID_DIR, NOTE_NAMES, SF3_PATH
 from korshmer.event_bus import Event, publish
 from korshmer.midi_generation.remix_harmony import (
     LAYER_MODE,
+    compose_backing,
     detected_key,
     remix_options,
 )
@@ -24,6 +25,9 @@ GENERATOR_TITLE = "MIDI Generator"
 REMIX_TITLE = "Make a Remix"
 REMIX_END_NAME = "Remix end"
 REMIX_END_CONTROL = 110
+MUSIC_RENDERING = "Make Music: rendering the song to a file..."
+MUSIC_READY = "Make Music: your mastered song is ready"
+MUSIC_NO_FILE = "Make Music: the song is in the editor, but no file was made"
 REMIX_NO_MELODY = (
     "Remix: no sung melody could be heard in the vocal, so no backing was made"
 )
@@ -315,7 +319,6 @@ class EditorActionsMixin:
             RemixChoice,
             plan_summary,
         )
-        from korshmer.midi_generation import compose
         from korshmer.midi_generation.song_match import has_vocal_lead
 
         arranger = self._editor()
@@ -355,7 +358,7 @@ class EditorActionsMixin:
                     harmony.options, existing_tracks=options.existing_tracks
                 )
             else:
-                composition = compose(options, existing=pm)
+                composition = compose_backing(options, pm)
         except Exception as e:
             logging.exception("Remix failed")
             publish(Event.STATUS_UPDATE, text="Remix failed")
@@ -472,9 +475,6 @@ class EditorActionsMixin:
         return export_dir
 
     def export_editor_mix_action(self):
-        from korshmer.audio_processors import render_editor_mix
-        from korshmer.workers.midi_preview import MidiPreviewThread
-
         arranger = self._editor()
         if arranger is None:
             return
@@ -511,13 +511,29 @@ class EditorActionsMixin:
         if not save_path.lower().endswith(".wav"):
             save_path += ".wav"
 
+        def on_done(path):
+            publish(Event.STATUS_UPDATE, text="Export complete")
+            QMessageBox.information(
+                self, "Export Mix", f"Mix exported to:\n{path}"
+            )
+
+        def on_fail(err):
+            publish(Event.STATUS_UPDATE, text="Export failed")
+            QMessageBox.critical(self, "Export Mix", f"Export failed:\n{err}")
+
+        publish(Event.STATUS_UPDATE, text="Exporting editor mix...")
+        self._render_editor_mix(pm, clips, save_path, on_done, on_fail)
+
+    def _render_editor_mix(self, pm, clips, save_path, on_done, on_fail):
+        from korshmer.audio_processors import render_editor_mix
+        from korshmer.workers.midi_preview import MidiPreviewThread
+
+        export_dir = os.path.dirname(save_path)
         bpm = self._current_bpm()
         temp_mid = os.path.join(export_dir, "_editor_export.mid")
         if pm is None:
             pm = pretty_midi.PrettyMIDI(initial_tempo=bpm)
         pm.write(temp_mid)
-
-        publish(Event.STATUS_UPDATE, text="Exporting editor mix...")
         publish(Event.CONVERT_BUTTON_STATE, enabled=False)
 
         thread = getattr(self, "export_thread", None)
@@ -534,22 +550,48 @@ class EditorActionsMixin:
             render_func=partial(render_editor_mix, clips=clips),
         )
 
-        def on_done(path):
+        def done(path):
             publish(Event.CONVERT_BUTTON_STATE, enabled=True)
             publish(Event.OUTPUT_VIEW_REFRESH, output_dir=export_dir)
-            publish(Event.STATUS_UPDATE, text="Export complete")
-            QMessageBox.information(
-                self, "Export Mix", f"Mix exported to:\n{path}"
+            on_done(path)
+
+        def failed(err):
+            publish(Event.CONVERT_BUTTON_STATE, enabled=True)
+            on_fail(err)
+
+        self.export_thread.preview_ready.connect(done)
+        self.export_thread.preview_failed.connect(failed)
+        self.export_thread.start()
+
+    def master_editor_music(self):
+        from korshmer.audio_processors import process_smart_mastering_file
+
+        arranger = self._editor()
+        if arranger is None:
+            return None
+        pm = self._editor_midi()
+        clips = arranger.get_audio_clips()
+        notes = sum(len(i.notes) for i in pm.instruments) if pm else 0
+        if notes == 0 and not clips:
+            return None
+        name = f"Music_{time.strftime('%Y%m%d_%H%M%S')}.wav"
+        save_path = os.path.join(self._song_exports_folder(), name)
+
+        def on_done(path):
+            self._run_action(
+                process_smart_mastering_file,
+                path,
+                success_msg=MUSIC_READY,
+                is_audio=True,
+                progress_label="Mastering",
             )
 
         def on_fail(err):
-            publish(Event.CONVERT_BUTTON_STATE, enabled=True)
-            publish(Event.STATUS_UPDATE, text="Export failed")
-            QMessageBox.critical(self, "Export Mix", f"Export failed:\n{err}")
+            publish(Event.STATUS_UPDATE, text=f"{MUSIC_NO_FILE}: {err}")
 
-        self.export_thread.preview_ready.connect(on_done)
-        self.export_thread.preview_failed.connect(on_fail)
-        self.export_thread.start()
+        publish(Event.STATUS_UPDATE, text=MUSIC_RENDERING)
+        self._render_editor_mix(pm, clips, save_path, on_done, on_fail)
+        return save_path
 
     def export_music_clip_action(self):
         from korshmer.video.music_clip import export_music_clip
