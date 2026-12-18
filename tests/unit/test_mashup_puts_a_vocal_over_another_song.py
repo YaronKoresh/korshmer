@@ -146,12 +146,10 @@ def test_half_and_double_time_count_as_close_tempos():
 
 
 def test_every_song_close_enough_in_tempo_is_kept():
-    bpm, reaches = mashup.common_tempo([120.0, 126.0, 62.0, 175.0, 100.0])
+    bpm, reaches = mashup.common_tempo([120.0, 126.0, 62.0, 175.0, 103.0])
 
-    assert bpm in (120.0, 126.0, 124.0)
-    assert reaches[:3] == ["full", "full", "full"]
-    assert reaches[3] is None
-    assert reaches[4] == "vocal"
+    assert 103.0 < bpm < 120.0
+    assert reaches == ["full", "full", "full", None, "full"]
 
 
 def test_sections_are_named_by_voice_level_and_repeats():
@@ -199,7 +197,7 @@ def _track(name, sung_kinds, bars=40):
 
 def test_every_singer_sings_a_verse_and_chorus_over_other_music():
     kinds = ("intro", "verse", "chorus", "break", "outro")
-    tracks = [_track(name, kinds) for name in "abc"]
+    tracks = [_track(name, kinds) for name in "abcd"]
 
     parts = mashup.arrange(tracks)
 
@@ -213,10 +211,102 @@ def test_every_singer_sings_a_verse_and_chorus_over_other_music():
         (1, "chorus"),
         (2, "verse"),
         (2, "chorus"),
+        (3, "verse"),
+        (3, "chorus"),
     ]
     assert all(p.music != p.vocal for p in sung)
-    assert all(a.music != b.music for a, b in zip(sung, sung[1:], strict=False))
-    assert {p.music for p in sung} == {0, 1, 2}
+    assert {p.music for p in sung} == {0, 1, 2, 3}
+
+
+def test_one_song_carries_each_singer_from_verse_into_chorus():
+    kinds = ("intro", "verse", "chorus", "break", "outro")
+    tracks = [_track(name, kinds) for name in "abcd"]
+
+    parts = mashup.arrange(tracks)
+
+    sung = [p for p in parts if p.vocal is not None]
+    for verse, chorus in zip(sung[0::2], sung[1::2], strict=True):
+        assert verse.music == chorus.music
+        assert verse.music_bar + verse.bars == chorus.music_bar
+    assert all(
+        a.music != b.music for a, b in zip(sung[1::2], sung[2::2], strict=False)
+    )
+
+
+def test_the_chorus_music_is_never_quieter_than_the_verse_music():
+    kinds = ("intro", "verse", "chorus", "break", "outro")
+    tracks = [_track(name, kinds) for name in "ab"]
+    for track in tracks:
+        track.played[16:24] = -14.0
+        track.played[24:32] = -26.0
+        track.sections = (
+            *track.sections[:3],
+            Section(24, 8, "chorus", True),
+            *track.sections[4:],
+        )
+
+    parts = mashup.arrange(tracks)
+
+    sung = [p for p in parts if p.vocal is not None]
+    for verse, chorus in zip(sung[0::2], sung[1::2], strict=True):
+        player = tracks[chorus.music]
+        assert mashup.music_level(
+            player, chorus.music_bar, chorus.bars
+        ) >= mashup.music_level(player, verse.music_bar, verse.bars)
+
+
+def test_the_next_singer_is_led_in_by_a_short_break_of_their_music():
+    kinds = ("intro", "verse", "chorus", "break", "outro")
+    tracks = [_track(name, kinds) for name in "abcd"]
+
+    parts = mashup.arrange(tracks)
+
+    breaks = [i for i, p in enumerate(parts) if p.kind == "break"]
+    assert len(breaks) == 3
+    for index in breaks:
+        lead, after = parts[index], parts[index + 1]
+        assert lead.vocal is None and after.vocal is not None
+        assert lead.music == after.music
+        assert lead.music_bar + lead.bars == after.music_bar
+
+
+def test_a_short_sung_section_still_makes_a_full_length_part():
+    track = _track("a", ("intro", "verse", "chorus", "outro"))
+    track.sections = (
+        Section(0, 12, "intro", False),
+        Section(12, 4, "verse", True),
+        Section(16, 4, "chorus", True),
+        Section(20, 20, "outro", False),
+    )
+
+    assert mashup.sung_parts(track) == [("verse", 8, 8), ("chorus", 16, 8)]
+
+
+def test_a_few_songs_sing_a_second_round_so_the_mashup_is_not_short():
+    kinds = ("intro", "verse", "chorus", "verse", "chorus", "outro")
+    tracks = [_track(name, kinds, bars=48) for name in "ab"]
+
+    parts = mashup.arrange(tracks)
+
+    sung = [
+        (p.vocal, p.kind, p.vocal_bar) for p in parts if p.vocal is not None
+    ]
+    assert sung == [
+        (0, "verse", 8),
+        (0, "chorus", 16),
+        (1, "verse", 8),
+        (1, "chorus", 16),
+        (0, "verse", 24),
+        (0, "chorus", 32),
+        (1, "verse", 24),
+        (1, "chorus", 32),
+    ]
+
+
+def test_a_song_with_one_chorus_sings_it_again_in_the_second_round():
+    track = _track("a", ("intro", "verse", "chorus", "outro"))
+
+    assert mashup.sung_parts(track, 1) == [("chorus", 16, 8)]
 
 
 def test_a_song_far_in_tempo_only_sings():
@@ -299,6 +389,11 @@ def test_a_full_mashup_is_on_the_beat_and_never_sings_alone(
     assert report["off_beat_ms"] < 15
     assert np.max(np.abs(audio)) <= 10 ** (mashup.LIMIT_DB / 20) + 1e-4
     assert "verse and chorus" in mashup.summary(result)
+    assert report["bpm"] == round(report["bpm"])
+    assert report["not_heard"] == []
+    assert report["glitches"] >= 3 and report["scratches"] >= 2
+    kinds = [part["kind"] for part in report["parts"]]
+    assert "release" in kinds and kinds[-1] == "outro"
 
 
 def _timeline(qapp):
@@ -331,7 +426,12 @@ def _run_mashup(timeline, clip, monkeypatch, tmp_path, made):
         target = clip_polish.fixed_clip_path(takes[0].vocal, "mashup")
         sf.write(target, np.zeros((RATE, 2)), RATE)
         return mashup.MashupResult(
-            target, tuple(t.name for t in takes), ("x",), (), 4
+            target,
+            tuple(t.name for t in takes),
+            ("x",),
+            (),
+            4,
+            report={"bpm": 126.0},
         )
 
     monkeypatch.setattr(mashup, "build_mashup", build)
@@ -369,6 +469,7 @@ def test_a_mashup_uses_every_selected_clip(
     assert [take.name for take in asked[3]] == [c.name for c in clips[:3]]
     assert made.name == " x ".join(c.name for c in clips[:3]) + " (mashup)"
     assert made.start == clips[0].start and not made.muted
+    assert made.tempo_base == (made.path, 126.0)
     assert all(c.muted for c in clips[:3]) and not clips[3].muted
     assert "is ready" in said[-1]
 
@@ -418,3 +519,80 @@ def test_a_moved_song_file_is_named_instead_of_the_selection(
     assert "moved or deleted" in said[-1]
     assert f"'{gone.name}'" in said[-1]
     assert "select two or more" not in said[-1]
+
+
+def test_many_songs_with_more_choruses_use_them_in_later_rounds():
+    long_song = ("intro", "verse", "chorus", "verse", "chorus", "outro")
+    short_song = ("intro", "verse", "chorus", "outro")
+    tracks = [_track("a", long_song, bars=48)] + [
+        _track(name, short_song, bars=48) for name in "bcde"
+    ]
+
+    parts = mashup.arrange(tracks)
+
+    sung = [(p.vocal, p.vocal_bar) for p in parts if p.kind == "chorus"]
+    assert sung == [(0, 16), (1, 16), (2, 16), (3, 16), (4, 16), (0, 32)]
+
+
+def test_a_song_with_three_choruses_gets_a_third_round():
+    kinds = ("verse", "chorus") * 3
+    track = _track("a", kinds, bars=64)
+
+    assert mashup.has_more(track, 2)
+    assert not mashup.has_more(track, 3)
+    assert mashup.sung_parts(track, 2) == [
+        ("verse", 32, 8),
+        ("chorus", 40, 8),
+    ]
+
+
+def test_a_mashup_stops_growing_at_its_longest_length(monkeypatch):
+    monkeypatch.setattr(mashup, "MOST_BARS", 40)
+    kinds = ("intro", "verse", "chorus", "verse", "chorus", "outro")
+    tracks = [_track(name, kinds, bars=48) for name in "abcd"]
+
+    parts = mashup.arrange(tracks)
+
+    assert {p.vocal for p in parts if p.vocal is not None} == {0, 1, 2}
+
+
+@pytest.mark.parametrize(
+    ("bars", "phrase"), [(8, 8), (12, 12), (16, 16), (20, 16), (40, 16)]
+)
+def test_parts_last_whole_sections_of_eight_to_sixteen_bars(bars, phrase):
+    track = _track("a", ("verse",), bars=64)
+
+    assert mashup._at_least(track, 8, bars, False) == (8, phrase)
+
+
+def test_the_bass_changes_hands_in_the_middle_of_a_crossfade():
+    t = np.arange(mashup.SAMPLE_RATE) / mashup.SAMPLE_RATE
+    bass = np.repeat(np.sin(2 * np.pi * 60.0 * t)[:, None], 2, axis=1)
+    bass = bass.astype(np.float32)
+
+    coming = mashup._faded(bass.copy(), True)
+    going = mashup._faded(bass.copy(), False)
+
+    fifth = len(bass) // 5
+    assert np.abs(coming[:fifth]).max() < 0.05
+    assert np.abs(going[-fifth:]).max() < 0.05
+    assert np.abs(coming[-fifth:]).max() > 0.8
+    assert np.abs((coming + going)[fifth:-fifth]).max() < 1.2
+
+
+def test_music_makes_room_for_the_voice_mostly_where_the_voice_sounds():
+    t = np.arange(2 * mashup.SAMPLE_RATE) / mashup.SAMPLE_RATE
+
+    def tone(hz):
+        wave = 0.5 * np.sin(2 * np.pi * hz * t)
+        return np.repeat(wave[:, None], 2, axis=1).astype(np.float32)
+
+    vocal = tone(440.0)
+    low = mashup.ducked(tone(60.0), vocal)
+    mid = mashup.ducked(tone(1000.0), vocal)
+
+    middle = slice(len(t) // 4, 3 * len(t) // 4)
+    low_drop = 20 * np.log10(np.abs(low[middle]).max() / 0.5)
+    mid_drop = 20 * np.log10(np.abs(mid[middle]).max() / 0.5)
+    assert -1.5 < low_drop < -0.5
+    assert -4.5 < mid_drop < -3.0
