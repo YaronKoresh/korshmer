@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups tell how much faster or slower each song plays.
 - Mashups play a song already at the tempo as recorded and no longer bend audio to small beat errors.
 - Mashups hand over between songs across two bars at a steady level, and a voice comes in after a rest.
+- Smart Mastering no longer stops on a clip shorter than one beat.
 
 ## [2.0.0] - 2026-12-14
 

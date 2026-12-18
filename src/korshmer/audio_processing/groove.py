@@ -63,9 +63,12 @@ def _beat_grid(mono: np.ndarray, sr: float) -> np.ndarray:
     )
     if strength.shape[0] < 4 or strength.mean() <= 0.0:
         return np.zeros(0)
-    tempo, frames = librosa.beat.beat_track(
-        onset_envelope=strength, sr=BEAT_RATE, hop_length=BEAT_HOP
-    )
+    try:
+        tempo, frames = librosa.beat.beat_track(
+            onset_envelope=strength, sr=BEAT_RATE, hop_length=BEAT_HOP
+        )
+    except ValueError:
+        return np.zeros(0)
     beats_per_minute = float(np.atleast_1d(tempo)[0])
     if not MIN_BPM <= beats_per_minute <= MAX_BPM or frames.shape[0] < 2:
         return np.zeros(0)

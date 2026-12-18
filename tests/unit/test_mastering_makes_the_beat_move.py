@@ -152,3 +152,12 @@ def test_the_groove_can_be_turned_off():
     mastering = SmartMastering(SmartMasteringConfig(**NO_GROOVE))
     assert STAGE_GROOVE not in mastering._enabled_stages()
     assert STAGE_GROOVE in SmartMastering()._enabled_stages()
+
+
+def test_a_clip_shorter_than_one_beat_has_no_beats():
+    clip = np.random.default_rng(3).normal(0, 1, 8192)
+
+    kicks, hits = find_beats(clip, RATE)
+
+    assert kicks.shape[0] == 0
+    assert hits.shape[0] == 0
