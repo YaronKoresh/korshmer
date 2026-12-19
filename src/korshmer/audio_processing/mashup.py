@@ -1172,12 +1172,36 @@ def _music_turn(tracks, singer, wanted, players, uses, last):
     return best
 
 
+def backbone_of(tracks, singers, players, longest, with_verse):
+    """The song whose music carries the whole mashup: the one that can
+    play under the most singers of the other songs, and among equals
+    the one whose music fits them best."""
+    best = None
+    for player in players:
+        fits = []
+        for singer in singers:
+            if singer == player:
+                continue
+            wanted = sung_parts(tracks[singer], 0, longest, with_verse)
+            found = music_for(tracks[singer], tracks[player], wanted)
+            if found is None and len(wanted) > 1:
+                found = music_for(tracks[singer], tracks[player], wanted[-1:])
+            if found is not None:
+                fits.append(found[2])
+        if not fits:
+            continue
+        score = (len(fits), float(np.mean(fits)), -player)
+        if best is None or score > best[0]:
+            best = (score, player)
+    return None if best is None else best[1]
+
+
 def arrange(tracks):
-    """The parts of the mashup in order. Singers take turns from the
-    calmest song to the one that pushes hardest, so the mashup builds.
-    Only one thing changes at a time: a singer stops, the music plays
-    on alone, the next music takes over, and then the next singer
-    comes in."""
+    """The parts of the mashup in order. The music of one song carries
+    the whole mashup, and the singers of the other songs take turns
+    over it from the calmest song to the one that pushes hardest, so
+    the mashup builds. A singer stops, the music plays on alone, and
+    then the next singer comes in."""
     singers = [
         i
         for i, t in enumerate(tracks)
@@ -1188,6 +1212,12 @@ def arrange(tracks):
     ]
     if not singers or not players:
         return []
+    longest, with_verse = turn_shape(max(1, len(singers) - 1))
+    backbone = backbone_of(tracks, singers, players, longest, with_verse)
+    if backbone is None:
+        return []
+    players = [backbone]
+    singers = [i for i in singers if i != backbone]
     singers.sort(key=lambda i: tracks[i].drive)
     longest, with_verse = turn_shape(len(singers))
     uses = dict.fromkeys(players, 0)
@@ -1786,6 +1816,7 @@ def report_of(
             }
             for p in parts
         ],
+        "backbone": tracks[parts[0].music].name if parts else None,
         "songs_used": [tracks[i].name for i in used],
         "left_out": list(left_out),
         "not_heard": [t.name for i, t in enumerate(tracks) if i not in used],
