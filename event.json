@@ -1,0 +1,1 @@
+{"body":"A fixed or stretched clip file that is no longer needed is often left in the clip edits folder on Windows, because its waveform is still being read when the editor removes it.","id":7124129130,"kind":"issue","pr":92,"state":"closed","title":"Unused clip files stay on disk on Windows","user":{"login":"YaronKoresh"},"action":"closed"}
