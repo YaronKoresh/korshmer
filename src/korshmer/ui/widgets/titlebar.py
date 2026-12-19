@@ -173,7 +173,7 @@ class KorshmerTitleBar(QFrame):
     def eventFilter(self, obj, event):
         if obj == self.menu_bar:
             if event.type() == QEvent.MouseButtonPress:
-                action = self.menu_bar.actionAt(event.pos())
+                action = self.menu_bar.actionAt(event.position().toPoint())
                 if action is None:
                     self.parent_window.moving_window = True
                     self.parent_window.drag_pos = (

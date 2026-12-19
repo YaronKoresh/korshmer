@@ -825,15 +825,15 @@ class InteractivePianoRoll(QGraphicsView):
     def mousePressEvent(self, event):
         self.setFocus()
         if event.button() == Qt.RightButton:
-            self.context_menu_requested.emit(event.pos())
+            self.context_menu_requested.emit(event.position().toPoint())
             super().mousePressEvent(event)
             return
 
         if event.button() == Qt.LeftButton:
-            item = self.itemAt(event.pos())
+            item = self.itemAt(event.position().toPoint())
             if item is self.playhead:
                 item = None
-            self._press_pos = event.pos()
+            self._press_pos = event.position().toPoint()
             self._press_item = item
             if item is not None:
                 self._begin_edit_snapshot()
@@ -856,7 +856,7 @@ class InteractivePianoRoll(QGraphicsView):
         self._press_item = None
         self._drag_snapshot_pending = False
 
-        moved = (event.pos() - press_pos).manhattanLength() > (
+        moved = (event.position().toPoint() - press_pos).manhattanLength() > (
             CLICK_DRAG_THRESHOLD_PX
         )
 
@@ -877,9 +877,11 @@ class InteractivePianoRoll(QGraphicsView):
             self._create_note_at(self.mapToScene(press_pos))
 
     def mouseDoubleClickEvent(self, event):
-        item = self.itemAt(event.pos())
+        item = self.itemAt(event.position().toPoint())
         if isinstance(item, AudioClipItem):
-            spot = item.mapFromScene(self.mapToScene(event.pos()))
+            spot = item.mapFromScene(
+                self.mapToScene(event.position().toPoint())
+            )
             if item.edge_at(spot.x()) is None:
                 self._toggle_clip_mute(item.clip_id)
                 event.accept()
