@@ -296,6 +296,7 @@ class SelectableRow(QFrame):
             self.select_from_click(event)
             if event.modifiers() & (ADD_TO_SELECTION | Qt.ShiftModifier):
                 return True
+            watched.setFocus(Qt.MouseFocusReason)
         return super().eventFilter(watched, event)
 
 
