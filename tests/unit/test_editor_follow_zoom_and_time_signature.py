@@ -2,6 +2,7 @@ import numpy as np
 import pretty_midi
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -511,3 +512,19 @@ def test_zooming_out_and_in_a_thousand_times_still_never_breaks_the_view(
     assert 0.01 <= roll.transform().m11() <= 100.0
     assert 0.1 <= roll.transform().m22() <= 100.0
     roll.close()
+
+
+def test_the_fit_button_is_wide_enough_for_its_label_in_a_wide_font(qapp):
+    normal = qapp.font()
+    wide = QFont(normal)
+    wide.setLetterSpacing(QFont.PercentageSpacing, 220)
+    qapp.setFont(wide)
+    try:
+        timeline = ArrangerTimeline()
+    finally:
+        qapp.setFont(normal)
+    button = timeline.btn_zoom_fit
+    text = button.fontMetrics().horizontalAdvance(button.text())
+
+    assert button.width() >= text + 12
+    timeline.close()
