@@ -2331,16 +2331,26 @@ class ArrangerTimeline(QWidget):
             f"{float(self.model.tempo):g} BPM"
         )
 
+    def _stop_reading_waveform(self, path):
+        for worker in list(self._waveform_workers):
+            if worker.path == path and worker.isRunning():
+                worker.cancel()
+                worker.wait()
+
     def _drop_unused_clip_files(self):
         in_use = self.model.clip_files_in_use() | self._saved_clip_files
         for path in sorted(self._clip_edit_files - in_use):
-            self._clip_edit_files.discard(path)
+            self._stop_reading_waveform(path)
             try:
                 os.remove(path)
+            except FileNotFoundError:
+                pass
             except OSError as problem:
                 logging.getLogger(__name__).warning(
                     f"Could not remove the unused clip file {path}: {problem}"
                 )
+                continue
+            self._clip_edit_files.discard(path)
 
     def clip_edit_running(self, clip_id=None):
         self._clip_edit_workers = [
@@ -2707,7 +2717,10 @@ class ArrangerTimeline(QWidget):
                 still_running.append(worker)
             else:
                 worker.deleteLater()
+        finished = len(still_running) < len(self._waveform_workers)
         self._waveform_workers = still_running
+        if finished:
+            self._drop_unused_clip_files()
 
     def _on_waveform_ready(self, clip_id, waveform, duration):
         worker = self.sender()
