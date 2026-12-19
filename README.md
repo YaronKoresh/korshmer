@@ -265,6 +265,8 @@ poe check
 
 `poe check` runs the full gate: compile, dead code, comment stripping, the pre-commit hooks, mypy, ruff lint and format, and the JS and Python tests. Comment stripping and formatting rewrite files, so commit first. On Windows, `scripts\check.bat` runs the same gate.
 
+`python -m korshmer.mashup_lab song1.mp3 song2.mp3` makes a mashup without the editor and prints its report. Add `--out folder` to choose where the mashup and its report are saved (the current folder otherwise), `--stems folder` to choose where the separated vocals and music are kept, and `--bar-beats 3` for songs that are not in four.
+
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 # License and Third-Party Licenses
