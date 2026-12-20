@@ -49,7 +49,7 @@ One behaviour per test. Name tests as plain sentences a musician or any develope
 - No `print` debugging, no `TODO`/`FIXME` markers, no placeholder functions, no secrets.
 - Keep changes small and in the style of the surrounding code.
 
-`poe check` runs the full gate (compile, dead code, comment stripping, pre-commit hooks and tests).
+`poe check` runs the full gate in this order: clean, compile, dead code, comment stripping, the pre-commit hooks, mypy, ruff lint, ruff format, the format check, the JS tests, the Python tests and clean again. Comment stripping and formatting rewrite files, so commit first. On Windows `scripts\check.bat` runs the same gate.
 
 ## Pull requests
 

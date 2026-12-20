@@ -43,7 +43,8 @@ class PerformanceMonitor:
                 self._process = psutil.Process()
             process = self._process
 
-            cpu_percent = process.cpu_percent()
+            cores = psutil.cpu_count() or 1
+            cpu_percent = process.cpu_percent() / cores
             memory_info = process.memory_info()
             memory_mb = memory_info.rss / 1024 / 1024
 

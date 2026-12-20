@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Make Music turns a recording or songs into mastered music in one click.
 - Make Music fits notes in the editor to the key, tempo and length of the audio.
 - Separated vocals and music are rated, and a part that is not clean has its pauses turned down.
+- korshmer --help and --version print and exit without opening the studio.
+- Each track row starts with a handle that selects the track.
 
 ### Changed
 
@@ -21,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups carry a voice over with an echo, swell softly into a chorus and end on a smooth fade.
 - A mashup leaves out a singer who would need more than 18% of speeding up, and follows a wandering beat.
 - The exported editor mix makes room for vocal clips, and Pitch Shift keeps the formants of a voice.
+- The mashup_lab help explains the --bar-beats option.
 
 ### Fixed
 
@@ -28,13 +31,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups build tension, change singer and music apart and use every song.
 - Mashups of two or three songs give every singer a second round.
 - Remixes of spoken words play a full song in the chosen style.
+- A click in a track name lets the keys edit the name.
 - A chosen generator mood now holds at any tempo.
 - Mashups read half-time and double-time songs as the same tempo and slow songs rather than rush them.
 - Mashups tell how much faster or slower each song plays.
 - Mashups play a song already at the tempo as recorded and no longer bend audio to small beat errors.
 - Mashups hand over between songs across two bars at a steady level, and a voice comes in after a rest.
 - Smart Mastering no longer stops on a clip shorter than one beat.
-- A click in a track name lets the keys edit the name.
+- A busy unused clip file is removed once it is free.
+- Unused clip files are removed even while their waveform is read.
+- mashup_lab refuses a --bar-beats value below 1.
+- mashup_lab names a missing song file instead of printing a traceback.
+- mashup_lab refuses an --out path that is a file.
+- mashup_lab refuses a --stems path that is a file.
+- The CPU spike warning measures the load against all processor cores.
+- scripts/check.bat runs from a folder on another drive.
+- scripts/autobot_preview.bat runs from a folder on another drive.
 
 ## [2.0.0] - 2026-12-14
 

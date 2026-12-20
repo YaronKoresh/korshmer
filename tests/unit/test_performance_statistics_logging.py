@@ -23,7 +23,9 @@ def _fake_psutil(monkeypatch, values):
             return 1
 
     monkeypatch.setitem(
-        sys.modules, "psutil", types.SimpleNamespace(Process=Proc)
+        sys.modules,
+        "psutil",
+        types.SimpleNamespace(Process=Proc, cpu_count=lambda: 1),
     )
 
 
