@@ -42,7 +42,15 @@ def main(argv=None):
     parser.add_argument("songs", nargs="+", help="two or more song files")
     parser.add_argument("--out", default=".", help="folder for the mashup")
     parser.add_argument("--stems", default=None, help="folder for the stems")
-    parser.add_argument("--bar-beats", type=int, default=mashup.BAR_BEATS)
+    parser.add_argument(
+        "--bar-beats",
+        type=int,
+        default=mashup.BAR_BEATS,
+        help=(
+            "beats in one bar of the songs, 4 for 4/4 and 3 for 3/4 "
+            "(default: %(default)s)"
+        ),
+    )
     args = parser.parse_args(argv)
     os.makedirs(args.out, exist_ok=True)
     takes = takes_of(args.songs, args.stems)

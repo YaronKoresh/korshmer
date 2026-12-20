@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups carry a voice over with an echo, swell softly into a chorus and end on a smooth fade.
 - A mashup leaves out a singer who would need more than 18% of speeding up, and follows a wandering beat.
 - The exported editor mix makes room for vocal clips, and Pitch Shift keeps the formants of a voice.
+- The mashup_lab help explains the --bar-beats option.
 
 ### Fixed
 
