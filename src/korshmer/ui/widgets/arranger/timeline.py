@@ -487,7 +487,6 @@ def _sing_in_split(result, path):
 
 
 def _remix_harmony(backing, vocal, audio, choice, seed=None):
-    """Make the backing from the vocal as sung, before its tune changes."""
     from korshmer.midi_generation import remix_harmony
     from korshmer.midi_generation.sung_lead import sung_notes
 
