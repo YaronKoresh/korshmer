@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups carry a voice over with an echo, swell softly into a chorus and end on a smooth fade.
 - A mashup leaves out a singer who would need more than 18% of speeding up, and follows a wandering beat.
 - The exported editor mix makes room for vocal clips, and Pitch Shift keeps the formants of a voice.
+- The mashup_lab help explains the --bar-beats option.
 
 ### Fixed
 
@@ -36,6 +37,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Smart Mastering no longer stops on a clip shorter than one beat.
 - A busy unused clip file is removed once it is free.
 - Unused clip files are removed even while their waveform is read.
+- mashup_lab refuses a --bar-beats value below 1.
+- mashup_lab names a missing song file instead of printing a traceback.
+- mashup_lab refuses an --out path that is a file.
+- mashup_lab refuses a --stems path that is a file.
 
 ## [2.0.0] - 2026-12-14
 
