@@ -175,9 +175,6 @@ def separate_clip_file(
     quality=CLIP_QUALITY,
     rated=None,
 ):
-    """Splits a clip into vocals and music. Each kept part is rated, and
-    a part that is not clean has its pauses turned down a little; pass a
-    dict as ``rated`` to receive the rating of each part."""
     from korshmer.audio_processing import stem_quality
     from korshmer.audio_processing.clip_polish import fixed_clip_path
     from korshmer.audio_processing.separation_engine import (

@@ -180,7 +180,6 @@ def _triad(root, intervals, degree):
 
 
 def _usable_degrees(root, intervals):
-    """Major and minor triads of the scale; diminished ones sound unsettled."""
     return [
         degree
         for degree in range(len(intervals))
@@ -198,8 +197,6 @@ def _fit(weights, triad):
 
 
 def _pick_chord(weights, group, root, intervals, degrees, before, rng):
-    """A chord that holds most of what is sung in every bar it covers;
-    None when no chord fits all of them."""
     previous = before[-1] if before else None
     choices = []
     for degree in degrees:
@@ -225,8 +222,6 @@ def _pick_chord(weights, group, root, intervals, degrees, before, rng):
 
 
 def fresh_progression(existing, bpm, root, intervals, offset, rng):
-    """New chords for the sung melody: each one holds most of what is sung
-    over it, picked at random among those that fit, moving by theory."""
     shifted = song_match.shift_song(existing, offset)
     bars = song_match.bar_count(shifted, bpm)
     if not bars:
@@ -252,7 +247,6 @@ def fresh_progression(existing, bpm, root, intervals, offset, rng):
 
 
 def plan_harmony(existing, choice, bpm, tracks, grid_offset=None, seed=None):
-    """Compose the backing first, from the vocal as it was sung."""
     if existing is None or not song_match.has_vocal_lead(existing):
         return None
     root, scale = detected_key(existing)
