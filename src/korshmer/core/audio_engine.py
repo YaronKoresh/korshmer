@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     import sounddevice
 
 sd = sounddevice_module()
+LOADED_FROM_MEMORY = "a song held in memory"
 
 
 class PlaybackState(IntEnum):
@@ -369,7 +370,9 @@ class AudioEngine(QObject):
         self.current_path = path
         if isinstance(previous, StreamedAudio) and previous is not d:
             previous.close()
-        self._logger.info(f"Loaded audio: {path} ({fs} Hz, {len(d)} samples)")
+        source = path or LOADED_FROM_MEMORY
+        seconds = len(d) / fs
+        self._logger.info(f"Loaded audio: {source} ({fs} Hz, {seconds:.1f} s)")
         return True
 
     def read_segment(self, start_frame: int, stop_frame: int):
