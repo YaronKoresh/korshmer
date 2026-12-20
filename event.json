@@ -1,0 +1,1 @@
+{"action":"closed","number":101,"pull_request":{"number":101,"title":"Print help and version without opening the studio","user":{"login":"YaronKoresh"},"head":{"ref":"feat/print-help-and-version","sha":"afcb9ec3d36b0399f701606739e613e75fa292ac"},"merged":true,"body":"korshmer --help and korshmer --version print their text and exit before any window opens.","closes":"-"}}
