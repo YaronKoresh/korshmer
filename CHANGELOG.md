@@ -43,6 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - mashup_lab refuses an --out path that is a file.
 - mashup_lab refuses a --stems path that is a file.
 - The CPU spike warning measures the load against all processor cores.
+- Make Music finishes when clips are stretched to the new tempo.
 
 ## [2.0.0] - 2026-12-14
 

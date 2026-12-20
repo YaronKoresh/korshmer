@@ -1,4 +1,5 @@
 import sys
+import threading
 import time
 
 import numpy as np
@@ -454,4 +455,34 @@ def test_notes_follow_the_key_and_tempo_of_a_mashup(
         11,
         0,
     ]
+    assert ready == [True]
+
+
+def test_make_music_finishes_after_the_clips_follow_the_new_tempo(
+    qapp, tmp_path, monkeypatch
+):
+    timeline = _timeline(qapp)
+    timeline.add_audio_clip(_wav(tmp_path / "me.wav"), 3 * BAR + 0.4)
+    _staged(timeline, monkeypatch)
+    tempo_done = threading.Event()
+
+    def follow(path, _recorded, _bpm):
+        tempo_done.wait(5)
+        return path, 2.0
+
+    monkeypatch.setattr(clip_polish, "follow_tempo_file", follow)
+
+    def tempo(clip_id, choose=None):
+        clip = timeline.model.clip_by_id(clip_id)
+        clip.tempo_base = (clip.path, 110.0)
+        worker = _work(timeline, clip_id, "tempo")
+        worker.edit_ready.connect(lambda *_: timeline.stretch_clips_to_tempo())
+        worker.finished.connect(tempo_done.set)
+        return worker
+
+    monkeypatch.setattr(timeline, "find_best_tempo", tempo)
+    _said, ready = _listen(timeline)
+
+    assert timeline.make_music() is True
+    _finish(timeline)
     assert ready == [True]
