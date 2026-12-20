@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Mashups build from verse to chorus on one song's music.
+- Mashups keep the music of one song under all the other singers.
 - Mashups build tension, change singer and music apart and use every song.
 - Mashups of two or three songs give every singer a second round.
 - Remixes of spoken words play a full song in the chosen style.
@@ -34,7 +35,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups play a song already at the tempo as recorded and no longer bend audio to small beat errors.
 - Mashups hand over between songs across two bars at a steady level, and a voice comes in after a rest.
 - Smart Mastering no longer stops on a clip shorter than one beat.
-- Mashups keep the music of one song under all the other singers.
 
 ## [2.0.0] - 2026-12-14
 

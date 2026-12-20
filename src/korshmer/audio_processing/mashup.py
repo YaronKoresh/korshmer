@@ -1173,9 +1173,6 @@ def _music_turn(tracks, singer, wanted, players, uses, last):
 
 
 def backbone_of(tracks, singers, players, longest, with_verse):
-    """The song whose music carries the whole mashup: the one that can
-    play under the most singers of the other songs, and among equals
-    the one whose music fits them best."""
     best = None
     for player in players:
         fits = []
@@ -1197,11 +1194,6 @@ def backbone_of(tracks, singers, players, longest, with_verse):
 
 
 def arrange(tracks):
-    """The parts of the mashup in order. The music of one song carries
-    the whole mashup, and the singers of the other songs take turns
-    over it from the calmest song to the one that pushes hardest, so
-    the mashup builds. A singer stops, the music plays on alone, and
-    then the next singer comes in."""
     singers = [
         i
         for i, t in enumerate(tracks)
