@@ -16,3 +16,13 @@ def test_a_bar_of_less_than_one_beat_is_refused(capsys):
         mashup_lab.main(["a.mp3", "b.mp3", "--bar-beats", "0"])
     assert stop.value.code == 2
     assert "--bar-beats must be 1 or more" in capsys.readouterr().err
+
+
+def test_a_missing_song_file_is_named_in_a_short_error(tmp_path, capsys):
+    song = tmp_path / "song.mp3"
+    song.write_bytes(b"")
+    missing = tmp_path / "missing.mp3"
+    with pytest.raises(SystemExit) as stop:
+        mashup_lab.main([str(song), str(missing), "--out", str(tmp_path)])
+    assert stop.value.code == 2
+    assert f"song file not found: {missing}" in capsys.readouterr().err
