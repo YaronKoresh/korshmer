@@ -30,9 +30,6 @@ def voice_band(audio, sample_rate):
 
 
 def make_room(music, voice, sample_rate, voice_db, broad_db, loud=None):
-    """Turns music down while a voice sounds: mostly where voices live,
-    and a little everywhere, so the voice stays clear without the music
-    losing its tone."""
     from scipy.ndimage import uniform_filter1d
 
     size = max(1, int(SMOOTH_S * sample_rate))
