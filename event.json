@@ -1,0 +1,1 @@
+{"action":"opened","number":104,"pull_request":{"number":104,"title":"Remove unused methods from the main window","user":{"login":"YaronKoresh"},"head":{"ref":"refactor/drop-unused-window-methods","sha":"252164539d165e4bd72821e14ac63e0abc736331"},"merged":false,"body":"The main window no longer has two methods that no code calls.","closes":"-"}}
