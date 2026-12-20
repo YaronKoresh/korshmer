@@ -26,3 +26,14 @@ def test_a_missing_song_file_is_named_in_a_short_error(tmp_path, capsys):
         mashup_lab.main([str(song), str(missing), "--out", str(tmp_path)])
     assert stop.value.code == 2
     assert f"song file not found: {missing}" in capsys.readouterr().err
+
+
+def test_an_out_path_that_is_a_file_is_refused(tmp_path, capsys):
+    song = tmp_path / "song.mp3"
+    song.write_bytes(b"")
+    taken = tmp_path / "taken.txt"
+    taken.write_text("x")
+    with pytest.raises(SystemExit) as stop:
+        mashup_lab.main([str(song), str(song), "--out", str(taken)])
+    assert stop.value.code == 2
+    assert f"--out is a file, not a folder: {taken}" in capsys.readouterr().err
