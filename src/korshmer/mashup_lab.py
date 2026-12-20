@@ -59,6 +59,12 @@ def main(argv=None):
             parser.error(f"song file not found: {song}")
     if os.path.exists(args.out) and not os.path.isdir(args.out):
         parser.error(f"--out is a file, not a folder: {args.out}")
+    if (
+        args.stems
+        and os.path.exists(args.stems)
+        and not os.path.isdir(args.stems)
+    ):
+        parser.error(f"--stems is a file, not a folder: {args.stems}")
     os.makedirs(args.out, exist_ok=True)
     takes = takes_of(args.songs, args.stems)
     result = mashup.build_mashup(

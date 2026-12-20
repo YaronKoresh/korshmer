@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - mashup_lab refuses a --bar-beats value below 1.
 - mashup_lab names a missing song file instead of printing a traceback.
 - mashup_lab refuses an --out path that is a file.
+- mashup_lab refuses a --stems path that is a file.
 
 ## [2.0.0] - 2026-12-14
 
