@@ -52,6 +52,8 @@ def main(argv=None):
         ),
     )
     args = parser.parse_args(argv)
+    if args.bar_beats < 1:
+        parser.error("--bar-beats must be 1 or more")
     os.makedirs(args.out, exist_ok=True)
     takes = takes_of(args.songs, args.stems)
     result = mashup.build_mashup(
