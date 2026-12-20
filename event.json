@@ -1,0 +1,1 @@
+{"action":"opened","number":109,"pull_request":{"number":109,"title":"Run the preview script from another drive","user":{"login":"YaronKoresh"},"head":{"ref":"fix/run-preview-across-drives","sha":"f0d2f3c877fdf356dee6f8a84fabf60ca905f866"},"merged":false,"body":"The preview script moves to the project folder even when it starts on another drive.","closes":"-"}}
