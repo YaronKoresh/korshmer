@@ -75,7 +75,7 @@ pip install -e .
 korshmer
 ```
 
-`python -m korshmer` also starts it. The SoundFont in `fluidsynth/` is used on every system.
+`python -m korshmer` also starts it. `korshmer --version` and `korshmer --help` print the version or the options and exit without opening the studio. The SoundFont in `fluidsynth/` is used on every system.
 
 Optional extras, installed with `pip install -e ".[name]"`:
 
