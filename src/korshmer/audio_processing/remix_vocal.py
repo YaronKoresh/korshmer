@@ -36,7 +36,6 @@ def _as_clip(part, sample_rate, rate, like):
 
 
 def lead_and_backing(data, sample_rate, should_stop=None):
-    """Take the backing voices out of a vocal, so only the lead is retuned."""
     from korshmer.audio_processing import mdx_vocals
 
     data = np.asarray(data, dtype=np.float32)
@@ -65,8 +64,6 @@ def lead_and_backing(data, sample_rate, should_stop=None):
 
 
 def tune_lead_file(path, seed=0, should_stop=None, harmony=None):
-    """Tune the lead voice gently into the key of the new chords, keeping
-    the melody as sung and the backing voices as they are."""
     from korshmer.audio_processing import clip_polish
 
     if _check_stop(should_stop):

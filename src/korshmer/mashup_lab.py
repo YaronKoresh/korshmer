@@ -42,8 +42,29 @@ def main(argv=None):
     parser.add_argument("songs", nargs="+", help="two or more song files")
     parser.add_argument("--out", default=".", help="folder for the mashup")
     parser.add_argument("--stems", default=None, help="folder for the stems")
-    parser.add_argument("--bar-beats", type=int, default=mashup.BAR_BEATS)
+    parser.add_argument(
+        "--bar-beats",
+        type=int,
+        default=mashup.BAR_BEATS,
+        help=(
+            "beats in one bar of the songs, 4 for 4/4 and 3 for 3/4 "
+            "(default: %(default)s)"
+        ),
+    )
     args = parser.parse_args(argv)
+    if args.bar_beats < 1:
+        parser.error("--bar-beats must be 1 or more")
+    for song in args.songs:
+        if not os.path.isfile(song):
+            parser.error(f"song file not found: {song}")
+    if os.path.exists(args.out) and not os.path.isdir(args.out):
+        parser.error(f"--out is a file, not a folder: {args.out}")
+    if (
+        args.stems
+        and os.path.exists(args.stems)
+        and not os.path.isdir(args.stems)
+    ):
+        parser.error(f"--stems is a file, not a folder: {args.stems}")
     os.makedirs(args.out, exist_ok=True)
     takes = takes_of(args.songs, args.stems)
     result = mashup.build_mashup(
