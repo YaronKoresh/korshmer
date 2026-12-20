@@ -1,0 +1,1 @@
+{"action":"closed","number":110,"pull_request":{"number":110,"title":"Remove the docstrings that poe check strips","user":{"login":"YaronKoresh"},"head":{"ref":"style/strip-leftover-docstrings","sha":"95331c3d718f0f43771e9acddacb958efafef786"},"merged":true,"body":"The code holds no docstrings, so the comment stripping step of poe check leaves every file as it is.","closes":"-"}}
