@@ -1,0 +1,1 @@
+{"action":"snapshot","number":103,"pull_request":{"number":103,"title":"Run check.bat from another drive","user":{"login":"YaronKoresh"},"head":{"ref":"fix/run-check-from-any","sha":"2ad698dc39661a36b18427cfc6ac36e486d83e43"},"merged":true,"state":"closed","body":"scripts check.bat now moves to the project folder even when it is started from another drive.","closes":"-"}}
