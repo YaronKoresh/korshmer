@@ -1,0 +1,1 @@
+{"body":"After a click in the name field of a track the keys still go to the track list, so Delete removes the track and letters run its shortcuts. The name can only be edited after a right-click and Select All.","id":7124334223,"kind":"issue","pr":98,"state":"closed","title":"Typing in a track name deletes or mutes the track","user":{"login":"YaronKoresh"},"action":"closed"}
