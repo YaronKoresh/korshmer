@@ -102,7 +102,6 @@ def test_a_vocal_clip_alone_is_exported_as_it_is(tmp_path):
 
 
 def _vowel(pitch, seconds=1.0):
-    """A buzzing voice with one strong formant near 1000 Hz."""
     t = np.arange(int(RATE * seconds)) / RATE
     out = np.zeros_like(t)
     for number in range(1, 40):

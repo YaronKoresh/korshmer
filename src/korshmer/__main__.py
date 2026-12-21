@@ -599,11 +599,6 @@ class MainWindow(
             self, lambda: roll.select_tracks_notes(track_ids)
         )
 
-    def record_undo_action(self, description, data):
-        self.undo_redo.push(
-            {"description": description, "data": data, "timestamp": time.time()}
-        )
-
     def _stop_background_threads(self, timeout_ms=3000):
         for name in BACKGROUND_THREAD_NAMES:
             self._stop_thread(name, getattr(self, name, None), timeout_ms)
@@ -1206,10 +1201,6 @@ class MainWindow(
         self.preview_thread.preview_ready.connect(on_mix_ready)
         self.preview_thread.preview_failed.connect(on_mix_fail)
         self.preview_thread.start()
-
-    def on_volume_changed(self, volume):
-        if hasattr(self, "visualizer"):
-            self.visualizer.set_volume_level(volume)
 
     def batch_done(self, generated_files):
         try:
