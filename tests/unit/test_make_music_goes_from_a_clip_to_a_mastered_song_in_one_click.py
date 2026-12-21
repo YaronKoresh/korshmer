@@ -51,8 +51,6 @@ def _work(timeline, clip_id, label):
 
 
 def _staged(timeline, monkeypatch, backing=True, vocal=True):
-    """Stand-ins for the slow steps: each one records its turn and runs a
-    real background clip job that changes nothing."""
     calls = []
 
     def remix(clip_id, choice=None):

@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Make Music fits notes in the editor to the key, tempo and length of the audio.
 - Separated vocals and music are rated, and a part that is not clean has its pauses turned down.
 - korshmer --help and --version print and exit without opening the studio.
+- Each track row starts with a handle that selects the track.
 
 ### Changed
 
@@ -43,6 +44,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - mashup_lab refuses an --out path that is a file.
 - mashup_lab refuses a --stems path that is a file.
 - The CPU spike warning measures the load against all processor cores.
+- scripts/check.bat runs from a folder on another drive.
+- scripts/autobot_preview.bat runs from a folder on another drive.
 - Make Music finishes when clips are stretched to the new tempo.
 
 ## [2.0.0] - 2026-12-14
