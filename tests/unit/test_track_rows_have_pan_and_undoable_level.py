@@ -301,7 +301,7 @@ def test_a_change_made_elsewhere_updates_the_row_without_replacing_it(studio):
     assert panel.refresh()
     assert panel.findChildren(TrackRow) == [row]
     assert row.name_edit.text() == "Organ"
-    assert row.instrument_combo.currentIndex() == 16
+    assert row.instrument_combo.currentData() == 16
     assert row.btn_solo.isChecked()
     assert row_of_clip.btn_mute.isChecked()
     assert row_of_clip.gain_slider.value() == 50

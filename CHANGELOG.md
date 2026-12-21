@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Separated vocals and music are rated, and a part that is not clean has its pauses turned down.
 - korshmer --help and --version print and exit without opening the studio.
 - Each track row starts with a handle that selects the track.
+- The instrument list of a track is grouped by first letter.
 
 ### Changed
 
