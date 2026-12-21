@@ -288,15 +288,26 @@ class AudioClipItem(QGraphicsRectItem):
         painter.restore()
 
     def _paint_label(self, painter, rect):
-        if rect.width() < 24:
+        transform = painter.worldTransform()
+        scale_x = abs(transform.m11()) or 1.0
+        scale_y = abs(transform.m22()) or 1.0
+        width = rect.width() * scale_x
+        if width < 24:
             return
+        font = caption_font()
         painter.setPen(QColor(255, 255, 255, 230))
-        painter.setFont(caption_font())
+        painter.setFont(font)
         label = self.clip.name
         if self.clip.muted:
             label = f"{label} (muted)"
-        text_rect = QRectF(6, 2, max(0.0, rect.width() - 12), 14)
+        label = QFontMetrics(font).elidedText(
+            label, Qt.ElideRight, int(width - 12)
+        )
+        painter.save()
+        painter.scale(1.0 / scale_x, 1.0 / scale_y)
+        text_rect = QRectF(6, 2, width - 12, 14)
         painter.drawText(text_rect, Qt.AlignLeft | Qt.AlignVCenter, label)
+        painter.restore()
 
 
 class ClipLaneBackgroundItem(QGraphicsRectItem):
