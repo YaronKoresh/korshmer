@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups of two or three songs give every singer a second round.
 - Make Music mashes up every song when fewer than two are selected.
 - Remixes of spoken words play a full song in the chosen style.
+- A click in a track name lets the keys edit the name.
 - A chosen generator mood now holds at any tempo.
 - The Fit zoom button fits its label in any font.
 - Mashups read half-time and double-time songs as the same tempo and slow songs rather than rush them.
