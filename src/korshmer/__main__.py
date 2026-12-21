@@ -85,7 +85,6 @@ from korshmer.workers.live_playback import LivePlaybackThread
 from korshmer.workers.midi_preview import MidiPreviewThread
 
 setup_event_loop()
-initialize_logging()
 
 
 UNSAVED_SONG_FILE = "Unsaved song.kproj"
@@ -1512,6 +1511,7 @@ def read_command_line(argv=None):
 
 def main(argv=None):
     read_command_line(argv)
+    initialize_logging()
     install_crash_handler()
     register_exit_cleanup()
     load_plugins()
