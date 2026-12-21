@@ -801,7 +801,15 @@ class ArrangerTimeline(QWidget):
         self.btn_zoom_fit = MaterialButton("Fit", "default")
         self.btn_zoom_fit.setToolTip(ZOOM_FIT_HELP)
         self.btn_zoom_fit.setAccessibleName(ZOOM_FIT_HELP)
-        self.btn_zoom_fit.setFixedWidth(40)
+        self.btn_zoom_fit.setFixedWidth(
+            max(
+                40,
+                self.btn_zoom_fit.fontMetrics().horizontalAdvance(
+                    self.btn_zoom_fit.text()
+                )
+                + 12,
+            )
+        )
         self.btn_zoom_fit.clicked.connect(self.piano_roll.zoom_to_fit)
 
         self.combo_time_signature = QComboBox()

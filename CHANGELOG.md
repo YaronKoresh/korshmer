@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups of two or three songs give every singer a second round.
 - Remixes of spoken words play a full song in the chosen style.
 - A chosen generator mood now holds at any tempo.
+- The Fit zoom button fits its label in any font.
 - Mashups read half-time and double-time songs as the same tempo and slow songs rather than rush them.
 - Mashups tell how much faster or slower each song plays.
 - Mashups play a song already at the tempo as recorded and no longer bend audio to small beat errors.
