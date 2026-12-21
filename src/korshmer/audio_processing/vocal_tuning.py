@@ -246,7 +246,6 @@ def _world_frames(frames_s, values, times):
 
 
 def _world_span(channel, sample_rate, times, hz, semitones):
-    """Re-sing one stretch of voice at its new pitch with the WORLD vocoder."""
     signal = np.ascontiguousarray(channel, dtype=np.float64)
     hz = pyworld.stonemask(signal, hz, times, sample_rate)
     envelope = pyworld.cheaptrick(signal, hz, times, sample_rate, f0_floor=FMIN)
@@ -268,7 +267,6 @@ def _world_span(channel, sample_rate, times, hz, semitones):
 
 
 def _matched_level(sung, signal, sample_rate):
-    """Keep the loudness of the voice as it was sung, moment by moment."""
     size = max(int(LEVEL_WINDOW_S * sample_rate), 1)
     before = np.sqrt(np.maximum(uniform_filter1d(signal**2, size), 0.0))
     after = np.sqrt(np.maximum(uniform_filter1d(sung**2, size), 0.0))
@@ -306,8 +304,6 @@ def _world_shift(data, sample_rate, frames_s, f0, shift, spans):
 
 
 def _crossfaded(data, shifted, fade, sample_rate):
-    """Blend into the new voice keeping the loudness even, however much the
-    two voices are in step with each other where they overlap."""
     rise = np.sin(0.5 * np.pi * np.clip(fade, 0.0, 1.0))
     fall = np.cos(0.5 * np.pi * np.clip(fade, 0.0, 1.0))
     size = max(int(BLEND_WINDOW_S * sample_rate), 1)

@@ -61,8 +61,6 @@ def run_demucs(
 
 
 def shifted_keeping_formants(y, sr, shift):
-    """Moves the pitch and keeps the formants, so a voice or an acoustic
-    instrument keeps its own character instead of sounding small or big."""
     from pedalboard import time_stretch
 
     audio = np.ascontiguousarray(np.atleast_2d(y), dtype=np.float32)

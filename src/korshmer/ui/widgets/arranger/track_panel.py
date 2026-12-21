@@ -78,6 +78,11 @@ ADD_TO_SELECTION = (
 SELECTION_HELP = (
     "Delete removes them · M mutes · S solos · right-click for more"
 )
+TRACK_HANDLE = "\u22ee"
+TRACK_HANDLE_WIDTH = 12
+TRACK_HANDLE_HELP = (
+    "Click to select the track · Ctrl-click or Shift-click to add tracks"
+)
 
 
 def row_style(kind, active, selected):
@@ -338,6 +343,13 @@ class TrackRow(SelectableRow):
         layout.setContentsMargins(4, 2, 4, 2)
         layout.setSpacing(4)
 
+        self.handle = QLabel(TRACK_HANDLE)
+        self.handle.setFixedWidth(TRACK_HANDLE_WIDTH)
+        self.handle.setAlignment(Qt.AlignCenter)
+        self.handle.setToolTip(TRACK_HANDLE_HELP)
+        self.handle.setAccessibleName(f"Select {track.name}")
+        self.handle.installEventFilter(self)
+
         self.swatch = QPushButton()
         self.swatch.setFixedSize(16, 16)
         self.swatch.setToolTip("Click to cycle the track color")
@@ -409,6 +421,7 @@ class TrackRow(SelectableRow):
         panel.watch_mix_control(self.level_box)
         panel.watch_mix_control(self.pan_slider)
 
+        layout.addWidget(self.handle)
         layout.addWidget(self.swatch)
         layout.addWidget(self.name_edit, 1)
         layout.addWidget(self.instrument_combo)
