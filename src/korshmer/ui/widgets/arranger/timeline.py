@@ -2304,7 +2304,9 @@ class ArrangerTimeline(QWidget):
             worker.edit_failed.connect(self._on_clip_edit_failed)
             worker.edit_progress.connect(self._on_clip_edit_progress)
             worker.finished.connect(self._refresh_clip_edit_bar)
+            worker.finished.connect(self._music_tick)
             self._clip_edit_workers.append(worker)
+            self._music_jobs += 1
             self._show_clip_edit_progress(
                 CLIP_FOLLOW_LABEL, clip.name, "Starting", 0
             )

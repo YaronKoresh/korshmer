@@ -46,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The CPU spike warning measures the load against all processor cores.
 - scripts/check.bat runs from a folder on another drive.
 - scripts/autobot_preview.bat runs from a folder on another drive.
+- Make Music finishes when clips are stretched to the new tempo.
 
 ## [2.0.0] - 2026-12-14
 
