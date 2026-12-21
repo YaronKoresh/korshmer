@@ -153,6 +153,42 @@ def test_several_songs_become_a_mashup_without_selecting_them(
     assert [c.start for c in made] == [pytest.approx(0.5)]
 
 
+def test_one_selected_song_among_several_does_not_narrow_the_mashup(
+    qapp, tmp_path, monkeypatch
+):
+    timeline = _timeline(qapp)
+    clips = [
+        timeline.add_audio_clip(_wav(tmp_path / f"s{n}.wav"), 3.0 * n)
+        for n in range(3)
+    ]
+    timeline.piano_roll.scene.clearSelection()
+    timeline.piano_roll._clip_items[clips[2].id].setSelected(True)
+    calls = _staged(timeline, monkeypatch)
+
+    timeline.make_music()
+    _finish(timeline)
+
+    assert [call[0] for call in calls] == ["mashup", "tempo"]
+    assert set(calls[0][1]) == {clip.id for clip in clips}
+
+
+def test_a_right_clicked_song_among_several_is_remixed_alone(
+    qapp, tmp_path, monkeypatch
+):
+    timeline = _timeline(qapp)
+    clips = [
+        timeline.add_audio_clip(_wav(tmp_path / f"s{n}.wav"), 3.0 * n)
+        for n in range(3)
+    ]
+    timeline.piano_roll.scene.clearSelection()
+    calls = _staged(timeline, monkeypatch)
+
+    timeline.make_music(clips[1].id)
+    _finish(timeline)
+
+    assert calls[0][:2] == ("remix", clips[1].id)
+
+
 def test_only_the_selected_songs_are_mashed_up(qapp, tmp_path, monkeypatch):
     timeline = _timeline(qapp)
     clips = [

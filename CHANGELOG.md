@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups build from verse to chorus on one song's music.
 - Mashups build tension, change singer and music apart and use every song.
 - Mashups of two or three songs give every singer a second round.
+- Make Music mashes up every song when fewer than two are selected.
 - Remixes of spoken words play a full song in the chosen style.
 - A chosen generator mood now holds at any tempo.
 - The Fit zoom button fits its label in any font.

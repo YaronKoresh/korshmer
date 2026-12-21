@@ -1387,7 +1387,7 @@ class ArrangerTimeline(QWidget):
             self.track_panel.selected_clip_ids(),
             self.piano_roll._selected_clip_ids(),
         ):
-            if chosen:
+            if len(chosen) > 1:
                 return list(chosen)
         heard = sorted(
             (clip for clip in self.model.clips if not clip.muted),
