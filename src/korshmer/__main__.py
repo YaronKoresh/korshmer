@@ -601,6 +601,9 @@ class MainWindow(
     def _stop_background_threads(self, timeout_ms=3000):
         for name in BACKGROUND_THREAD_NAMES:
             self._stop_thread(name, getattr(self, name, None), timeout_ms)
+        visualizer = getattr(self, "visualizer", None)
+        if visualizer is not None:
+            visualizer.stop_analysis(timeout_ms)
         arranger = getattr(self, "arranger", None)
         if arranger is None:
             return

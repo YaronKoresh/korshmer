@@ -52,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - scripts/check.bat runs from a folder on another drive.
 - scripts/autobot_preview.bat runs from a folder on another drive.
 - Make Music finishes when clips are stretched to the new tempo.
+- Closing the window waits for audio analysis instead of crashing.
 
 ## [2.0.0] - 2026-12-14
 
