@@ -1787,6 +1787,17 @@ def song_of(path):
     return Song(float(detect_session_tempo(path)), root, scale)
 
 
+def _usable_stems(parts):
+    return (
+        isinstance(parts, dict)
+        and bool(parts)
+        and all(
+            isinstance(found, str) and os.path.exists(found)
+            for found in parts.values()
+        )
+    )
+
+
 def cached_stems(path, separate, folder=None):
     from korshmer.audio_processing import clip_polish
 
@@ -1799,7 +1810,7 @@ def cached_stems(path, separate, folder=None):
     try:
         with open(marker, encoding="utf-8") as handle:
             parts = json.load(handle)
-        if all(os.path.exists(found) for found in parts.values()):
+        if _usable_stems(parts):
             return parts
     except (OSError, ValueError):
         pass

@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - korshmer --version prints no log lines before the version.
 - A damaged audio settings file is kept, not overwritten.
 - Mashups build from verse to chorus on one song's music.
+- A mashup splits a song again when its saved split is damaged.
 - Mashups keep the music of one song under all the other singers.
 - Mashups build tension, change singer and music apart and use every song.
 - Mashups of two or three songs give every singer a second round.
