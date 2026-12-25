@@ -47,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A busy unused clip file is removed once it is free.
 - Unused clip files are removed even while their waveform is read.
 - mashup_lab refuses a --bar-beats value below 1.
+- The Loaded audio log line names its source and length in seconds.
 - mashup_lab names a missing song file instead of printing a traceback.
 - mashup_lab refuses an --out path that is a file.
 - mashup_lab refuses a --stems path that is a file.
