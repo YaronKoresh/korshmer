@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups of two or three songs give every singer a second round.
 - A damaged file list or window layout is kept, not overwritten.
 - Make Music mashes up every song when fewer than two are selected.
+- Extract Rhythm makes one hit per chord instead of stacked copies.
 - Remixes of spoken words play a full song in the chosen style.
 - A click in a track name lets the keys edit the name.
 - Clip names start at the left, and long names end with dots.
