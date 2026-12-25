@@ -1138,6 +1138,27 @@ def _music_turn(tracks, singer, wanted, players, uses, last):
     return best
 
 
+def backbone_of(tracks, singers, players, longest, with_verse):
+    best = None
+    for player in players:
+        fits = []
+        for singer in singers:
+            if singer == player:
+                continue
+            wanted = sung_parts(tracks[singer], 0, longest, with_verse)
+            found = music_for(tracks[singer], tracks[player], wanted)
+            if found is None and len(wanted) > 1:
+                found = music_for(tracks[singer], tracks[player], wanted[-1:])
+            if found is not None:
+                fits.append(found[2])
+        if not fits:
+            continue
+        score = (len(fits), float(np.mean(fits)), -player)
+        if best is None or score > best[0]:
+            best = (score, player)
+    return None if best is None else best[1]
+
+
 def arrange(tracks):
     singers = [
         i
@@ -1149,6 +1170,12 @@ def arrange(tracks):
     ]
     if not singers or not players:
         return []
+    longest, with_verse = turn_shape(max(1, len(singers) - 1))
+    backbone = backbone_of(tracks, singers, players, longest, with_verse)
+    if backbone is None:
+        return []
+    players = [backbone]
+    singers = [i for i in singers if i != backbone]
     singers.sort(key=lambda i: tracks[i].drive)
     longest, with_verse = turn_shape(len(singers))
     uses = dict.fromkeys(players, 0)
@@ -1726,6 +1753,7 @@ def report_of(
             }
             for p in parts
         ],
+        "backbone": tracks[parts[0].music].name if parts else None,
         "songs_used": [tracks[i].name for i in used],
         "left_out": list(left_out),
         "not_heard": [t.name for i, t in enumerate(tracks) if i not in used],
