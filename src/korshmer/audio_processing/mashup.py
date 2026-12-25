@@ -1570,7 +1570,12 @@ def scratch_cue(record, length, level, turn=0):
         return np.zeros((max(0, length), 2), dtype=np.float32)
     fill = SCRATCH_FILLS[turn % len(SCRATCH_FILLS)]
     heard = clip_versions.scratch_piece(
-        record, start, length, SAMPLE_RATE, fill
+        record,
+        start,
+        length,
+        SAMPLE_RATE,
+        fill,
+        strokes=clip_versions.strokes_in(length, length / SCRATCH_BEATS),
     )
     edge = min(length // 2, int(BUILD_EDGE_S * SAMPLE_RATE))
     heard[:edge] *= np.linspace(0.0, 1.0, edge, dtype=np.float32)[:, None]
@@ -1846,7 +1851,7 @@ def build_mashup(takes, bar_beats=BAR_BEATS, folder=None, step=None):
         chosen,
         target_bpm,
         bar_beats,
-        lambda done: step(len(takes) + done, len(takes) + pieces),
+        lambda done: step(pieces + done, 2 * pieces),
     )
     out, music, vocal = render(parts, stems)
     report = report_of(

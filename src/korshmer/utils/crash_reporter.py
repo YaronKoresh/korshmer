@@ -91,9 +91,13 @@ def write_crash_report(
         path = target_dir / name
         tmp_path = target_dir / (name + ".tmp")
         text = _format_report(exc_type, exc_value, exc_tb, thread_name, now)
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp_path, path)
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp_path, path)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
         _prune_reports(target_dir, MAX_CRASH_REPORTS)
     except Exception as e:
         try:

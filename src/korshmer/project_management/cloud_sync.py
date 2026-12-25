@@ -98,8 +98,12 @@ class CloudSyncManager:
                 indent=2,
             )
             tmp = self._state_path.with_suffix(".tmp")
-            tmp.write_text(payload, encoding="utf-8")
-            os.replace(tmp, self._state_path)
+            try:
+                tmp.write_text(payload, encoding="utf-8")
+                os.replace(tmp, self._state_path)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
         except OSError as e:
             logging.error(f"Failed to save cloud sync state: {e}")
 

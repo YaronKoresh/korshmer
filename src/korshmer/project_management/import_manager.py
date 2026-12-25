@@ -252,6 +252,7 @@ class ImportManager:
                 )
                 return output_path
             else:
+                output_path.unlink(missing_ok=True)
                 logger.error(
                     "Extract audio failed: %s (ffmpeg exit code %s)",
                     output_path,

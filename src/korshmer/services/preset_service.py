@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from korshmer.constants import PRESETS_FILE
+from korshmer.utils.damaged_file import keep_damaged_file
 
 DEFAULT_SEPARATION = "Best"
 DEFAULT_SKIP_NON_MUSIC = False
@@ -46,7 +47,7 @@ class PresetService:
                 with open(PRESETS_FILE, encoding="utf-8") as f:
                     loaded = json.load(f)
                 if not isinstance(loaded, dict):
-                    return defaults
+                    raise ValueError("presets must be an object")
                 for name, data in loaded.items():
                     if not isinstance(data, dict):
                         logging.debug(f"Ignoring invalid preset data: {name!r}")
@@ -56,7 +57,8 @@ class PresetService:
                         continue
                     defaults[name] = data
             except (OSError, ValueError, AttributeError) as e:
-                logging.debug(f"Could not load presets file: {e}")
+                logging.warning(f"Could not load presets file: {e}")
+                keep_damaged_file(Path(PRESETS_FILE))
         return defaults
 
     @staticmethod

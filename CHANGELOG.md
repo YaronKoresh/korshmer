@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Separated vocals and music are rated, and a part that is not clean has its pauses turned down.
 - korshmer --help and --version print and exit without opening the studio.
 - Each track row starts with a handle that selects the track.
+- Editor playback has a room, glue compression and warmth, like an export.
 - The instrument list of a track is grouped by first letter.
 
 ### Changed
@@ -55,6 +56,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - scripts/autobot_preview.bat runs from a folder on another drive.
 - Make Music finishes when clips are stretched to the new tempo.
 - Closing the window waits for audio analysis instead of crashing.
+- mashup_lab shows percent progress, left-out songs and short file errors.
+- scripts/export_requirements.py runs on Python 3.10.
+- Saving con.backup.mid on Windows makes file_con.backup.mid.
+- Error output comes back after overlapping silences end.
+- A failed audio extraction from video leaves no partial file.
+- Leaving a collaboration session stops listening for its messages.
+- Humanize keeps chords together and accents on the beat.
+- Scratches make several quick strokes in each beat, like a DJ.
+- Every stderr silence shares one implementation, so output always returns.
+- Joining a collaboration session again closes the previous connection.
+- A crash report that fails to save leaves no temporary file behind.
+- A controller mapping save that fails leaves no temporary file behind.
+- A stem session save that fails leaves no temporary file behind.
+- A failed asset copy or cloud sync save leaves no partial file.
+- Different assets of the same size no longer count as duplicates.
+- Search in the asset library works when an entry is damaged.
+- A damaged library, preset or mapping file is kept, not overwritten.
+- A damaged conversion preset or shortcut file is kept, not overwritten.
+- Two song versions saved within one second are both kept.
+- Cleaning up old backups no longer removes those of another song.
 
 ## [2.0.0] - 2026-12-14
 

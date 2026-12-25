@@ -1,9 +1,10 @@
+from korshmer.utils.system import suppress_stderr
+
 from .executor import get_executor, run_async, shutdown_executor, wait_all
 from .file_operations import (
     cleanup_temp_files,
     ensure_directory,
     sanitize_filename,
-    suppress_stderr,
     validate_path,
 )
 from .logging_setup import ensure_directories, setup_file_logging, setup_logging

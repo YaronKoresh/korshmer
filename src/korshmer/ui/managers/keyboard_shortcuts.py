@@ -3,6 +3,8 @@ import logging
 import os
 from pathlib import Path
 
+from korshmer.utils.damaged_file import keep_damaged_file
+
 USER_PRESET = "user"
 DEFAULT_SHORTCUTS = {
     "play_pause": "Space",
@@ -149,6 +151,7 @@ class KeyboardShortcutManager:
                 return True
         except Exception as e:
             logging.error(f"Failed to load shortcut preset: {e}")
+            keep_damaged_file(preset_path)
         return False
 
     def load_user_shortcuts(self, name=USER_PRESET):
