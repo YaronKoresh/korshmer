@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Chord and scale reports are written for songs named in any language.
 - korshmer --version prints no log lines before the version.
 - Mashups build from verse to chorus on one song's music.
 - Mashups keep the music of one song under all the other singers.
