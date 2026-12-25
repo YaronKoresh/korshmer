@@ -14,7 +14,18 @@ def _set_platform(monkeypatch, module, name, system):
 
 
 @pytest.mark.parametrize(
-    "name", ["CON", "con", "NUL", "COM1", "LPT9", "AUX.txt", "prn.wav"]
+    "name",
+    [
+        "CON",
+        "con",
+        "NUL",
+        "COM1",
+        "LPT9",
+        "AUX.txt",
+        "prn.wav",
+        "con.backup.mid",
+        "NUL.tar.gz",
+    ],
 )
 def test_sanitize_filename_prefixes_reserved_names_on_windows(
     monkeypatch, name

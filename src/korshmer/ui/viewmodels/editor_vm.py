@@ -372,6 +372,16 @@ class TrackModel:
         )
 
 
+CHORD_WINDOW_SEC = 0.03
+
+
+def _is_on_beat(seconds, beat):
+    if beat <= 0:
+        return False
+    offset = seconds % beat
+    return min(offset, beat - offset) <= CHORD_WINDOW_SEC
+
+
 class NoteModel:
     __slots__ = (
         "id",
@@ -948,13 +958,23 @@ class EditorModel:
         rng = random.Random(seed)
         timing = abs(float(timing_sec))
         vel_amt = abs(int(velocity_amt))
+        beat = 60.0 / self.tempo
+        chords = {}
         for note in self._selected_notes(note_ids):
-            if timing > 0:
-                note.start = max(0.0, note.start + rng.uniform(-timing, timing))
+            key = (note.track_id, round(note.start / CHORD_WINDOW_SEC))
+            chords.setdefault(key, []).append(note)
+        for _key, notes in sorted(chords.items()):
+            start = min(n.start for n in notes)
+            shift = rng.uniform(-timing, timing) if timing > 0 else 0.0
+            on_beat = _is_on_beat(start - self.grid_offset, beat)
             if vel_amt > 0:
-                note.velocity = clamp_velocity(
-                    note.velocity + rng.randint(-vel_amt, vel_amt)
-                )
+                change = rng.randint(0, vel_amt)
+                change = change if on_beat else -change
+            else:
+                change = 0
+            for note in notes:
+                note.start = max(0.0, note.start + shift)
+                note.velocity = clamp_velocity(note.velocity + change)
 
     def set_notes_velocity(self, note_ids, velocity):
         clamped = clamp_velocity(velocity)

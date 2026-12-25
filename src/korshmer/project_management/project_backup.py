@@ -16,14 +16,23 @@ from korshmer.project_management.file_io_log import logged_file_op, logger
 PARTIAL_DIR_NAME = ".partial"
 
 
-def cleanup_old_backups(
-    backups_dir: Path, project_name: str, max_backups: int
-) -> None:
-    backups = sorted(
-        backups_dir.glob(f"{glob.escape(project_name)}_backup_*.kproj"),
+def copies_of(folder: Path, project_name: str, kind: str) -> list[Path]:
+    prefix = f"{project_name}_{kind}_"
+    return sorted(
+        (
+            path
+            for path in folder.glob(f"{glob.escape(prefix)}*.kproj")
+            if f"_{kind}_" not in path.name[len(prefix) :]
+        ),
         key=lambda x: x.stat().st_mtime,
         reverse=True,
     )
+
+
+def cleanup_old_backups(
+    backups_dir: Path, project_name: str, max_backups: int
+) -> None:
+    backups = copies_of(backups_dir, project_name, "backup")
 
     for old_backup in backups[max_backups:]:
         try:
@@ -59,8 +68,13 @@ def create_backup_file(
 
 def snapshot_path_for(current_project_path: Path, snapshots_dir: Path) -> Path:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    project_name = current_project_path.stem
-    return snapshots_dir / f"{project_name}_snapshot_{timestamp}.kproj"
+    name = f"{current_project_path.stem}_snapshot_{timestamp}"
+    path = snapshots_dir / f"{name}.kproj"
+    number = 2
+    while path.exists():
+        path = snapshots_dir / f"{name}_{number}.kproj"
+        number += 1
+    return path
 
 
 def build_snapshot_data(

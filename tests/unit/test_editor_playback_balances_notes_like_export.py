@@ -71,6 +71,14 @@ def test_soft_and_loud_notes_play_at_the_level_of_an_export(synth):
         assert level == pytest.approx(RENDER_TARGET_RMS_DB, abs=2.5)
 
 
+@pytest.mark.parametrize("program", [0, 33, 48])
+def test_the_room_does_not_turn_the_playback_down(synth, program):
+    for velocity in (45, 80, 127):
+        level = _level_db(_played(synth, _song(velocity, program)))
+
+        assert level == pytest.approx(RENDER_TARGET_RMS_DB, abs=1.5)
+
+
 def test_a_soft_melody_is_not_left_far_below_a_vocal(synth):
     soft = _level_db(_played(synth, _song(50)))
     loud = _level_db(_played(synth, _song(120)))

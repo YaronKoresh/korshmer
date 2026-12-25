@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -36,12 +37,15 @@ class CollaborationClient:
         self.token = token
         self.websocket: Any | None = None
         self.on_operation_callback: Callable[[Operation], None] | None = None
+        self._receiving: asyncio.Task | None = None
         self.logger = logging.getLogger(__name__)
 
     async def connect(self):
+        if self.websocket is not None or self._receiving is not None:
+            await self.disconnect()
         try:
             self.websocket = await self._open()
-            asyncio.create_task(self._receive_loop())
+            self._receiving = asyncio.create_task(self._receive_loop())
             self.logger.info(
                 f"Connected to collaboration server: {self.server_url}"
             )
@@ -63,8 +67,15 @@ class CollaborationClient:
             )
 
     async def disconnect(self):
-        if self.websocket:
-            await self.websocket.close()
+        receiving, self._receiving = self._receiving, None
+        websocket, self.websocket = self.websocket, None
+        if websocket:
+            await websocket.close()
+        if receiving is not None and not receiving.done():
+            receiving.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await receiving
+        if websocket:
             self.logger.info("Disconnected from collaboration server")
 
     async def send_operation(self, op: Operation):

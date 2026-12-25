@@ -265,7 +265,7 @@ def export_scale_stats(midi_data, output_path):
     lines.append(f"Top Estimation: {NOTE_NAMES[root_idx]} {name}")
     for root_idx, name, _score in ranked[1:]:
         lines.append(f"Also possible: {NOTE_NAMES[root_idx]} {name}")
-    with open(output_path, "w") as f:
+    with open(output_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     return output_path
 

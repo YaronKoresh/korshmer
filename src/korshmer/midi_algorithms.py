@@ -430,11 +430,20 @@ def invert_velocity(midi_data):
     return midi_data
 
 
+def _end_of_last_bar(midi_data):
+    end = midi_data.get_end_time()
+    _times, tempos = midi_data.get_tempo_changes()
+    beat = 60.0 / float(tempos[0]) if len(tempos) else 0.5
+    bar = 4 * beat
+    whole = math.ceil(round(end / bar, 3)) * bar
+    return whole if whole - end < beat else end
+
+
 def apply_smart_loop(midi_data, target_bars=4, bpm=120.0):
     bpm = validate_bpm(bpm)
     q_note = 60 / bpm
     target_duration = target_bars * 4 * q_note
-    actual_end = midi_data.get_end_time()
+    actual_end = _end_of_last_bar(midi_data)
     if actual_end <= 0:
         return midi_data
     ratio = target_duration / actual_end
@@ -444,6 +453,8 @@ def apply_smart_loop(midi_data, target_bars=4, bpm=120.0):
             note.end *= ratio
         for cc in inst.control_changes:
             cc.time *= ratio
+        for bend in inst.pitch_bends:
+            bend.time *= ratio
     return midi_data
 
 

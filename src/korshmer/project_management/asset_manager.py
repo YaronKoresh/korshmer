@@ -9,7 +9,42 @@ from pathlib import Path
 from typing import Any
 
 from korshmer.project_management.file_io_log import logged_file_op
+from korshmer.utils.damaged_file import keep_damaged_file
 from korshmer.utils.search_input import sanitize_search_query
+
+
+def _texts(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
+def _count(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return max(0, value)
+
+
+def _clean_entry(info: dict[str, Any]) -> dict[str, Any]:
+    name = info.get("name")
+    kind = info.get("type")
+    return {
+        **info,
+        "name": name if isinstance(name, str) else "",
+        "type": kind if isinstance(kind, str) else "other",
+        "size": _count(info.get("size")),
+        "tags": _texts(info.get("tags")),
+        "usage_count": _count(info.get("usage_count")),
+        "used_in_projects": _texts(info.get("used_in_projects")),
+    }
+
+
+def _content_hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 class AssetManager:
@@ -52,23 +87,28 @@ class AssetManager:
                 if not isinstance(data, dict):
                     raise TypeError("asset library must be an object")
                 return {
-                    asset_id: info
+                    asset_id: _clean_entry(info)
                     for asset_id, info in data.items()
                     if isinstance(info, dict)
                 }
             except Exception as e:
                 logging.error(f"Failed to load asset library: {e}")
+                keep_damaged_file(self.library_file)
         return {}
 
     def _save_library(self):
         try:
             with logged_file_op("Save asset library", self.library_file):
                 tmp = str(self.library_file) + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(
-                        self.asset_library, f, indent=2, ensure_ascii=False
-                    )
-                os.replace(tmp, self.library_file)
+                try:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(
+                            self.asset_library, f, indent=2, ensure_ascii=False
+                        )
+                    os.replace(tmp, self.library_file)
+                except BaseException:
+                    Path(tmp).unlink(missing_ok=True)
+                    raise
         except Exception as e:
             logging.error(f"Failed to save asset library: {e}")
 
@@ -83,15 +123,20 @@ class AssetManager:
                 return {item for item in data if isinstance(item, str)}
             except Exception as e:
                 logging.error(f"Failed to load favorites: {e}")
+                keep_damaged_file(self.favorites_file)
         return set()
 
     def _save_favorites(self):
         try:
             with logged_file_op("Save favorites", self.favorites_file):
                 tmp = str(self.favorites_file) + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(list(self.favorites), f, indent=2)
-                os.replace(tmp, self.favorites_file)
+                try:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(list(self.favorites), f, indent=2)
+                    os.replace(tmp, self.favorites_file)
+                except BaseException:
+                    Path(tmp).unlink(missing_ok=True)
+                    raise
         except Exception as e:
             logging.error(f"Failed to save favorites: {e}")
 
@@ -120,7 +165,11 @@ class AssetManager:
                     counter += 1
 
                 with logged_file_op("Copy asset", target_path):
-                    shutil.copy2(file_path, target_path)
+                    try:
+                        shutil.copy2(file_path, target_path)
+                    except BaseException:
+                        target_path.unlink(missing_ok=True)
+                        raise
                 stored_path = target_path
             else:
                 stored_path = file_path
@@ -342,10 +391,23 @@ class AssetManager:
                 size_groups[size] = []
             size_groups[size].append(asset_id)
 
-        duplicates = []
+        duplicates: list[list[str]] = []
         for asset_ids in size_groups.values():
-            if len(asset_ids) > 1:
-                duplicates.append(asset_ids)
+            if len(asset_ids) < 2:
+                continue
+            same_content: dict[str, list[str]] = {}
+            for asset_id in asset_ids:
+                try:
+                    content = _content_hash(
+                        Path(self.asset_library[asset_id]["path"])
+                    )
+                except (OSError, KeyError, TypeError) as e:
+                    logging.debug("Could not compare asset %s: %s", asset_id, e)
+                    continue
+                same_content.setdefault(content, []).append(asset_id)
+            duplicates.extend(
+                group for group in same_content.values() if len(group) > 1
+            )
 
         return duplicates
 

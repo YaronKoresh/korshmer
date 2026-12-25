@@ -138,11 +138,16 @@ def test_each_stitched_window_starts_where_its_audio_starts():
 
 def test_frame_times_match_the_model_when_it_can_be_loaded():
     try:
+        from basic_pitch import constants
         from basic_pitch.note_creation import model_frames_to_time
     except Exception as exc:
         pytest.skip(f"basic-pitch not available: {exc}")
 
-    assert np.allclose(model_frame_times(1000), model_frames_to_time(1000))
+    counts_overlap = hasattr(constants, "N_OVERLAPPING_FRAMES")
+    allowed = 1e-8 if counts_overlap else MODEL_HOP / MODEL_RATE
+    assert np.allclose(
+        model_frame_times(1000), model_frames_to_time(1000), atol=allowed
+    )
 
 
 @pytest.fixture

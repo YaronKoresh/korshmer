@@ -424,7 +424,7 @@ def process_chord_detection(midi_path):
     dir_name = os.path.dirname(midi_path)
     base_name = os.path.splitext(os.path.basename(midi_path))[0]
     out_path = os.path.join(dir_name, f"{base_name}_ChordDetection.txt")
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         f.write(f"Chord Detection Results for: {base_name}\n")
         f.write("=" * 50 + "\n\n")
         for start, chord in chords:
@@ -538,7 +538,7 @@ def process_scale_detection(midi_path):
     dir_name = os.path.dirname(midi_path)
     base_name = os.path.splitext(os.path.basename(midi_path))[0]
     out_path = os.path.join(dir_name, f"{base_name}_ScaleAnalysis.txt")
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         f.write(f"Scale Analysis for: {base_name}\n")
         f.write("=" * 50 + "\n\n")
         if not scales:

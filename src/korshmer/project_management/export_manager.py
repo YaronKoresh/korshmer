@@ -27,6 +27,7 @@ from korshmer.constants import (
     EXPORT_TRUE_PEAK_PAD_FRAMES,
 )
 from korshmer.project_management.file_io_log import logged_file_op, logger
+from korshmer.utils.damaged_file import keep_damaged_file
 from korshmer.utils.filesystem import is_safe_path
 
 NORMALIZE_TARGET_DB_KEYS: dict[str, tuple[str, float]] = {
@@ -367,6 +368,7 @@ class ExportManager:
                     default_presets[name] = config
             except Exception as e:
                 logging.error(f"Failed to load export presets: {e}")
+                keep_damaged_file(self.presets_file)
 
         return default_presets
 

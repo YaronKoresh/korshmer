@@ -195,6 +195,8 @@ class AdvancedQuantizer:
                 q_end = self.groove_template.apply_timing(q_end)
 
             q_start = max(q_start, 0.0)
+            if q_end <= q_start:
+                q_end = q_start + note.end_time - note.start_time
 
             quantized.append(
                 Note(

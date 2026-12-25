@@ -16,6 +16,7 @@ from korshmer.workers.live_playback import LivePlaybackThread
 RATE = audio_processors.RENDER_SAMPLE_RATE
 BPM = 120.0
 LOUD = 0.5
+TONE_HZ = 440.0
 
 
 class FakeFs:
@@ -32,6 +33,18 @@ class FakeFs:
 
     def __getattr__(self, name):
         return lambda *args, **kwargs: None
+
+
+class ToneFs(FakeFs):
+    def __init__(self, level):
+        super().__init__(level)
+        self.at = 0
+
+    def get_samples(self, count):
+        turns = (self.at + np.arange(count)) * TONE_HZ / RATE
+        self.at += count
+        block = np.sin(2 * np.pi * turns).astype(np.float32) * self.level
+        return block, block.copy()
 
 
 class FakeSynth:
@@ -103,13 +116,15 @@ def test_every_note_of_the_editor_is_played():
 
 
 def test_the_song_is_played_at_the_level_of_a_render_without_clipping():
-    quiet, _starts = _play(LiveRender(_song(), BPM), FakeSynth(level=0.01))
-    loud, _starts = _play(LiveRender(_song(), BPM), FakeSynth(level=LOUD))
+    target = audio_processors.RENDER_TARGET_RMS_DB
+    for level in (0.01, LOUD):
+        synth = FakeSynth()
+        synth.fs = ToneFs(level)
+        audio, _starts = _play(LiveRender(_song(), BPM), synth)
 
-    target = 10 ** (audio_processors.RENDER_TARGET_RMS_DB / 20.0)
-    assert quiet[RATE, 0] == pytest.approx(target, rel=0.5)
-    assert loud[RATE, 0] == pytest.approx(target, rel=0.5)
-    assert np.abs(loud).max() < 1.0
+        heard = np.mean(np.square(audio[RATE : 8 * RATE], dtype=np.float64))
+        assert 10 * np.log10(heard) == pytest.approx(target, abs=1.5)
+        assert np.abs(audio).max() < 1.0
 
 
 def test_a_stopped_playback_gives_no_song():
@@ -630,3 +645,21 @@ def test_the_synth_keeps_room_for_every_note_without_a_huge_voice_pool():
         synth.close()
     assert POLYPHONY >= 8 * audio_processors.MAX_SIMULTANEOUS_NOTES
     assert POLYPHONY < 65535
+
+
+def test_every_played_chunk_goes_through_the_studio_sound(monkeypatch):
+    from korshmer import live_render
+
+    chunks = []
+
+    class Studio:
+        def __init__(self, rate):
+            pass
+
+        def process(self, left, right):
+            chunks.append(len(left))
+            return left, right
+
+    monkeypatch.setattr(live_render, "StudioSound", Studio)
+    _play(LiveRender(_song(seconds=2.0), BPM), FakeSynth())
+    assert chunks
