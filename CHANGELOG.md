@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups keep the music of one song under all the other singers.
 - Smart Loop keeps notes on the beat and moves bends with them.
 - Mashups build tension, change singer and music apart and use every song.
+- Advanced Quantize no longer cuts short notes down to clicks.
 - Mashups of two or three songs give every singer a second round.
 - A damaged file list or window layout is kept, not overwritten.
 - Make Music mashes up every song when fewer than two are selected.
