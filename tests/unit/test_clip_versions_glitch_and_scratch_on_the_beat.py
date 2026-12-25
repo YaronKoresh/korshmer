@@ -100,7 +100,10 @@ def test_a_glitch_version_is_heard_but_leaves_most_of_the_song_alone(
     assert 0.01 * before.size < changed < 0.3 * before.size
 
 
-def _takes(path, style, folder, seeds=range(1, 9)):
+SEEDS = tuple(range(1, 9))
+
+
+def _takes(path, style, folder, seeds=SEEDS):
     return [
         _version(path, style, seed=seed, folder=folder / f"{style}{seed}")
         for seed in seeds
