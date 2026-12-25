@@ -13,7 +13,6 @@ def _time():
 
 
 def _phrases():
-    """A voice that sings for a second and rests for a second."""
     t = _time()
     singing = (np.sin(2 * np.pi * 0.5 * t) > 0).astype(np.float32)
     wobble = 1 + 0.01 * np.sin(2 * np.pi * 5 * t)

@@ -43,6 +43,7 @@ from korshmer.utils.text_input import limit_line_edit
 from korshmer.utils.track_layout import DRUMS_NAME, PROGRAM_NAMES
 
 ROW_HEIGHT = 34
+DRUMS_PROGRAM = 128
 SMALL_BUTTON = 26
 DRUMS_LABEL = DRUMS_NAME
 LANE_HELP = HELP_TEXTS.get(
@@ -76,6 +77,11 @@ ADD_TO_SELECTION = (
 )
 SELECTION_HELP = (
     "Delete removes them · M mutes · S solos · right-click for more"
+)
+TRACK_HANDLE = "\u22ee"
+TRACK_HANDLE_WIDTH = 12
+TRACK_HANDLE_HELP = (
+    "Click to select the track · Ctrl-click or Shift-click to add tracks"
 )
 
 
@@ -235,6 +241,33 @@ class LevelBox(QSpinBox):
         self.setFixedWidth(max(LEVEL_BOX_WIDTH, widest + LEVEL_BOX_ROOM))
 
 
+def instrument_choices():
+    named = [(name, program) for program, name in enumerate(PROGRAM_NAMES)]
+    named.append((DRUMS_LABEL, DRUMS_PROGRAM))
+    return sorted(named, key=lambda choice: choice[0].casefold())
+
+
+def make_instrument_combo():
+    combo = QComboBox()
+    letter = None
+    for name, program in instrument_choices():
+        first = name[:1].upper()
+        if first != letter:
+            letter = first
+            combo.addItem(letter)
+            header = combo.model().item(combo.count() - 1)
+            header.setEnabled(False)
+            header.setSelectable(False)
+        combo.addItem(name, program)
+    return combo
+
+
+def show_instrument(combo, program):
+    index = combo.findData(program)
+    if index >= 0:
+        combo.setCurrentIndex(index)
+
+
 def make_level_box(percent, maximum, on_change):
     box = LevelBox()
     box.setRange(0, int(maximum))
@@ -296,6 +329,7 @@ class SelectableRow(QFrame):
             self.select_from_click(event)
             if event.modifiers() & (ADD_TO_SELECTION | Qt.ShiftModifier):
                 return True
+            watched.setFocus(Qt.MouseFocusReason)
         return super().eventFilter(watched, event)
 
 
@@ -309,6 +343,13 @@ class TrackRow(SelectableRow):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
         layout.setSpacing(4)
+
+        self.handle = QLabel(TRACK_HANDLE)
+        self.handle.setFixedWidth(TRACK_HANDLE_WIDTH)
+        self.handle.setAlignment(Qt.AlignCenter)
+        self.handle.setToolTip(TRACK_HANDLE_HELP)
+        self.handle.setAccessibleName(f"Select {track.name}")
+        self.handle.installEventFilter(self)
 
         self.swatch = QPushButton()
         self.swatch.setFixedSize(16, 16)
@@ -324,20 +365,19 @@ class TrackRow(SelectableRow):
         self.name_edit.editingFinished.connect(self._commit_name)
         self.name_edit.installEventFilter(self)
 
-        self.instrument_combo = QComboBox()
-        self.instrument_combo.addItems(PROGRAM_NAMES)
-        self.instrument_combo.addItem(DRUMS_LABEL)
+        self.instrument_combo = make_instrument_combo()
         self.instrument_combo.setMinimumWidth(INSTRUMENT_MIN_WIDTH)
         self.instrument_combo.setMaximumWidth(140)
         self.instrument_combo.setToolTip(
             f"Instrument: {track.instrument_label()}"
         )
-        self.instrument_combo.setCurrentIndex(
-            128 if track.is_drum else track.program
+        show_instrument(
+            self.instrument_combo,
+            DRUMS_PROGRAM if track.is_drum else track.program,
         )
         self.instrument_combo.currentIndexChanged.connect(
-            lambda index: self.panel.change_track_instrument(
-                self.track_id, index
+            lambda _index: self.panel.change_track_instrument(
+                self.track_id, self.instrument_combo.currentData()
             )
         )
 
@@ -382,6 +422,7 @@ class TrackRow(SelectableRow):
         panel.watch_mix_control(self.level_box)
         panel.watch_mix_control(self.pan_slider)
 
+        layout.addWidget(self.handle)
         layout.addWidget(self.swatch)
         layout.addWidget(self.name_edit, 1)
         layout.addWidget(self.instrument_combo)
@@ -411,10 +452,10 @@ class TrackRow(SelectableRow):
         self.instrument_combo.setToolTip(
             f"Instrument: {track.instrument_label()}"
         )
-        index = 128 if track.is_drum else track.program
-        if self.instrument_combo.currentIndex() != index:
+        program = DRUMS_PROGRAM if track.is_drum else track.program
+        if self.instrument_combo.currentData() != program:
             self.instrument_combo.blockSignals(True)
-            self.instrument_combo.setCurrentIndex(index)
+            show_instrument(self.instrument_combo, program)
             self.instrument_combo.blockSignals(False)
         show_checked(self.btn_mute, track.muted)
         show_checked(self.btn_solo, track.solo)

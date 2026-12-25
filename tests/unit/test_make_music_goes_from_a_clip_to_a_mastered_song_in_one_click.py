@@ -1,4 +1,5 @@
 import sys
+import threading
 import time
 
 import numpy as np
@@ -50,8 +51,6 @@ def _work(timeline, clip_id, label):
 
 
 def _staged(timeline, monkeypatch, backing=True, vocal=True):
-    """Stand-ins for the slow steps: each one records its turn and runs a
-    real background clip job that changes nothing."""
     calls = []
 
     def remix(clip_id, choice=None):
@@ -152,6 +151,42 @@ def test_several_songs_become_a_mashup_without_selecting_them(
     ]
     assert ready == [True]
     assert [c.start for c in made] == [pytest.approx(0.5)]
+
+
+def test_one_selected_song_among_several_does_not_narrow_the_mashup(
+    qapp, tmp_path, monkeypatch
+):
+    timeline = _timeline(qapp)
+    clips = [
+        timeline.add_audio_clip(_wav(tmp_path / f"s{n}.wav"), 3.0 * n)
+        for n in range(3)
+    ]
+    timeline.piano_roll.scene.clearSelection()
+    timeline.piano_roll._clip_items[clips[2].id].setSelected(True)
+    calls = _staged(timeline, monkeypatch)
+
+    timeline.make_music()
+    _finish(timeline)
+
+    assert [call[0] for call in calls] == ["mashup", "tempo"]
+    assert set(calls[0][1]) == {clip.id for clip in clips}
+
+
+def test_a_right_clicked_song_among_several_is_remixed_alone(
+    qapp, tmp_path, monkeypatch
+):
+    timeline = _timeline(qapp)
+    clips = [
+        timeline.add_audio_clip(_wav(tmp_path / f"s{n}.wav"), 3.0 * n)
+        for n in range(3)
+    ]
+    timeline.piano_roll.scene.clearSelection()
+    calls = _staged(timeline, monkeypatch)
+
+    timeline.make_music(clips[1].id)
+    _finish(timeline)
+
+    assert calls[0][:2] == ("remix", clips[1].id)
 
 
 def test_only_the_selected_songs_are_mashed_up(qapp, tmp_path, monkeypatch):
@@ -454,4 +489,34 @@ def test_notes_follow_the_key_and_tempo_of_a_mashup(
         11,
         0,
     ]
+    assert ready == [True]
+
+
+def test_make_music_finishes_after_the_clips_follow_the_new_tempo(
+    qapp, tmp_path, monkeypatch
+):
+    timeline = _timeline(qapp)
+    timeline.add_audio_clip(_wav(tmp_path / "me.wav"), 3 * BAR + 0.4)
+    _staged(timeline, monkeypatch)
+    tempo_done = threading.Event()
+
+    def follow(path, _recorded, _bpm):
+        tempo_done.wait(5)
+        return path, 2.0
+
+    monkeypatch.setattr(clip_polish, "follow_tempo_file", follow)
+
+    def tempo(clip_id, choose=None):
+        clip = timeline.model.clip_by_id(clip_id)
+        clip.tempo_base = (clip.path, 110.0)
+        worker = _work(timeline, clip_id, "tempo")
+        worker.edit_ready.connect(lambda *_: timeline.stretch_clips_to_tempo())
+        worker.finished.connect(tempo_done.set)
+        return worker
+
+    monkeypatch.setattr(timeline, "find_best_tempo", tempo)
+    _said, ready = _listen(timeline)
+
+    assert timeline.make_music() is True
+    _finish(timeline)
     assert ready == [True]

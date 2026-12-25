@@ -403,8 +403,6 @@ def _tracked(mono, strength, start, sure=False):
 
 
 def steadied(times):
-    """Beats with their jitter smoothed away but their slow drift kept,
-    for a song whose tempo wanders."""
     from scipy.ndimage import median_filter, uniform_filter1d
 
     times = np.asarray(times, dtype=np.float64)
@@ -417,7 +415,6 @@ def steadied(times):
 
 
 def on_beat(times, strength):
-    """How strongly the song hits on a set of beats."""
     frames = np.round(np.asarray(times) * SAMPLE_RATE / ONSET_HOP).astype(
         np.int64
     )
@@ -470,9 +467,6 @@ def _evened(times, step):
 
 
 def folded(beats, fold, strength=None):
-    """The beats at half or double time. Halving keeps the beats the
-    song hits harder, so the slower pulse lands on the beat and not
-    between beats."""
     if fold == 2.0:
         index = np.arange(0, len(beats) - 0.5, 0.5)
         return np.interp(index, np.arange(len(beats)), beats)
@@ -486,7 +480,6 @@ def folded(beats, fold, strength=None):
 
 
 def pulse(strength, bpm):
-    """How strongly a song repeats itself once every beat of a tempo."""
     if bpm <= 0 or len(strength) < 4:
         return 0.0
     moves = np.asarray(strength, dtype=np.float64)
@@ -507,9 +500,6 @@ def pulse(strength, bpm):
 
 
 def bar_pulse(hits, bpm):
-    """How well a tempo fits the way the song repeats by the beat, the
-    half bar and the bar. Beats counted in threes against the song miss
-    its bars, so they score low here."""
     return sum(
         max(0.0, pulse(strength, bpm / beats))
         for strength in hits
@@ -691,8 +681,6 @@ def label_sections(spans, singing, played, tones):
 
 
 def drive_of(audio):
-    """How hard a song pushes, whatever its level: busy, punchy music
-    scores high and calm music low."""
     mono = _mono(audio)
     size = float(np.sqrt(np.mean(np.square(mono, dtype=np.float64))))
     if len(mono) < SAMPLE_RATE or size <= 0:
@@ -753,9 +741,6 @@ def _stretched(audio, ratio, shift, voice=False):
 
 
 def even_beats(times):
-    """Beats without the small errors of finding them. A song at one
-    steady tempo gets evenly spaced beats; a song that wanders keeps its
-    slow drift only. Bending audio to every small error makes it warble."""
     times = np.asarray(times, dtype=np.float64)
     if len(times) < 3:
         return times
@@ -768,8 +753,6 @@ def even_beats(times):
 
 
 def _resampled(audio, length):
-    """The audio played a touch faster or slower to fill a length, with
-    no stretching at all."""
     if len(audio) == length or len(audio) < 2 or length < 2:
         return _take(audio, 0, length)
     out = librosa.resample(
@@ -862,7 +845,6 @@ class Stems:
         return self.loud[index]
 
     def balance(self, index, columns):
-        """How a stem's sound is spread over the tone bands, in dB."""
         from scipy.signal import welch
 
         mono = _mono(self.tracks[index].audio[:, columns : columns + 2])
@@ -880,8 +862,6 @@ class Stems:
         ]
 
     def tone_gains(self, index, columns):
-        """Small band gains that bring a stem's tone toward the middle
-        tone of all the songs, so the songs sound like one record."""
         if columns not in self.tones:
             found = {}
             for number, track in enumerate(self.tracks):
@@ -917,7 +897,6 @@ class Stems:
         return np.ascontiguousarray(out, dtype=np.float32)
 
     def leak(self, index):
-        """How much of a song's own singing is left in its music."""
         from korshmer.audio_processing import stem_quality
 
         if index not in self.leaks:
@@ -986,8 +965,6 @@ TRIADS = _triads()
 
 
 def bar_chords(tones):
-    """The chord each bar sounds most like, as the three notes of a major
-    or minor triad; a silent bar has none."""
     chords = []
     for tone in tones:
         if not np.any(tone):
@@ -1013,8 +990,6 @@ def chord_fit(sung, played):
 
 
 def harmony(singer, sung_bar, player, played_bar, bars):
-    """How well a singer's bars sit on a player's bars: the notes they
-    share, and bar by bar whether their chords go together."""
     a = singer.tones[sung_bar : sung_bar + bars]
     b = player.tones[played_bar : played_bar + bars]
     n = min(len(a), len(b))
@@ -1063,9 +1038,6 @@ def pick_music(singer, sung_bar, player, bars, kinds, above=None):
 
 
 def _at_least(track, first, bars, grow_back, longest=LONGEST_PART_BARS):
-    """A whole section in blocks of four bars, so a singer is not
-    stopped in the middle of it; a long one keeps the bars next to the
-    chorus."""
     wanted = max(PHRASE_BARS[0], min(longest, bars - bars % BLOCK_BARS))
     start = first + bars - wanted if grow_back else first
     if start < 0 or start + wanted > len(track.sung):
@@ -1075,7 +1047,6 @@ def _at_least(track, first, bars, grow_back, longest=LONGEST_PART_BARS):
 
 
 def has_more(track, turn):
-    """Whether a later turn still has a chorus the song has not used."""
     choruses = [s for s in track.sections if s.sung and s.kind == "chorus"]
     return turn == 0 or len(choruses) > turn
 
@@ -1114,8 +1085,6 @@ def sung_parts(track, turn=0, longest=LONGEST_PART_BARS, with_verse=True):
 
 
 def music_for(singer, player, wanted):
-    """One song's music for every part a singer sings, never dropping
-    in level from one part to the next."""
     starts, level, fits = [], None, []
     for kind, first, bars in wanted:
         start = pick_music(singer, first, player, bars, MUSIC_FOR[kind], level)
@@ -1133,9 +1102,6 @@ def music_for(singer, player, wanted):
 
 
 def turn_shape(count):
-    """How long a singer's turn may be so every singer gets one: full
-    phrases for a few songs, short ones for many, and a chorus alone
-    when even those would not fit."""
     room = MOST_BARS - INTRO_BARS - OUTRO_BARS
     gap = BREAK_BARS + RELEASE_BARS
     shapes = (
@@ -1304,8 +1270,6 @@ def breath_after(vocal, at, latest, loud):
 
 
 def breath_before(vocal, at, loud):
-    """Where a singer last rests before a place, so a voice comes in
-    with its own first word and not in the middle of one."""
     if at <= 0:
         return None
     mono = np.abs(_mono(vocal[:at]))
@@ -1319,8 +1283,6 @@ def breath_before(vocal, at, loud):
 
 
 def breath_near(vocal, at, back, loud):
-    """Where a singer last rests shortly before a place, to stop there
-    when no rest follows the place soon."""
     low = max(0, at - back)
     mono = np.abs(_mono(vocal[low:at]))
     size = int(VOCAL_REST_S * SAMPLE_RATE)
@@ -1363,10 +1325,6 @@ def _power_ramp(length, rising):
 
 
 def _faded(piece, rising):
-    """A crossfade edge that keeps the level steady through the change.
-    The bass changes hands in the middle, so two bass lines never play
-    together for long, and the bright top of the song that leaves goes
-    first, so the new song opens up instead of cutting in."""
     length = len(piece)
     low = _band(piece, None, BASS_HZ)
     start, stop = LOW_SWAP
@@ -1399,7 +1357,6 @@ def _faded(piece, rising):
 
 
 def part_level_db(piece):
-    """The level of a part while it sounds, leaving its rests out."""
     mono = _mono(piece)
     count = len(mono) // LEVEL_FRAME
     if count == 0:
@@ -1414,8 +1371,6 @@ def part_level_db(piece):
 
 
 def part_gains(levels, kinds):
-    """Gains in dB that bring every part to the middle level, a verse
-    just under a chorus, so the level does not jump between songs."""
     known = [level for level in levels if level > SILENT_DB / 2]
     if not known:
         return [0.0] * len(levels)
@@ -1435,8 +1390,6 @@ def part_gains(levels, kinds):
 
 
 def echoes(source, beat):
-    """A fading echo of the last half beat, to carry a voice that stops
-    into the next singer."""
     step = max(1, int(ECHO_BEATS * beat))
     last = np.array(source[-step:], dtype=np.float32)
     if len(last) < step:
@@ -1451,7 +1404,6 @@ def echoes(source, beat):
 
 
 def riser(length, level):
-    """A soft swell of bright noise that grows toward a chorus."""
     if length <= 0 or level <= 0:
         return np.zeros((max(0, length), 2), dtype=np.float32)
     noise = np.random.default_rng(length).standard_normal(length)
@@ -1471,9 +1423,6 @@ def _rms(audio):
 
 
 def build_up(music, at, bar, beat, seed=0):
-    """The last bar before a chorus, built up so the chorus lands as a
-    release: the bass thins out, the last beat stutters in a rising
-    roll and a swell of bright noise grows on top."""
     from korshmer.audio_processing import clip_versions
 
     heard = music[at - bar : at]
@@ -1505,7 +1454,6 @@ def build_up(music, at, bar, beat, seed=0):
 
 
 def builds_of(parts):
-    """The parts that open with a release after a build-up."""
     return [
         number
         for number, part in enumerate(parts)
@@ -1516,7 +1464,6 @@ def builds_of(parts):
 
 
 def scratches_of(parts):
-    """The parts whose music takes over from another song."""
     return [
         number
         for number, part in enumerate(parts)
@@ -1616,8 +1563,6 @@ def _music_bed(parts, stems, bar, beat, total):
 
 
 def scratch_cue(record, length, level, turn=0):
-    """A short scratch of the song that comes next, heard over the last
-    beat of the song that leaves, the way a DJ cues the next record."""
     from korshmer.audio_processing import clip_versions
 
     start = len(record) - length
@@ -1941,8 +1886,6 @@ def _listed(names):
 
 
 def speed_notes(changes):
-    """What to tell about each song that plays faster or slower than
-    it was recorded."""
     notes = []
     for name, ratio in changes.items():
         if abs(ratio - 1.0) < SPEED_TOLD:

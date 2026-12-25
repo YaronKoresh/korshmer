@@ -40,6 +40,7 @@ class AudioVisualizer(QWidget):
         self._bar_brush_rgb = None
 
         self.worker = None
+        self._analyses = []
 
         self.setMinimumSize(120, 36)
         self.setMaximumHeight(100)
@@ -90,9 +91,31 @@ class AudioVisualizer(QWidget):
             self.worker = None
 
         self.vm.clear_analysis()
-        self.worker = VisualizerDataWorker(path, self)
-        self.worker.analysis_finished.connect(self.on_analysis_done)
-        self.worker.start()
+        worker = VisualizerDataWorker(path, self)
+        worker.analysis_finished.connect(self.on_analysis_done)
+        worker.finished.connect(lambda: self._forget(worker))
+        self._analyses.append(worker)
+        self.worker = worker
+        worker.start()
+
+    def _forget(self, worker):
+        if worker in self._analyses:
+            self._analyses.remove(worker)
+
+    def stop_analysis(self, timeout_ms=3000):
+        for worker in list(self._analyses):
+            try:
+                worker.analysis_finished.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            worker.requestInterruption()
+            worker.wait(timeout_ms)
+        self._analyses = [w for w in self._analyses if w.isRunning()]
+        self.worker = None
+
+    def closeEvent(self, event):
+        self.stop_analysis()
+        super().closeEvent(event)
 
     def on_analysis_done(self, data, duration):
         self.vm.set_analysis(data, duration)

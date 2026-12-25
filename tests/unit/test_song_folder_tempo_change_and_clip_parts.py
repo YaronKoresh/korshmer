@@ -167,6 +167,7 @@ def test_a_saved_song_reopens_with_every_clip_in_place_after_the_originals_are_g
     song = _song_file(studio)
     studio._save_song_to(song)
     saved = timeline.to_project_dict()
+    timeline.wait_for_waveforms()
     shutil.rmtree(tmp_path / "desktop")
 
     later = _Studio(tmp_path / "app")
@@ -196,6 +197,7 @@ def test_a_song_folder_can_be_moved_and_still_opens_with_its_clips(
     studio._save_song_to(song)
     moved = song.parent.with_name("Renamed folder")
     shutil.move(str(song.parent), str(moved))
+    studio.arranger.wait_for_waveforms()
     shutil.rmtree(tmp_path / "desktop")
 
     later = _Studio(tmp_path / "app")

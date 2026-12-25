@@ -73,7 +73,6 @@ def _share(value, clean, rough):
 
 
 def noise_floor_db(power):
-    """How far the quiet moments sit under the loud ones."""
     levels = _levels_db(power)
     if levels.size < MIN_FRAMES or levels.max() <= SILENT_DB:
         return SILENT_DB
@@ -96,8 +95,6 @@ def _band_moves(power, sample_rate):
 
 
 def leak(power, other_power, sample_rate):
-    """How closely the stem's quiet moments move with the other stem:
-    0 is none of it left, 1 is the other stem still playing in it."""
     frames = min(len(power), len(other_power))
     if frames < MIN_FRAMES:
         return 0.0
@@ -121,8 +118,6 @@ def leak(power, other_power, sample_rate):
 
 
 def artifacts(power):
-    """The share of the sound that flickers on for a single moment, the
-    watery chirps a separation leaves behind."""
     if len(power) < MIN_FRAMES:
         return 0.0
     levels = _levels_db(power)
@@ -166,8 +161,6 @@ def rate_stem(stem, other, sample_rate):
 
 
 def cleaned(stem, sample_rate):
-    """Turns the quiet moments down a little, so noise, reverb tails and
-    leftovers fade in the pauses while the sound itself keeps its tone."""
     from scipy.ndimage import uniform_filter1d
 
     stem = np.asarray(stem, dtype=np.float32)

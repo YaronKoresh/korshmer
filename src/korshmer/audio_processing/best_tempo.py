@@ -130,8 +130,6 @@ def stretch_cost(bpm, tempos):
 
 
 def best_of(options, tempos):
-    """The option that bends the recordings least, and among near ties
-    the one closest to a natural pulse."""
 
     def cost(bpm):
         pulse = abs(math.log2(bpm / NATURAL_PULSE_BPM))

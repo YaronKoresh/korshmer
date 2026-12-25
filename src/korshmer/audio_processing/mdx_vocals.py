@@ -67,7 +67,6 @@ def vocal_model():
 
 
 def karaoke_model():
-    """Splits a vocal into its lead and the voices behind it."""
     return MdxModel(
         KARAOKE_MODEL_FILE,
         KARAOKE_MODEL_URL,
@@ -378,7 +377,6 @@ KARAOKE_PARAMS = MdxParams(n_fft=5120, hop_length=1024, dim_f=2048, dim_t=256)
 
 
 def split_lead(vocal, sample_rate, model_path, progress=None, should_stop=None):
-    """The lead voice and the backing voices of a (2, samples) vocal."""
     behind = separate_vocals(
         vocal,
         sample_rate,

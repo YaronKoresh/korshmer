@@ -1,3 +1,4 @@
+import argparse
 import copy
 import gc
 import logging
@@ -84,7 +85,6 @@ from korshmer.workers.live_playback import LivePlaybackThread
 from korshmer.workers.midi_preview import MidiPreviewThread
 
 setup_event_loop()
-initialize_logging()
 
 
 UNSAVED_SONG_FILE = "Unsaved song.kproj"
@@ -598,14 +598,12 @@ class MainWindow(
             self, lambda: roll.select_tracks_notes(track_ids)
         )
 
-    def record_undo_action(self, description, data):
-        self.undo_redo.push(
-            {"description": description, "data": data, "timestamp": time.time()}
-        )
-
     def _stop_background_threads(self, timeout_ms=3000):
         for name in BACKGROUND_THREAD_NAMES:
             self._stop_thread(name, getattr(self, name, None), timeout_ms)
+        visualizer = getattr(self, "visualizer", None)
+        if visualizer is not None:
+            visualizer.stop_analysis(timeout_ms)
         arranger = getattr(self, "arranger", None)
         if arranger is None:
             return
@@ -1206,10 +1204,6 @@ class MainWindow(
         self.preview_thread.preview_failed.connect(on_mix_fail)
         self.preview_thread.start()
 
-    def on_volume_changed(self, volume):
-        if hasattr(self, "visualizer"):
-            self.visualizer.set_volume_level(volume)
-
     def batch_done(self, generated_files):
         try:
             self.reset_ui_state()
@@ -1506,7 +1500,21 @@ def load_plugins():
         logging.getLogger(__name__).error(f"Plugin loading failed: {e}")
 
 
-def main():
+def read_command_line(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="korshmer",
+        description="KORSHMER studio. Run without options to open it.",
+        allow_abbrev=False,
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"KORSHMER {__version__}"
+    )
+    parser.parse_known_args(argv)
+
+
+def main(argv=None):
+    read_command_line(argv)
+    initialize_logging()
     install_crash_handler()
     register_exit_cleanup()
     load_plugins()
