@@ -7,6 +7,7 @@ from pathlib import Path
 from korshmer.project_management.validators.project_validator import (
     is_valid_new_name,
 )
+from korshmer.utils.damaged_file import keep_damaged_file
 
 WORKSPACE_FILE_PREFIX = "workspace_"
 WINDOW_LAYOUT_FILE = "window_layout.json"
@@ -131,17 +132,22 @@ class WorkspaceManager:
     def load_window_layout(self):
         if self.data_dir is None:
             return {}
+        layout_path = self.data_dir / WINDOW_LAYOUT_FILE
         try:
-            with open(
-                self.data_dir / WINDOW_LAYOUT_FILE, encoding="utf-8"
-            ) as f:
+            with open(layout_path, encoding="utf-8") as f:
                 layout = json.load(f)
+            if not isinstance(layout, dict):
+                raise ValueError("the layout must be an object")
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError) as e:
+        except OSError as e:
             logging.warning(f"Could not read the saved window layout: {e}")
             return {}
-        return layout if isinstance(layout, dict) else {}
+        except ValueError as e:
+            logging.warning(f"Could not read the saved window layout: {e}")
+            keep_damaged_file(layout_path)
+            return {}
+        return layout
 
     def save_window_layout(self, layout):
         if self.data_dir is None:

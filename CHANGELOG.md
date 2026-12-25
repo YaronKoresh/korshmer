@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups keep the music of one song under all the other singers.
 - Mashups build tension, change singer and music apart and use every song.
 - Mashups of two or three songs give every singer a second round.
+- A damaged file list or window layout is kept, not overwritten.
 - Make Music mashes up every song when fewer than two are selected.
 - Remixes of spoken words play a full song in the chosen style.
 - A click in a track name lets the keys edit the name.
