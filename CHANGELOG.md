@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Separated vocals and music are rated, and a part that is not clean has its pauses turned down.
 - korshmer --help and --version print and exit without opening the studio.
 - Each track row starts with a handle that selects the track.
+- The instrument list of a track is grouped by first letter.
 
 ### Changed
 
@@ -27,11 +28,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- korshmer --version prints no log lines before the version.
 - Mashups build from verse to chorus on one song's music.
+- Mashups keep the music of one song under all the other singers.
 - Mashups build tension, change singer and music apart and use every song.
 - Mashups of two or three songs give every singer a second round.
+- Make Music mashes up every song when fewer than two are selected.
 - Remixes of spoken words play a full song in the chosen style.
+- A click in a track name lets the keys edit the name.
 - A chosen generator mood now holds at any tempo.
+- The Fit zoom button fits its label in any font.
 - Mashups read half-time and double-time songs as the same tempo and slow songs rather than rush them.
 - Mashups tell how much faster or slower each song plays.
 - Mashups play a song already at the tempo as recorded and no longer bend audio to small beat errors.
@@ -40,13 +46,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A busy unused clip file is removed once it is free.
 - Unused clip files are removed even while their waveform is read.
 - mashup_lab refuses a --bar-beats value below 1.
+- The Loaded audio log line names its source and length in seconds.
 - mashup_lab names a missing song file instead of printing a traceback.
 - mashup_lab refuses an --out path that is a file.
 - mashup_lab refuses a --stems path that is a file.
 - The CPU spike warning measures the load against all processor cores.
 - scripts/check.bat runs from a folder on another drive.
 - scripts/autobot_preview.bat runs from a folder on another drive.
-- The Loaded audio log line names its source and length in seconds.
+- Make Music finishes when clips are stretched to the new tempo.
+- Closing the window waits for audio analysis instead of crashing.
 
 ## [2.0.0] - 2026-12-14
 

@@ -85,7 +85,6 @@ from korshmer.workers.live_playback import LivePlaybackThread
 from korshmer.workers.midi_preview import MidiPreviewThread
 
 setup_event_loop()
-initialize_logging()
 
 
 UNSAVED_SONG_FILE = "Unsaved song.kproj"
@@ -602,6 +601,9 @@ class MainWindow(
     def _stop_background_threads(self, timeout_ms=3000):
         for name in BACKGROUND_THREAD_NAMES:
             self._stop_thread(name, getattr(self, name, None), timeout_ms)
+        visualizer = getattr(self, "visualizer", None)
+        if visualizer is not None:
+            visualizer.stop_analysis(timeout_ms)
         arranger = getattr(self, "arranger", None)
         if arranger is None:
             return
@@ -1512,6 +1514,7 @@ def read_command_line(argv=None):
 
 def main(argv=None):
     read_command_line(argv)
+    initialize_logging()
     install_crash_handler()
     register_exit_cleanup()
     load_plugins()

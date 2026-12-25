@@ -284,7 +284,8 @@ def test_choosing_an_instrument_on_a_selected_track_sets_it_for_all(studio):
     click_row(track_rows(panel)[0])
     click_row(track_rows(panel)[2], CTRL)
 
-    track_rows(panel)[2].instrument_combo.setCurrentIndex(33)
+    combo = track_rows(panel)[2].instrument_combo
+    combo.setCurrentIndex(combo.findData(33))
 
     programs = [model.tracks[t].program for t in model.tracks]
     assert programs == [33, 1, 33, 3, 4]

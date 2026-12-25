@@ -151,3 +151,18 @@ def test_m_in_the_track_list_mutes_every_chosen_track(window):
     QTest.keyClick(QApplication.focusWidget(), Qt.Key_M)
 
     assert all(t.muted for t in window.arranger.model.tracks.values())
+
+
+def test_a_click_in_a_track_name_lets_the_keys_edit_the_name(window):
+    row = rows(window)[1]
+
+    QTest.mouseClick(row.name_edit, Qt.LeftButton)
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_End)
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_Backspace)
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key_M)
+
+    assert QApplication.focusWidget() is row.name_edit
+    assert row.name_edit.text() == "Part m"
+    assert len(window.arranger.model.tracks) == 4
+    assert not window.arranger.model.tracks[row.track_id].muted
+    assert window.arranger.track_panel.selected_track_ids() == [row.track_id]
