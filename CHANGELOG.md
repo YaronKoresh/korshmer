@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Each track row starts with a handle that selects the track.
 - Editor playback has a room, glue compression and warmth, like an export.
 - The instrument list of a track is grouped by first letter.
+- Mashups add drums, bass, chords and scratches where the music is weak.
 
 ### Changed
 

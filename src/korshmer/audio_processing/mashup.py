@@ -1664,18 +1664,22 @@ def _vocal_line(parts, stems, bar, beat, total):
 
 
 def render(parts, stems):
+    from korshmer.audio_processing import mashup_band
+
     beat = stems.beat
     bar = int(round(beat * stems.bar_beats))
     total = sum(p.bars for p in parts) * bar
     music = _music_bed(parts, stems, bar, beat, total)
     vocal = _vocal_line(parts, stems, bar, beat, total)
+    backing = mashup_band.fill(parts, stems, music, vocal, bar)
+    music = backing.audio
     music = with_risers(ducked(music, vocal), parts, bar, beat)
     out = music + vocal
     opening = min(bar, total)
     out[:opening] *= _ramp(opening, True)[:, None]
     closing = min(parts[-1].bars * bar, total)
     out[total - closing :] *= _ramp(closing, False)[:, None]
-    return limited(out), music, vocal
+    return limited(out), music, vocal, backing
 
 
 def ducked(music, vocal):
@@ -1864,7 +1868,7 @@ def build_mashup(takes, bar_beats=BAR_BEATS, folder=None, step=None):
         bar_beats,
         lambda done: step(pieces + done, 2 * pieces),
     )
-    out, music, vocal = render(parts, stems)
+    out, music, vocal, backing = render(parts, stems)
     report = report_of(
         parts, chosen, out, music, vocal, target_bpm, bar_beats, left_out
     )
@@ -1874,6 +1878,9 @@ def build_mashup(takes, bar_beats=BAR_BEATS, folder=None, step=None):
     ).hexdigest()[:6]
     target_path = clip_polish.fixed_clip_path(paths[0], f"{TAG}{mark}", folder)
     clip_polish._write(target_path, out, SAMPLE_RATE)
+    report["added"] = backing.report()
+    if backing.notes is not None:
+        backing.notes.write(os.path.splitext(target_path)[0] + ".mid")
     report_path = os.path.splitext(target_path)[0] + ".json"
     with open(report_path, "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=2, ensure_ascii=False)
@@ -1917,6 +1924,13 @@ def summary(result):
         f"over the music of {_listed(result.players)} in {result.parts} parts"
     ]
     said.extend(speed_notes(result.report.get("tempo_changes", {})))
+    added = result.report.get("added", {})
+    if added.get("bars"):
+        layers = added["layers"]
+        played = " and ".join(
+            filter(None, (", ".join(layers[:-1]), layers[-1]))
+        )
+        said.append(f"{played} added in {added['bars']} weak bars")
     if result.left_out:
         said.append(f"{_listed(result.left_out)} left out, too far in tempo")
     if result.unheard:
