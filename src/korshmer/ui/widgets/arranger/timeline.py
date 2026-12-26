@@ -1361,7 +1361,6 @@ class ArrangerTimeline(QWidget):
         return [
             (label, lambda _=False, run=run: run(clip_id))
             for label, run in (
-                (MAKE_MUSIC_LABEL, self.make_music),
                 (CLIP_ALIGN_LABEL, self.align_clip_to_beat),
                 (CLIP_NOISE_LABEL, self.remove_clip_noise),
                 (CLIP_QUALITY_LABEL, self.improve_clip_quality),
@@ -1380,9 +1379,7 @@ class ArrangerTimeline(QWidget):
     def music_running(self):
         return self._music is not None
 
-    def _music_songs(self, clip_id):
-        if clip_id is not None:
-            return self.mashup_clip_ids(clip_id)
+    def _music_songs(self):
         for chosen in (
             self.track_panel.selected_clip_ids(),
             self.piano_roll._selected_clip_ids(),
@@ -1395,11 +1392,11 @@ class ArrangerTimeline(QWidget):
         )
         return [clip.id for clip in heard]
 
-    def make_music(self, clip_id=None):
+    def make_music(self):
         self.piano_roll.sync_model_from_scene()
         songs = [
             ident
-            for ident in self._music_songs(clip_id)
+            for ident in self._music_songs()
             if self.model.clip_by_id(ident) is not None
         ]
         if not songs:

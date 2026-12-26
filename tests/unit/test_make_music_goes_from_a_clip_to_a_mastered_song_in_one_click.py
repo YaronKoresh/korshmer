@@ -172,23 +172,6 @@ def test_one_selected_song_among_several_does_not_narrow_the_mashup(
     assert set(calls[0][1]) == {clip.id for clip in clips}
 
 
-def test_a_right_clicked_song_among_several_is_remixed_alone(
-    qapp, tmp_path, monkeypatch
-):
-    timeline = _timeline(qapp)
-    clips = [
-        timeline.add_audio_clip(_wav(tmp_path / f"s{n}.wav"), 3.0 * n)
-        for n in range(3)
-    ]
-    timeline.piano_roll.scene.clearSelection()
-    calls = _staged(timeline, monkeypatch)
-
-    timeline.make_music(clips[1].id)
-    _finish(timeline)
-
-    assert calls[0][:2] == ("remix", clips[1].id)
-
-
 def test_only_the_selected_songs_are_mashed_up(qapp, tmp_path, monkeypatch):
     timeline = _timeline(qapp)
     clips = [
@@ -249,7 +232,7 @@ def test_a_step_waits_for_the_result_of_the_step_before_it(
 
 def test_a_failing_step_stops_the_rest(qapp, tmp_path, monkeypatch):
     timeline = _timeline(qapp)
-    clip = timeline.add_audio_clip(_wav(tmp_path / "me.wav"), 0.0)
+    timeline.add_audio_clip(_wav(tmp_path / "me.wav"), 0.0)
     calls = _staged(timeline, monkeypatch)
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
 
@@ -264,7 +247,7 @@ def test_a_failing_step_stops_the_rest(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(timeline, "fix_clip_automatically", broken)
     _said, ready = _listen(timeline)
 
-    timeline.make_music(clip.id)
+    timeline.make_music()
     _finish(timeline)
 
     assert [call[0] for call in calls] == ["remix", "fix"]
@@ -281,13 +264,13 @@ def test_an_empty_editor_asks_for_a_recording_or_a_song(qapp):
     assert ready == []
 
 
-def test_make_music_is_one_button_and_the_first_clip_action(qapp, tmp_path):
+def test_make_music_is_a_button_and_not_a_clip_action(qapp, tmp_path):
     timeline = _timeline(qapp)
     clip = timeline.add_audio_clip(_wav(tmp_path / "me.wav"), 0.0)
 
     labels = [label for label, _run in timeline.clip_actions(clip.id)]
 
-    assert labels[0] == "Make Music"
+    assert "Make Music" not in labels
     assert {"Make a Remix", "Make a Mashup", "Fix Clip Automatically"} <= set(
         labels
     )
