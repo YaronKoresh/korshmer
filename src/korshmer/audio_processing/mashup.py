@@ -1567,7 +1567,10 @@ def _follows(before, part, kind):
     )
 
 
-def _music_bed(parts, stems, bar, beat, total):
+def _music_bed(parts, stems, bar, beat, total, made=None):
+    from korshmer.audio_processing import mashup_breaks
+
+    made = made or mashup_breaks.counts()
     out = np.zeros((total, 2), dtype=np.float32)
     fade = int(CROSSFADE_BEATS * beat)
     scratch = int(SCRATCH_BEATS * beat)
@@ -1600,6 +1603,7 @@ def _music_bed(parts, stems, bar, beat, total):
                 0.0,
                 stems.vocal_peak(part.music),
             )
+        piece = mashup_breaks.mended_music(piece, lo, bar, beat, made)
         levels.append(part_level_db(piece[lo : lo + length]))
         changes = lo and before.music != part.music
         cue = piece[: lo + scratch].copy() if changes else None
@@ -1651,7 +1655,10 @@ def scratch_cue(record, length, level, turn=0):
     return (heard * (wanted / (_rms(heard) + 1e-9))).astype(np.float32)
 
 
-def _vocal_line(parts, stems, bar, beat, total):
+def _vocal_line(parts, stems, bar, beat, total, made=None):
+    from korshmer.audio_processing import mashup_breaks
+
+    made = made or mashup_breaks.counts()
     out = np.zeros((total, 2), dtype=np.float32)
     edge = int(VOCAL_FADE_S * SAMPLE_RATE)
     pickup = int(VOCAL_PICKUP_BEATS * beat)
@@ -1704,6 +1711,7 @@ def _vocal_line(parts, stems, bar, beat, total):
                 piece[first : first + entry] *= _ramp(
                     len(piece[first : first + entry]), True
                 )[:, None]
+        piece = mashup_breaks.clean_stops(piece, beat, made)
         hands_over = (
             after is not None
             and after.vocal is not None
@@ -1731,14 +1739,24 @@ def _vocal_line(parts, stems, bar, beat, total):
 
 
 def render(parts, stems):
-    from korshmer.audio_processing import mashup_band, mashup_voice
+    from korshmer.audio_processing import (
+        mashup_band,
+        mashup_breaks,
+        mashup_voice,
+    )
 
     beat = stems.beat
     bar = int(round(beat * stems.bar_beats))
     total = sum(p.bars for p in parts) * bar
-    music = _music_bed(parts, stems, bar, beat, total)
-    vocal = _vocal_line(parts, stems, bar, beat, total)
+    made = mashup_breaks.counts()
+    music = _music_bed(parts, stems, bar, beat, total, made)
+    vocal = _vocal_line(parts, stems, bar, beat, total, made)
     backing = mashup_band.fill(parts, stems, music, vocal, bar)
+    backing = replace(
+        backing,
+        scratches=backing.scratches + made["scratch"],
+        glitches=backing.glitches + made["glitch"],
+    )
     music = backing.audio
     vocal = mashup_voice.steadied(vocal)
     music = with_risers(ducked(music, vocal), parts, bar, beat)

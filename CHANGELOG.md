@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Make Music turns a recording or songs into mastered music in one click.
 - KORSHMER sets up graphics card acceleration by itself, also in built programs.
 - Make Music fits notes in the editor to the key, tempo and length of the audio.
+- Vocal stops in mashups fade or end in a scratch or glitch.
 - Separated vocals and music are rated, and a part that is not clean has its pauses turned down.
 - korshmer --help and --version print and exit without opening the studio.
 - Each track row starts with a handle that selects the track.
