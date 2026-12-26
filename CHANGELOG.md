@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Captions, disabled buttons and the record button are easier to read.
 - Chord and scale reports are written for songs named in any language.
 - korshmer --version prints no log lines before the version.
 - A damaged audio settings file is kept, not overwritten.

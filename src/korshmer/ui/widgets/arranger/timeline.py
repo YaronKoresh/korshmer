@@ -38,7 +38,12 @@ from korshmer.midi.performance_recorder import (
     PerformanceRecorder,
     open_input_port,
 )
-from korshmer.ui.styling import HAIRLINE_STRONG, SURFACE_CONTROL, TEXT_FAINT
+from korshmer.ui.styling import (
+    HAIRLINE_STRONG,
+    RECORD_INK,
+    SURFACE_CONTROL,
+    TEXT_FAINT,
+)
 from korshmer.ui.viewmodels.arranger_vm import ArrangerViewModel
 from korshmer.ui.viewmodels.editor_vm import (
     TempoNormalizeError,
@@ -633,7 +638,7 @@ class ArrangerTimeline(QWidget):
             f"""
             QPushButton {{
                 background-color: {SURFACE_CONTROL};
-                color: {MAT_ERROR};
+                color: {RECORD_INK};
                 border: 1px solid {HAIRLINE_STRONG};
                 border-radius: 15px;
                 font-weight: bold;
