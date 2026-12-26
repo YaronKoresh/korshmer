@@ -572,6 +572,9 @@ def test_the_app_loads_the_synth_once_its_window_is_shown(monkeypatch):
         def _preload_live_synth(self):
             pass
 
+        def _set_up_gpu(self):
+            pass
+
     class _App:
         def setFont(self, font):
             pass
@@ -600,7 +603,8 @@ def test_the_app_loads_the_synth_once_its_window_is_shown(monkeypatch):
 
     ((window,),) = [shown]
     assert timers == [
-        (app_main.LIVE_PRELOAD_DELAY_MS, window._preload_live_synth)
+        (app_main.LIVE_PRELOAD_DELAY_MS, window._preload_live_synth),
+        (app_main.LIVE_PRELOAD_DELAY_MS, window._set_up_gpu),
     ]
 
 

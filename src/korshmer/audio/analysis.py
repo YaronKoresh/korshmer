@@ -46,14 +46,13 @@ def analyse_tempo(audio_path):
 def run_demucs(audio_file, output_dir, model_name="htdemucs_6s"):
     import demucs.separate
 
-    from korshmer.processing.device import get_device_manager
+    from korshmer.processing.device import run_on_best_device
 
-    device = get_device_manager().select_device()
-    args = [
+    before = [
         "-n",
         model_name,
-        "-d",
-        device,
+    ]
+    after = [
         "-o",
         output_dir,
         "--int24",
@@ -63,7 +62,9 @@ def run_demucs(audio_file, output_dir, model_name="htdemucs_6s"):
         "0.1",
         audio_file,
     ]
-    demucs.separate.main(args)
+    run_on_best_device(
+        lambda device: demucs.separate.main([*before, "-d", device, *after])
+    )
 
 
 def pitch_shift_file(input_path, output_path, semitones=0, n_steps=None):

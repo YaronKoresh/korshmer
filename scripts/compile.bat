@@ -183,6 +183,9 @@ if not exist "build\korshmer.dist\korshmer.exe" (
     goto failed
 )
 
+python scripts\python_library.py build\korshmer.dist
+if errorlevel 1 goto failed
+
 echo.
 echo [SUCCESS] KORSHMER %APP_VERSION% was built in build\korshmer.dist
 call ".venv\Scripts\deactivate.bat"

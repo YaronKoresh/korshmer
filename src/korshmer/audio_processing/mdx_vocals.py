@@ -38,6 +38,10 @@ INPUT_PEAK = 0.9
 SILENT_BIN_COUNT = 3
 MDX_CHANNELS = 2
 GPU_PROVIDER = "CUDAExecutionProvider"
+DIRECTML = (
+    "DmlExecutionProvider",
+    {"performance_preference": "high_performance", "device_filter": "gpu"},
+)
 CPU_PROVIDER = "CPUExecutionProvider"
 MAX_OVERLAP = 0.9
 KARAOKE_MODEL_FILE = "UVR_MDXNET_KARA_2.onnx"
@@ -227,8 +231,11 @@ def ensure_mdx_model(
 def _default_providers():
     import onnxruntime as ort
 
-    if GPU_PROVIDER in ort.get_available_providers():
+    available = ort.get_available_providers()
+    if GPU_PROVIDER in available:
         return [GPU_PROVIDER, CPU_PROVIDER]
+    if DIRECTML[0] in available:
+        return [DIRECTML, CPU_PROVIDER]
     return [CPU_PROVIDER]
 
 
@@ -362,14 +369,20 @@ def separate_vocals(
     peak = float(np.max(np.abs(audio))) if audio.size else 0.0
     if peak <= 0.0:
         return np.zeros_like(audio)
-    session = _open_session(model_path, providers)
-    vocals = _demix(
-        audio * np.float32(INPUT_PEAK / peak),
-        session,
-        params,
-        progress,
-        should_stop,
-    )
+    audio = audio * np.float32(INPUT_PEAK / peak)
+    try:
+        session = _open_session(model_path, providers)
+        vocals = _demix(audio, session, params, progress, should_stop)
+    except InterruptedError:
+        raise
+    except Exception as exc:
+        if providers == [CPU_PROVIDER] or _default_providers() == [
+            CPU_PROVIDER
+        ]:
+            raise
+        logger.warning(f"Vocal model runs on the CPU now: {exc}")
+        session = _open_session(model_path, [CPU_PROVIDER])
+        vocals = _demix(audio, session, params, progress, should_stop)
     return (vocals * np.float32(peak / INPUT_PEAK)).astype(np.float32)
 
 

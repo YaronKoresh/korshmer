@@ -170,6 +170,7 @@ if %errorlevel% neq 0 (
     call ..\.venv\Scripts\deactivate.bat
     goto end_error
 )
+python -m korshmer.acceleration_setup
 call ..\.venv\Scripts\deactivate.bat
 
 echo.

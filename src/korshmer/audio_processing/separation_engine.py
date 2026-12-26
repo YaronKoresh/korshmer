@@ -115,7 +115,7 @@ def _specialist_stem(mix, member, stem, shifts, overlap, should_stop):
     from demucs.apply import apply_model
     from demucs.pretrained import get_model
 
-    from korshmer.processing.device import get_device_manager
+    from korshmer.processing.device import run_on_best_device
 
     _check_stop(should_stop)
     model = get_model(VOCAL_SPECIALIST_MODEL).models[member]
@@ -131,14 +131,16 @@ def _specialist_stem(mix, member, stem, shifts, overlap, should_stop):
     scale = max(float(reference.std()), MIN_STD)
     wav = (wav - reference.mean()) / scale
     with torch.no_grad():
-        sources = apply_model(
-            model,
-            wav[None],
-            shifts=shifts,
-            overlap=overlap,
-            split=True,
-            device=get_device_manager().select_device(),
-            **extra,
+        sources = run_on_best_device(
+            lambda device: apply_model(
+                model,
+                wav[None],
+                shifts=shifts,
+                overlap=overlap,
+                split=True,
+                device=device,
+                **extra,
+            )
         )[0]
     sources = sources * scale + reference.mean()
     return sources[model.sources.index(stem)].cpu().numpy()

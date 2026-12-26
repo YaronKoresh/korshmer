@@ -137,6 +137,17 @@ class DeviceContext:
         pass
 
 
+def run_on_best_device(work):
+    device = get_device_manager().select_device()
+    try:
+        return work(device)
+    except RuntimeError as exc:
+        if device == "cpu":
+            raise
+        _logger.warning(f"The {device} run failed ({exc}); using the cpu")
+    return work("cpu")
+
+
 _device_manager: DeviceManager | None = None
 _device_manager_lock = threading.Lock()
 

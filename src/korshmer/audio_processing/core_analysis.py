@@ -33,14 +33,13 @@ def run_demucs(
     validate_effect_number(overlap, "Demucs overlap", 0.0, 0.99)
     import demucs.separate
 
-    from korshmer.processing.device import get_device_manager
+    from korshmer.processing.device import run_on_best_device
 
-    device = get_device_manager().select_device()
-    args = [
+    before = [
         "-n",
         model_name,
-        "-d",
-        device,
+    ]
+    after = [
         "-o",
         output_dir,
         "--int24",
@@ -53,7 +52,9 @@ def run_demucs(
         audio_file,
     ]
     try:
-        demucs.separate.main(args)
+        run_on_best_device(
+            lambda device: demucs.separate.main([*before, "-d", device, *after])
+        )
     except SystemExit as exit_request:
         raise RuntimeError(
             f"Demucs failed: exit code {exit_request.code}"

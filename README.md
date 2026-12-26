@@ -83,9 +83,10 @@ Optional extras, installed with `pip install -e ".[name]"`:
 |-------|------|
 | `link` | Ableton Link tempo sync |
 | `ndi` | NDI video output |
-| `cuda` / `opencl` | GPU acceleration |
 | `test`, `lint`, `build` | Test tools, lint tools, Nuitka/PyInstaller/Briefcase |
 | `dev` | `test`, `lint` and `build` together |
+
+The graphics card is used without any extra. On Windows, `scripts\install.bat` or the first start of KORSHMER downloads what the card of this computer needs, checks that it works, and keeps it in `%LOCALAPPDATA%\korshmer\gpu`; the status line tells when it is ready. An NVIDIA card then runs both the stem separation and the vocal model, and an AMD or Intel card runs the vocal model. Macs use Metal for the stem separation, and Linux uses CUDA for it. When a card fails or runs out of memory, the same work continues on the processor. A built `korshmer.exe` does the same on every computer that runs it, so one build fits all cards. Keep the `pylib/` folder that the build puts beside `korshmer.exe`: the downloaded parts need it.
 
 # Build korshmer.exe yourself
 
@@ -102,7 +103,7 @@ scripts\compile.bat
 
 The script installs Nuitka if it is missing, downloads the AI models into `models/`, and compiles KORSHMER with the models, `fluidsynth/` and the icon included. The build takes a long time and needs several GB of free disk space. The result is the folder `build\korshmer.dist\`, with `korshmer.exe` inside it.
 
-Alternative: `poe build-exe` makes a PyInstaller build in the folder `dist/korshmer/`, with `korshmer.exe` inside it and `fluidsynth/` and `models/` (when the models were downloaded) copied beside it, and `poe build-exe-signed` also signs it. `python scripts/build_all.py --pyinstaller --onefile` makes the single file `dist/korshmer.exe` instead, which unpacks itself on every start and so starts more slowly, and copies `fluidsynth/` and `models/` into `dist/`.
+Alternative: `poe build-exe` makes a PyInstaller build in the folder `dist/korshmer/`, with `korshmer.exe` inside it and `fluidsynth/` and `models/` (when the models were downloaded) copied beside it, and `poe build-exe-signed` also signs it. `python scripts/build_all.py --pyinstaller --onefile` makes the single file `dist/korshmer.exe` instead, which unpacks itself on every start and so starts more slowly, and copies `fluidsynth/`, `models/` and `pylib/` into `dist/`.
 
 | Signing on | Set these environment variables |
 |------------|---------------------------------|
