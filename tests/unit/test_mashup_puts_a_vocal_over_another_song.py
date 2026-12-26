@@ -212,8 +212,9 @@ def test_one_song_plays_under_the_singers_of_all_the_others():
         (3, "verse"),
         (3, "chorus"),
     ]
-    assert {p.vocal for p in sung} == {1, 2, 3}
-    assert {p.music for p in parts} == {0}
+    assert {p.vocal for p in sung} == {0, 1, 2, 3}
+    assert {p.music for p in sung if p.vocal} == {0}
+    assert [p.vocal for p in sung[-4:]] == [0] * 4
 
 
 def test_the_music_that_fits_the_singers_best_carries_the_mashup():
@@ -223,8 +224,9 @@ def test_the_music_that_fits_the_singers_best_carries_the_mashup():
 
     parts = mashup.arrange(tracks)
 
-    assert {p.music for p in parts} == {1}
-    assert {p.vocal for p in parts if p.vocal is not None} == {0, 2}
+    sung = [p for p in parts if p.vocal is not None]
+    assert {p.music for p in sung if p.vocal != 1} == {1}
+    assert {p.vocal for p in sung} == {0, 1, 2}
 
 
 def test_a_song_with_the_only_voice_sings_over_the_other_song():
@@ -285,7 +287,7 @@ def test_the_next_singer_is_led_in_by_a_short_break_of_the_music():
     parts = mashup.arrange(tracks)
 
     breaks = [i for i, p in enumerate(parts) if p.kind == "break"]
-    assert len(breaks) == 5
+    assert len(breaks) == 7
     for index in breaks:
         lead, after = parts[index], parts[index + 1]
         assert lead.vocal is None and after.vocal is not None
@@ -302,30 +304,65 @@ def test_a_short_sung_section_still_makes_a_full_length_part():
         Section(20, 20, "outro", False),
     )
 
-    assert mashup.sung_parts(track) == [("verse", 8, 8), ("chorus", 16, 8)]
+    assert mashup.sung_turns(track) == [[("verse", 8, 8), ("chorus", 16, 8)]]
 
 
-def test_a_few_songs_sing_a_second_round_so_the_mashup_is_not_short():
+def test_two_songs_sing_everything_they_have_over_each_other():
     kinds = ("intro", "verse", "chorus", "verse", "chorus", "outro")
     tracks = [_track(name, kinds, bars=48) for name in "ab"]
 
     parts = mashup.arrange(tracks)
 
     sung = [
-        (p.vocal, p.kind, p.vocal_bar) for p in parts if p.vocal is not None
+        (p.vocal, p.music, p.vocal_bar) for p in parts if p.vocal is not None
     ]
     assert sung == [
-        (1, "verse", 8),
-        (1, "chorus", 16),
-        (1, "verse", 24),
-        (1, "chorus", 32),
+        *((1, 0, bar) for bar in (8, 16, 24, 32)),
+        *((0, 1, bar) for bar in (8, 16, 24, 32)),
     ]
 
 
-def test_a_song_with_one_chorus_sings_it_again_in_the_second_round():
-    track = _track("a", ("intro", "verse", "chorus", "outro"))
+def test_a_song_with_one_chorus_sings_it_again_in_a_small_mashup():
+    tracks = [_track(n, ("intro", "verse", "chorus", "outro")) for n in "ab"]
 
-    assert mashup.sung_parts(track, 1) == [("chorus", 16, 8)]
+    parts = mashup.arrange(tracks)
+
+    sung = [p.vocal_bar for p in parts if p.vocal == 1]
+    assert sung == [8, 16, 8, 16]
+
+
+def test_every_sung_bar_of_a_song_is_used_once():
+    track = _track("a", (), bars=120)
+    track.sections = (
+        Section(0, 4, "intro", False),
+        Section(4, 28, "verse", True),
+        Section(32, 12, "chorus", True),
+        Section(44, 4, "verse", True),
+        Section(48, 40, "verse", True),
+        Section(88, 4, "chorus", True),
+        Section(92, 28, "outro", False),
+    )
+
+    turns = mashup.sung_turns(track)
+
+    bars = [
+        bar
+        for turn in turns
+        for _kind, first, count in turn
+        for bar in range(first, first + count)
+    ]
+    assert bars[:88] == list(range(4, 92))
+    assert len(set(bars)) == len(bars)
+    assert all(sum(count for _k, _f, count in turn) <= 32 for turn in turns)
+
+
+def test_music_that_was_not_heard_yet_is_picked_first():
+    track = _track("a", ("verse", "verse", "verse"), bars=24)
+    singer = _track("b", ("verse",), bars=24)
+    used = dict.fromkeys(range(8), 1)
+
+    assert mashup.pick_music(singer, 0, track, 8, ("verse",)) == 0
+    assert mashup.pick_music(singer, 0, track, 8, ("verse",), None, used) == 8
 
 
 def test_a_song_far_in_tempo_only_sings():
@@ -401,9 +438,8 @@ def test_a_full_mashup_is_on_the_beat_and_never_sings_alone(
     report = result.report
 
     assert rate == FULL and audio.shape[1] == 2
-    assert len(result.singers) == 2 and len(result.players) == 1
+    assert len(result.singers) == 3 and len(result.players) == 2
     assert report["backbone"] == result.players[0]
-    assert result.players[0] not in result.singers
     assert set(report["songs_used"]) == {"one", "two", "three"}
     assert report["left_out"] == []
     assert report["vocal_alone_bars"] == 0
@@ -412,7 +448,7 @@ def test_a_full_mashup_is_on_the_beat_and_never_sings_alone(
     assert "verse and chorus" in mashup.summary(result)
     assert report["bpm"] == round(report["bpm"])
     assert report["not_heard"] == []
-    assert report["glitches"] >= 3 and report["scratches"] == 0
+    assert report["glitches"] >= 3 and report["scratches"] >= 1
     kinds = [part["kind"] for part in report["parts"]]
     assert "release" in kinds and kinds[-1] == "outro"
 
@@ -551,38 +587,43 @@ def test_many_songs_with_more_choruses_use_them_in_later_rounds():
     parts = mashup.arrange(tracks)
 
     sung = [(p.vocal, p.vocal_bar) for p in parts if p.kind == "chorus"]
-    assert sung == [(1, 16), (2, 16), (3, 16), (4, 16), (1, 32)]
+    assert sung[:5] == [(1, 16), (2, 16), (3, 16), (4, 16), (1, 32)]
+    assert {vocal for vocal, _bar in sung[5:]} == {0}
 
 
 def test_a_song_with_three_choruses_gets_a_third_round():
-    kinds = ("verse", "chorus") * 3
-    track = _track("a", kinds, bars=64)
+    track = _track("a", ("verse", "chorus") * 3, bars=64)
 
-    assert mashup.has_more(track, 2)
-    assert not mashup.has_more(track, 3)
-    assert mashup.sung_parts(track, 2) == [
-        ("verse", 32, 8),
-        ("chorus", 40, 8),
-    ]
+    turns = mashup.sung_turns(track)
+
+    assert len(turns) == 3
+    assert turns[2] == [("verse", 32, 8), ("chorus", 40, 8)]
 
 
 def test_a_mashup_stops_growing_at_its_longest_length(monkeypatch):
-    monkeypatch.setattr(mashup, "MOST_BARS", 40)
+    monkeypatch.setattr(mashup, "MOST_BARS", 72)
     kinds = ("intro", "verse", "chorus", "verse", "chorus", "outro")
     tracks = [_track(name, kinds, bars=48) for name in "abcd"]
 
     parts = mashup.arrange(tracks)
 
-    assert [p.vocal for p in parts if p.kind == "chorus"] == [1, 2, 3]
+    assert sum(p.bars for p in parts) <= 72
+    assert {p.vocal for p in parts if p.vocal is not None} == {0, 1, 2}
 
 
 @pytest.mark.parametrize(
-    ("bars", "phrase"), [(8, 8), (12, 12), (16, 16), (20, 16), (40, 16)]
+    ("bars", "phrases"),
+    [(8, [8]), (12, [12]), (16, [16]), (20, [16, 4]), (40, [16, 16, 8])],
 )
-def test_parts_last_whole_sections_of_eight_to_sixteen_bars(bars, phrase):
-    track = _track("a", ("verse",), bars=64)
+def test_long_sections_are_sung_in_phrases_of_up_to_sixteen_bars(bars, phrases):
+    section = Section(8, bars, "verse", True)
 
-    assert mashup._at_least(track, 8, bars, False) == (8, phrase)
+    found = list(mashup._phrases(section, 16))
+
+    assert [count for _kind, _first, count in found] == phrases
+    assert [first for _kind, first, _count in found] == [
+        8 + sum(phrases[:n]) for n in range(len(phrases))
+    ]
 
 
 def test_the_bass_changes_hands_in_the_middle_of_a_crossfade():

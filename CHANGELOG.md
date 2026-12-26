@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Mashups use all sung sections and keep the voice over the music.
 - Make Music turns a recording or songs into mastered music in one click.
 - Make Music fits notes in the editor to the key, tempo and length of the audio.
 - Separated vocals and music are rated, and a part that is not clean has its pauses turned down.

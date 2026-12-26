@@ -14,6 +14,7 @@ LAYERS = (DRUMS, BASS, CHORDS)
 LISTEN_RATE = 22050
 LISTEN_FFT = 2048
 LISTEN_HOP = 512
+LISTEN_BARS = 64
 HIT_MARGIN = 2.0
 BASS_HZ = (35.0, 180.0)
 CHORD_HZ = (350.0, 3000.0)
@@ -92,6 +93,18 @@ def _band_db(spectrum, band, bars, bar):
 
 
 def thin_bars(music, bar):
+    step = LISTEN_BARS * bar
+    heard = [
+        _thin_stretch(music[first : first + step], bar)
+        for first in range(0, len(music) // bar * bar, step)
+    ]
+    return {
+        layer: np.concatenate([part[layer] for part in heard])
+        for layer in LAYERS
+    }
+
+
+def _thin_stretch(music, bar):
     import librosa
 
     level = _bar_db(music, bar)

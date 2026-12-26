@@ -57,8 +57,10 @@ RELEASE_BARS = 4
 ARC_LIFT_DB = 2.0
 SMALL_CAST = 3
 SMALL_CAST_ROUNDS = 2
-MOST_ROUNDS = 3
-MOST_BARS = 288
+MOST_BARS = 384
+SHAPE_BARS = 288
+USED_MUSIC_COST = 0.1
+PLAY_ON_WORTH = 0.15
 PHRASE_BARS = (8, 16)
 SUNG_SHARE = 0.4
 LEVEL_FRAME = 1024
@@ -124,7 +126,7 @@ VOCAL_PICKUP_BEATS = 4
 VOCAL_REST_S = 0.15
 VOCAL_QUIET_SHARE = 0.03
 MUSIC_LUFS = -16.0
-VOCAL_UNDER_MUSIC_LU = 1.0
+VOCAL_OVER_MUSIC_LU = 1.0
 DUCK_DB = 1.0
 VOICE_DUCK_DB = 4.0
 VOICE_BAND_HZ = (300.0, 4000.0)
@@ -827,7 +829,7 @@ class Stems:
         if key not in self.gains:
             audio = self.tracks[index].audio[:, columns : columns + 2]
             level = lufs(audio)
-            wanted = MUSIC_LUFS - (VOCAL_UNDER_MUSIC_LU if columns == 0 else 0)
+            wanted = MUSIC_LUFS + (VOCAL_OVER_MUSIC_LU if columns == 0 else 0)
             self.gains[key] = (
                 10 ** ((wanted - level) / 20) if level > QUIET_LUFS else 1.0
             )
@@ -1005,7 +1007,15 @@ def music_level(track, first, bars):
     return float(np.mean(track.played[first : first + bars]))
 
 
-def pick_music(singer, sung_bar, player, bars, kinds, above=None):
+def times_used(used, first, bars):
+    if not used:
+        return 0.0
+    return sum(used.get(bar, 0) for bar in range(first, first + bars)) / bars
+
+
+def pick_music(
+    singer, sung_bar, player, bars, kinds, above=None, used=None, after=None
+):
     choices = []
     for kind in kinds:
         choices = [
@@ -1031,67 +1041,84 @@ def pick_music(singer, sung_bar, player, bars, kinds, above=None):
         choices,
         key=lambda f: (
             above is None or music_level(player, f, bars) >= above,
-            harmony(singer, sung_bar, player, f, bars),
+            harmony(singer, sung_bar, player, f, bars)
+            - USED_MUSIC_COST * times_used(used, f, bars)
+            + PLAY_ON_WORTH * (f == after),
             -f,
         ),
     )
 
 
-def _at_least(track, first, bars, grow_back, longest=LONGEST_PART_BARS):
-    wanted = max(PHRASE_BARS[0], min(longest, bars - bars % BLOCK_BARS))
-    start = first + bars - wanted if grow_back else first
-    if start < 0 or start + wanted > len(track.sung):
-        wanted = min(bars, longest)
-        start = first + bars - wanted if grow_back else first
-    return start, wanted
+def _grown(track, kind, first, bars):
+    if bars >= PHRASE_BARS[0]:
+        return kind, first, bars
+    more = PHRASE_BARS[0] - bars
+    ways = (first - more, first) if kind == "verse" else (first, first - more)
+    sung = {
+        bar
+        for section in track.sections
+        if section.sung
+        for bar in range(section.first, section.first + section.bars)
+    }
+    for start in ways:
+        added = set(range(start, start + bars + more)) - set(
+            range(first, first + bars)
+        )
+        if (
+            start >= 0
+            and start + bars + more <= len(track.sung)
+            and not added & sung
+        ):
+            return kind, start, bars + more
+    return kind, first, bars
 
 
-def has_more(track, turn):
-    choruses = [s for s in track.sections if s.sung and s.kind == "chorus"]
-    return turn == 0 or len(choruses) > turn
+def _phrases(section, longest):
+    lengths = []
+    left = section.bars
+    while left > longest:
+        rest = left - longest
+        lengths.append(longest if rest >= BLOCK_BARS else longest - BLOCK_BARS)
+        left -= lengths[-1]
+    lengths.append(left)
+    first = section.first
+    for bars in lengths:
+        yield section.kind, first, bars
+        first += bars
 
 
-def sung_parts(track, turn=0, longest=LONGEST_PART_BARS, with_verse=True):
-    sections = [s for s in track.sections if s.sung]
-    if not sections:
-        return []
-    turn = int(turn)
-    choruses = [s for s in sections if s.kind == "chorus"]
-    chorus = (
-        choruses[min(turn, len(choruses) - 1)] if choruses else sections[-1]
-    )
-    after = 0
+def sung_turns(track, longest=LONGEST_PART_BARS, with_verse=True):
+    most = longest * (2 if with_verse else 1)
+    turns = []
+    turn = []
+    for section in track.sections:
+        if not section.sung:
+            continue
+        for phrase in _phrases(section, longest):
+            part = _grown(track, *phrase)
+            bars = sum(bars for _kind, _first, bars in turn)
+            if turn and (turn[-1][0] == "chorus" or bars + part[2] > most):
+                turns.append(turn)
+                turn = []
+            turn.append(part)
     if turn:
-        earlier = choruses[min(turn, len(choruses)) - 1] if choruses else chorus
-        after = earlier.first + earlier.bars
-    verses = [
-        s
-        for s in sections
-        if s.kind == "verse" and after <= s.first < chorus.first
-    ]
-    parts = []
-    if verses and with_verse:
-        verse = verses[-1]
-        parts.append(
-            ("verse", *_at_least(track, verse.first, verse.bars, True, longest))
-        )
-    parts.append(
-        (
-            "chorus",
-            *_at_least(track, chorus.first, chorus.bars, False, longest),
-        )
-    )
-    return parts
+        turns.append(turn)
+    if not with_verse:
+        turns.sort(key=lambda parts: parts[-1][0] != "chorus")
+    return turns
 
 
-def music_for(singer, player, wanted):
-    starts, level, fits = [], None, []
+def music_for(singer, player, wanted, used=None):
+    starts, level, fits, after = [], None, [], None
     for kind, first, bars in wanted:
-        start = pick_music(singer, first, player, bars, MUSIC_FOR[kind], level)
+        start = pick_music(
+            singer, first, player, bars, MUSIC_FOR[kind], level, used, after
+        )
         if start is None:
             return None
         rises = level is None or music_level(player, start, bars) >= level
         level = music_level(player, start, bars)
+        after = start + bars
         starts.append(start)
         fits.append((rises, harmony(singer, first, player, start, bars)))
     return (
@@ -1102,7 +1129,7 @@ def music_for(singer, player, wanted):
 
 
 def turn_shape(count):
-    room = MOST_BARS - INTRO_BARS - OUTRO_BARS
+    room = min(MOST_BARS, SHAPE_BARS) - INTRO_BARS - OUTRO_BARS
     gap = BREAK_BARS + RELEASE_BARS
     shapes = (
         (LONGEST_PART_BARS, True),
@@ -1116,17 +1143,17 @@ def turn_shape(count):
     return shapes[-1]
 
 
-def _music_turn(tracks, singer, wanted, players, uses, last):
+def _music_turn(tracks, singer, wanted, players, used, last):
     best = None
     for player in players:
         if player == singer:
             continue
-        found = music_for(tracks[singer], tracks[player], wanted)
+        found = music_for(tracks[singer], tracks[player], wanted, used[player])
         if found is None:
             continue
         starts, rises, fit = found
         score = (
-            -uses[player],
+            -sum(used[player].values()),
             fit >= GOOD_FIT,
             player != last,
             rises,
@@ -1145,7 +1172,7 @@ def backbone_of(tracks, singers, players, longest, with_verse):
         for singer in singers:
             if singer == player:
                 continue
-            wanted = sung_parts(tracks[singer], 0, longest, with_verse)
+            wanted = sung_turns(tracks[singer], longest, with_verse)[0]
             found = music_for(tracks[singer], tracks[player], wanted)
             if found is None and len(wanted) > 1:
                 found = music_for(tracks[singer], tracks[player], wanted[-1:])
@@ -1157,6 +1184,55 @@ def backbone_of(tracks, singers, players, longest, with_verse):
         if best is None or score > best[0]:
             best = (score, player)
     return None if best is None else best[1]
+
+
+def in_rounds(tracks, singers, longest, with_verse):
+    turns = {i: sung_turns(tracks[i], longest, with_verse) for i in singers}
+    if len(singers) <= SMALL_CAST:
+        for own in turns.values():
+            own.extend(own[-1:] * (SMALL_CAST_ROUNDS - len(own)))
+    rounds = max(map(len, turns.values()), default=0)
+    return [
+        (singer, turns[singer][number])
+        for number in range(rounds)
+        for singer in singers
+        if number < len(turns[singer])
+    ]
+
+
+def _turn_of_parts(tracks, singer, wanted, players, used, parts):
+    last = parts[-1].music if parts else None
+    best = _music_turn(tracks, singer, wanted, players, used, last)
+    if best is None:
+        fits = [
+            part
+            for part in wanted
+            if _music_turn(tracks, singer, [part], players, used, last)
+        ]
+        for tried in (fits, fits[-1:]):
+            best = tried and _music_turn(
+                tracks, singer, tried, players, used, last
+            )
+            wanted = tried
+            if best:
+                break
+    if not best:
+        return []
+    _score, player, starts = best
+    made = []
+    if parts:
+        ended = parts[-1]
+        after = ended.music_bar + ended.bars
+        if music_holds(tracks[ended.music], after, RELEASE_BARS):
+            made.append(Part("release", RELEASE_BARS, ended.music, after))
+    lead = starts[0] - BREAK_BARS
+    if parts and music_holds(tracks[player], lead, BREAK_BARS):
+        made.append(Part("break", BREAK_BARS, player, lead))
+    made.extend(
+        Part(kind, bars, player, start, singer, first)
+        for (kind, first, bars), start in zip(wanted, starts, strict=True)
+    )
+    return made
 
 
 def arrange(tracks):
@@ -1174,47 +1250,38 @@ def arrange(tracks):
     backbone = backbone_of(tracks, singers, players, longest, with_verse)
     if backbone is None:
         return []
-    players = [backbone]
-    singers = [i for i in singers if i != backbone]
-    singers.sort(key=lambda i: tracks[i].drive)
-    longest, with_verse = turn_shape(len(singers))
-    uses = dict.fromkeys(players, 0)
+    others = [i for i in players if i != backbone]
+    leads = [i for i in singers if i != backbone]
+    leads.sort(key=lambda i: tracks[i].drive)
+    longest, with_verse = turn_shape(len(leads))
+    turns = in_rounds(tracks, leads, longest, with_verse)
+    swapped = []
+    if backbone in singers and others:
+        second = backbone_of(tracks, [backbone], others, longest, with_verse)
+        if second is not None:
+            swapped = in_rounds(tracks, [backbone], longest, with_verse)
+    used = {i: {} for i in players}
+    share = MOST_BARS // (len(leads) + 1)
+    rooms = (
+        (turns, [backbone], MOST_BARS - (share if swapped else 0)),
+        (swapped, [second] if swapped else [], MOST_BARS),
+    )
     parts, turn_of = [], []
-    repeats = SMALL_CAST_ROUNDS if len(singers) <= SMALL_CAST else 1
-    turns = [
-        (singer, turn)
-        for turn in range(MOST_ROUNDS)
-        for singer in singers
-        if turn < repeats or has_more(tracks[singer], turn)
-    ]
     done = 0
-    for singer, again in turns:
-        if sum(part.bars for part in parts) >= MOST_BARS:
-            break
-        wanted = sung_parts(tracks[singer], again, longest, with_verse)
-        last = parts[-1].music if parts else None
-        best = _music_turn(tracks, singer, wanted, players, uses, last)
-        if best is None and len(wanted) > 1:
-            wanted = wanted[-1:]
-            best = _music_turn(tracks, singer, wanted, players, uses, last)
-        if best is None:
-            continue
-        _score, player, starts = best
-        uses[player] += 1
-        if parts:
-            ended = parts[-1]
-            after = ended.music_bar + ended.bars
-            if music_holds(tracks[ended.music], after, RELEASE_BARS):
-                parts.append(Part("release", RELEASE_BARS, ended.music, after))
-                turn_of.append(done - 1)
-        lead = starts[0] - BREAK_BARS
-        if parts and music_holds(tracks[player], lead, BREAK_BARS):
-            parts.append(Part("break", BREAK_BARS, player, lead))
-            turn_of.append(done)
-        for (kind, first, bars), start in zip(wanted, starts, strict=True):
-            parts.append(Part(kind, bars, player, start, singer, first))
-            turn_of.append(done)
-        done += 1
+    for wanted_turns, carriers, room in rooms:
+        for singer, wanted in wanted_turns:
+            made = _turn_of_parts(tracks, singer, wanted, carriers, used, parts)
+            bars = sum(part.bars for part in (*parts, *made))
+            full = parts and bars > room - INTRO_BARS - OUTRO_BARS
+            if full or not made:
+                continue
+            for part in made:
+                heard = used[part.music]
+                for bar in range(part.music_bar, part.music_bar + part.bars):
+                    heard[bar] = heard.get(bar, 0) + 1
+                turn_of.append(done - (part.kind == "release"))
+            parts.extend(made)
+            done += 1
     if not parts:
         return []
     parts = [
@@ -1664,7 +1731,7 @@ def _vocal_line(parts, stems, bar, beat, total):
 
 
 def render(parts, stems):
-    from korshmer.audio_processing import mashup_band
+    from korshmer.audio_processing import mashup_band, mashup_voice
 
     beat = stems.beat
     bar = int(round(beat * stems.bar_beats))
@@ -1673,7 +1740,9 @@ def render(parts, stems):
     vocal = _vocal_line(parts, stems, bar, beat, total)
     backing = mashup_band.fill(parts, stems, music, vocal, bar)
     music = backing.audio
+    vocal = mashup_voice.steadied(vocal)
     music = with_risers(ducked(music, vocal), parts, bar, beat)
+    music = mashup_voice.under_voice(music, vocal)
     out = music + vocal
     opening = min(bar, total)
     out[:opening] *= _ramp(opening, True)[:, None]
