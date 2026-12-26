@@ -1295,19 +1295,52 @@ class EditorModel:
             self.tempo_map = _changing_tempo_map(pm)
         return float
 
-    def to_pretty_midi(self, tempo=None, respect_mute_solo=True):
+    def chosen_mix(self, track_ids, note_ids, clip_ids):
+        tracks, wanted, clips = set(track_ids), set(note_ids), set(clip_ids)
+        notes = [
+            note
+            for note in self.notes
+            if note.track_id in tracks or note.id in wanted
+        ]
+        used = {note.track_id for note in notes}
+        heard = [t for t in self.tracks.values() if t.id in used]
+        played = [c for c in self.clips if c.id in clips and c.path]
+        heard = [t for t in heard if not t.muted]
+        played = [c for c in played if not c.muted]
+        if any(item.solo for item in (*heard, *played)):
+            heard = [t for t in heard if t.solo]
+            played = [c for c in played if c.solo]
+        kept = {track.id for track in heard}
+        return heard, [n for n in notes if n.track_id in kept], played
+
+    def full_mix(self):
+        tracks = self.active_tracks()
+        kept = {track.id for track in tracks}
+        notes = [note for note in self.notes if note.track_id in kept]
+        used = {note.track_id for note in notes}
+        clips = {clip["id"] for clip in self.active_clips()}
+        return (
+            [track for track in tracks if track.id in used],
+            notes,
+            [clip for clip in self.clips if clip.id in clips],
+        )
+
+    def to_pretty_midi(
+        self, tempo=None, respect_mute_solo=True, tracks=None, notes=None
+    ):
         bpm = validate_bpm(tempo, default=self.tempo) if tempo else self.tempo
         if self.tempo_map is not None and abs(bpm - self.tempo) < 1e-6:
             pm = self.tempo_map.new_pretty_midi()
         else:
             pm = pretty_midi.PrettyMIDI(initial_tempo=bpm)
-        tracks = (
-            self.active_tracks()
-            if respect_mute_solo
-            else list(self.tracks.values())
-        )
+        if tracks is None:
+            tracks = (
+                self.active_tracks()
+                if respect_mute_solo
+                else list(self.tracks.values())
+            )
         grouped = {}
-        for note in self.notes:
+        for note in self.notes if notes is None else notes:
             grouped.setdefault(note.track_id, []).append(note)
         for track in tracks:
             notes = grouped.get(track.id)

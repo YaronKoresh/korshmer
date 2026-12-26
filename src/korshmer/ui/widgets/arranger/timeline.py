@@ -2768,6 +2768,26 @@ class ArrangerTimeline(QWidget):
             worker.wait(timeout_ms)
         QApplication.processEvents()
 
+    def mix_content(self):
+        self.piano_roll.sync_model_from_scene()
+        track_ids = self.track_panel.selected_track_ids()
+        note_ids = self.piano_roll._selected_note_ids()
+        clip_ids = [
+            *self.track_panel.selected_clip_ids(),
+            *self.piano_roll._selected_clip_ids(),
+        ]
+        chosen = bool(track_ids or note_ids or clip_ids)
+        tracks, notes, clips = (
+            self.model.chosen_mix(track_ids, note_ids, clip_ids)
+            if chosen
+            else self.model.full_mix()
+        )
+        midi = self.model.to_pretty_midi(
+            tempo=self.piano_roll.tempo, tracks=tracks, notes=notes
+        )
+        names = [item.name for item in (*tracks, *clips)]
+        return midi, [clip.to_dict() for clip in clips], names, chosen
+
     def get_audio_clips(self):
         self.piano_roll.sync_model_from_scene()
         return self.model.active_clips()
