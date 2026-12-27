@@ -34,9 +34,8 @@ FREE_BYTES = {"torch": 8 * 1024**3, "onnx": 1024**3}
 FAILED_FILE = "failed.txt"
 LOADING_TEXT = "Setting up GPU acceleration: {done}%"
 READY_TEXT = "GPU acceleration is ready and is used from now on"
-RESTART_TEXT = "GPU acceleration is ready: restart KORSHMER to use it"
 
-_running: list[subprocess.Popen] = []
+running: list[subprocess.Popen] = []
 
 
 def _run(command, timeout, folder=None):
@@ -53,20 +52,20 @@ def _run(command, timeout, folder=None):
         errors="replace",
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    _running.append(process)
+    running.append(process)
     try:
         output, _ = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         process.kill()
         output, _ = process.communicate()
     finally:
-        _running.remove(process)
+        running.remove(process)
     return process.returncode, output or ""
 
 
 @atexit.register
 def stop_running():
-    for process in list(_running):
+    for process in list(running):
         process.kill()
 
 
@@ -297,9 +296,8 @@ def set_up(on_status=print):
         except OSError as exc:
             _logger.warning(f"GPU support of {part} was not set up: {exc}")
     if added:
-        now = acceleration.activate()
-        everything = set(added) <= set(now)
-        on_status(READY_TEXT if everything else RESTART_TEXT)
+        acceleration.activate()
+        on_status(READY_TEXT)
     return added
 
 

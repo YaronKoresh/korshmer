@@ -28,6 +28,7 @@ def folder(monkeypatch, tmp_path):
     monkeypatch.setattr(acceleration, "installed_version", lambda _p: "2.0+cpu")
     monkeypatch.setitem(acceleration.PARTS, "torch", ("gpu_pack",))
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(acceleration, "_in_use", set())
     yield acceleration.gpu_folder()
     sys.modules.pop("gpu_pack", None)
 
@@ -71,7 +72,7 @@ def test_the_download_is_checked_and_then_used_at_once(monkeypatch, folder):
     assert setup.missing_parts() == {}
 
 
-def test_a_package_in_use_asks_for_a_restart(monkeypatch, folder):
+def test_a_package_in_use_waits_for_the_next_work(monkeypatch, folder):
     _served(monkeypatch)
     monkeypatch.setattr(setup, "_works", lambda _part, _folder: True)
     monkeypatch.setitem(sys.modules, "gpu_pack", types.ModuleType("gpu_pack"))
@@ -79,7 +80,8 @@ def test_a_package_in_use_asks_for_a_restart(monkeypatch, folder):
 
     setup.set_up(texts.append)
 
-    assert texts[-1] == setup.RESTART_TEXT
+    assert texts[-1] == setup.READY_TEXT
+    assert acceleration.waiting_parts() == ["torch"]
 
 
 def test_a_card_that_fails_the_check_is_not_tried_at_every_start(

@@ -1513,11 +1513,13 @@ def load_plugins():
 
 
 def check_gpu(argv=None):
-    from korshmer import acceleration_setup
+    from korshmer import acceleration_setup, gpu_process
 
     words = sys.argv[1:] if argv is None else argv
     if words[:1] == [acceleration_setup.CHECK_OPTION]:
         sys.exit(acceleration_setup.check(words[1]))
+    if words[:1] == [gpu_process.WORK_OPTION]:
+        sys.exit(gpu_process.work(words[1]))
 
 
 def read_command_line(argv=None):

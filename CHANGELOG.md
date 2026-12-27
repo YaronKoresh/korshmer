@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Separated vocals and music are rated, and a part that is not clean has its pauses turned down.
 - Export Mix uses the selection; single items name the file.
 - korshmer --help and --version print and exit without opening the studio.
+- Stem separation uses the graphics card without a restart.
 - Each track row starts with a handle that selects the track.
 - Editor playback has a room, glue compression and warmth, like an export.
 - The instrument list of a track is grouped by first letter.

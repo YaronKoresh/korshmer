@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from korshmer import gpu_process
 from korshmer.audio_processing import mdx_vocals
 from korshmer.audio_processing.stem_session import (
     _load_stereo_at_rate,
@@ -110,7 +111,25 @@ def _mdx_vocals(mix, mdx_overlap, report, should_stop):
     )
 
 
+def stem_job(mix, arguments, _progress):
+    return _specialist_stem(mix, should_stop=None, **arguments)
+
+
 def _specialist_stem(mix, member, stem, shifts, overlap, should_stop):
+    found = gpu_process.attempt(
+        "stem",
+        ("torch",),
+        mix,
+        {
+            "member": member,
+            "stem": stem,
+            "shifts": shifts,
+            "overlap": overlap,
+        },
+        should_stop=should_stop,
+    )
+    if found is not gpu_process.MISSING:
+        return found
     import torch
     from demucs.apply import apply_model
     from demucs.pretrained import get_model

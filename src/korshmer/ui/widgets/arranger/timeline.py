@@ -95,6 +95,7 @@ RECORD_STOP_LABEL = "■ STOP"
 WAVEFORM_DECODE_SLOTS = 2
 ZOOM_STEP = 1.25
 TOOLBAR_SPACING = 6
+TWO_ROWS_HEIGHT = 80
 EVEN_BPM_HELP = (
     "Even BPM: when a song changes tempo, move every note and audio clip "
     "onto one average tempo so the whole song sits on a single grid. "
@@ -106,6 +107,7 @@ CLIP_ALIGN_LABEL = "Align Clip to the Beat"
 CLIP_NOISE_LABEL = "Remove Background Noise"
 CLIP_QUALITY_LABEL = "Improve Level and Quality"
 CLIP_SPLIT_STAGE = "Splitting into vocals and music"
+CLIP_SPLIT_ON_CARD_STAGE = f"{CLIP_SPLIT_STAGE} on the graphics card"
 CLIP_ALL_LABEL = "Fix Clip Automatically"
 CLIP_TUNE_LABEL = "Tune the Voice"
 CLIP_EARLIER_LABEL = "Move Clip One Beat Earlier"
@@ -447,6 +449,16 @@ class ClipWaveformWorker(BackgroundThread):
             self.waveform_ready.emit(self.clip_id, waveform, duration)
 
 
+def split_stage(text):
+    from korshmer.audio_processing.mdx_vocals import VOCALS_ON_CARD_TEXT
+
+    return (
+        CLIP_SPLIT_ON_CARD_STAGE
+        if text == VOCALS_ON_CARD_TEXT
+        else CLIP_SPLIT_STAGE
+    )
+
+
 class ClipEditWorker(BackgroundThread):
     edit_ready = Signal(int, str, object)
     edit_failed = Signal(int, str, str)
@@ -687,6 +699,9 @@ class ArrangerTimeline(QWidget):
         self.btn_clear = MaterialButton("✕︎ Clear", "error")
         self.btn_clear.clicked.connect(self.clear_editor)
         self.btn_merge = MaterialButton("✚︎ Import/Merge MIDI", "tonal")
+        self.btn_merge.setToolTip(
+            "Open a MIDI file, or add its tracks to the ones in the editor"
+        )
         self.btn_merge.clicked.connect(self.import_merge_midi)
         self.btn_sync_play = MaterialButton("▶︎ Play Editor", "primary")
         self.btn_sync_play.clicked.connect(self.sync_and_play)
@@ -735,13 +750,20 @@ class ArrangerTimeline(QWidget):
             self.btn_layer_undo,
             self.btn_loop_clear,
             self.btn_clear,
-            self.btn_merge,
-            self.btn_sync_play,
-            self.btn_export_midi,
-            self.btn_export_mix,
-            self.btn_export_clip,
         ):
             button.setMinimumWidth(button.sizeHint().width())
+        self._toolbar_names = (
+            (self.btn_sync_play, self.btn_sync_play.text(), "▶︎ Play"),
+            (self.btn_merge, self.btn_merge.text(), "✚︎ MIDI"),
+            (self.btn_export_midi, self.btn_export_midi.text(), "⬇︎ MIDI"),
+            (self.btn_export_mix, self.btn_export_mix.text(), "♫ Mix"),
+            (self.btn_export_clip, self.btn_export_clip.text(), "🎬 Clip"),
+        )
+        for button, name, _short in self._toolbar_names:
+            button.setAccessibleName(name.split(maxsplit=1)[1])
+        self.btn_sync_play.setToolTip("Play the notes of the editor")
+        self.btn_export_midi.setToolTip("Save the notes as a MIDI file")
+        self._name_toolbar(short=False)
         for button in (
             self.btn_sync_play,
             self.btn_follow,
@@ -845,7 +867,19 @@ class ArrangerTimeline(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._fit_toolbar()
         self._place_placeholder()
+
+    def _name_toolbar(self, short):
+        for button, name, short_name in self._toolbar_names:
+            button.setText(short_name if short else name)
+            button.setMinimumWidth(button.sizeHint().width())
+
+    def _fit_toolbar(self):
+        self._name_toolbar(short=False)
+        height = self._toolbar.heightForWidth(self._toolbar.geometry().width())
+        if height > TWO_ROWS_HEIGHT:
+            self._name_toolbar(short=True)
 
     def _place_placeholder(self):
         label = getattr(self, "lbl_placeholder", None)
@@ -1728,13 +1762,14 @@ class ArrangerTimeline(QWidget):
             clip_stems,
             mashup,
         )
+        from korshmer.audio_processing.separation_engine import VOCALS_END
 
         sources = [
             (c.id, c.path, c.kind, c.name, c.offset, c.duration) for c in clips
         ]
         bar_beats = self.piano_roll.beats_per_bar
 
-        def parts_of(path, kind, cancelled):
+        def parts_of(path, kind, cancelled, progress):
             if kind in clip_stems.KINDS:
                 return {kind: path}
 
@@ -1742,6 +1777,7 @@ class ArrangerTimeline(QWidget):
                 return clip_stems.separate_clip_file(
                     source,
                     folder=folder,
+                    progress=progress,
                     should_stop=cancelled,
                     quality=mashup.STEM_QUALITY,
                 )
@@ -1765,7 +1801,12 @@ class ArrangerTimeline(QWidget):
                 step(MASHUP_LISTEN_STAGE, number, total)
                 song = mashup.song_of(path)
                 step(CLIP_SPLIT_STAGE, number, total)
-                parts = parts_of(path, kind, cancelled)
+
+                def split(fraction, text, number=number):
+                    done = number + min(1.0, fraction / VOCALS_END)
+                    report(split_stage(text), done, total)
+
+                parts = parts_of(path, kind, cancelled, split)
                 takes.append(
                     mashup.Take(
                         name,
@@ -1882,10 +1923,10 @@ class ArrangerTimeline(QWidget):
                 return []
 
         def job(report, cancelled):
-            def progress(fraction, _text):
+            def progress(fraction, text):
                 if cancelled():
                     raise clip_polish.ClipFixCancelled(CLIP_SPLIT_STAGE)
-                report(CLIP_SPLIT_STAGE, int(100 * fraction), 100)
+                report(split_stage(text), int(100 * fraction), 100)
 
             report(CLIP_SPLIT_STAGE, 0, 100)
             parts = separate(cancelled, progress)
@@ -2148,7 +2189,7 @@ class ArrangerTimeline(QWidget):
         def progress(fraction, text):
             if cancelled():
                 raise clip_polish.ClipFixCancelled(CLIP_SPLIT_STAGE)
-            report(CLIP_SPLIT_STAGE, int(100 * fraction), 100)
+            report(split_stage(text), int(100 * fraction), 100)
 
         report(CLIP_SPLIT_STAGE, 0, 100)
         from korshmer.audio_processing import stem_quality

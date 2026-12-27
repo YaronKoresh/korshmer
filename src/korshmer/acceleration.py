@@ -16,6 +16,9 @@ PARTS = {
 }
 
 
+_in_use: set[str] = set()
+
+
 class GpuFinder:
     def __init__(self, packages, folder):
         self.packages = packages
@@ -52,13 +55,24 @@ def is_ready(folder):
 
 def _use(part, folder):
     packages = PARTS[part]
+    if part in _in_use:
+        return True
     if packages[0] in sys.modules:
         return False
     sys.meta_path.insert(0, GpuFinder(packages, folder))
     library = str(PYTHON_LIBRARY)
     if PYTHON_LIBRARY.is_dir() and library not in sys.path:
         sys.path.append(library)
+    _in_use.add(part)
     return True
+
+
+def waiting_parts():
+    return [
+        part
+        for part in PARTS
+        if part not in _in_use and is_ready(part_folder(part))
+    ]
 
 
 def activate():

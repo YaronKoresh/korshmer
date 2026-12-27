@@ -19,6 +19,9 @@ class IdentitySession:
     def get_inputs(self):
         return [types.SimpleNamespace(name="input")]
 
+    def get_providers(self):
+        return [mv.CPU_PROVIDER]
+
     def run(self, _outputs, feed):
         self.calls += 1
         return [feed["input"].copy()]

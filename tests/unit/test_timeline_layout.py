@@ -105,11 +105,12 @@ def test_looper_buttons_only_show_while_loop_is_on():
         arranger.close()
 
 
-def test_toolbar_keeps_two_rows_at_1000px_with_a_wider_font():
+@pytest.mark.parametrize("spacing", [110, 150, 190])
+def test_toolbar_keeps_two_rows_at_1000px_with_a_wider_font(spacing):
     app = QApplication.instance()
     normal = app.font()
     wider = QFont(normal)
-    wider.setLetterSpacing(QFont.PercentageSpacing, 110)
+    wider.setLetterSpacing(QFont.PercentageSpacing, spacing)
     app.setFont(wider)
     try:
         arranger = ArrangerTimeline()
@@ -125,5 +126,21 @@ def test_toolbar_keeps_two_rows_at_1000px_with_a_wider_font():
             if name.startswith("btn_") and getattr(arranger, name).isVisible()
         }
         assert len(tops) <= 2
+    finally:
+        arranger.close()
+
+
+def test_the_toolbar_names_are_whole_when_there_is_room():
+    arranger = _shown(1000)
+    try:
+        full = "✚︎ Import/Merge MIDI"
+        arranger.resize(850, 600)
+        QApplication.processEvents()
+        assert arranger.btn_merge.text() == "✚︎ MIDI"
+        assert arranger.btn_merge.accessibleName() == "Import/Merge MIDI"
+        assert arranger.btn_merge.toolTip()
+        arranger.resize(1500, 600)
+        QApplication.processEvents()
+        assert arranger.btn_merge.text() == full
     finally:
         arranger.close()

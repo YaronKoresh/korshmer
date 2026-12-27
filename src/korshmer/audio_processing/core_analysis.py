@@ -1,6 +1,10 @@
+import os
+
 import librosa
 import numpy as np
 import soundfile as sf
+
+from korshmer import gpu_process
 
 from .basic_effects import trim_audio_silence as trim_file_or_audio
 from .tempo_estimation import estimate_tempo
@@ -26,11 +30,29 @@ def analyse_tempo(audio_path):
         return None
 
 
+def demucs_job(_audio, arguments, _progress):
+    run_demucs(**arguments)
+
+
 def run_demucs(
     audio_file, output_dir, model_name="htdemucs_6s", *, shifts=1, overlap=0.1
 ):
     validate_effect_integer(shifts, "Demucs shifts", 0, 16)
     validate_effect_number(overlap, "Demucs overlap", 0.0, 0.99)
+    found = gpu_process.attempt(
+        "demucs",
+        ("torch",),
+        (),
+        {
+            "audio_file": os.path.abspath(audio_file),
+            "output_dir": os.path.abspath(output_dir),
+            "model_name": model_name,
+            "shifts": shifts,
+            "overlap": overlap,
+        },
+    )
+    if found is not gpu_process.MISSING:
+        return
     import demucs.separate
 
     from korshmer.processing.device import run_on_best_device
