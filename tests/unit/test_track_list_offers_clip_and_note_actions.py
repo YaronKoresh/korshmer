@@ -17,7 +17,7 @@ from korshmer.ui.managers.context_menu import (
 from korshmer.ui.viewmodels.editor_vm import EditorModel
 from korshmer.ui.widgets.arranger.timeline import (
     CLIP_LATER_LABEL,
-    CLIP_REMIX_LABEL,
+    CLIP_SCRATCH_LABEL,
     ArrangerTimeline,
 )
 from korshmer.ui.widgets.arranger.track_panel import (
@@ -68,14 +68,14 @@ def test_a_clip_row_offers_the_actions_of_that_clip(studio):
     panel, model = studio
     ran = []
     panel.clip_actions = lambda clip_id: [
-        ("Make a Remix", lambda _=False: ran.append(clip_id))
+        ("Align", lambda _=False: ran.append(clip_id))
     ]
     second = panel.findChildren(ClipRow)[1]
 
     menu = panel.selection_menu(second.row_key)
-    next(a for a in menu.actions() if a.text() == "Make a Remix").trigger()
+    next(a for a in menu.actions() if a.text() == "Align").trigger()
 
-    assert texts(menu)[0] == "Make a Remix"
+    assert texts(menu)[0] == "Align"
     assert "Mute selected" not in texts(menu)
     assert ran == [model.clips[1].id]
 
@@ -168,7 +168,7 @@ def test_overlapping_clips_each_get_their_own_actions(monkeypatch):
     actions = dict(timeline.clip_actions(second.id))
     actions[CLIP_LATER_LABEL]()
 
-    assert CLIP_REMIX_LABEL in actions
+    assert CLIP_SCRATCH_LABEL in actions
     assert [label for label, _run in timeline.clip_actions(first.id)] == list(
         actions
     )

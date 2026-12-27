@@ -38,6 +38,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Captions, disabled buttons and the record button are easier to read.
 - Chord and scale reports are written for songs named in any language.
+- Mashups keep one loudness, every syllable on the grid; menu remixes removed.
+- Mashups keep one loudness and groove; Make Music replaces menu remixes.
 - korshmer --version prints no log lines before the version.
 - A damaged audio settings file is kept, not overwritten.
 - Mashups build from verse to chorus on one song's music.

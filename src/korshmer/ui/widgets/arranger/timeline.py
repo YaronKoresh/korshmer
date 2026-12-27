@@ -1410,8 +1410,6 @@ class ArrangerTimeline(QWidget):
                 (CLIP_BEST_TEMPO_LABEL, self.find_best_tempo),
                 (CLIP_GLITCH_LABEL, self.make_glitch_version),
                 (CLIP_SCRATCH_LABEL, self.make_scratch_version),
-                (CLIP_REMIX_LABEL, self.make_remix),
-                (CLIP_MASHUP_LABEL, self.make_mashup),
             )
         ]
 
@@ -1677,26 +1675,13 @@ class ArrangerTimeline(QWidget):
 
         return self._start_clip_version(clip_id, CLIP_SCRATCH_LABEL, SCRATCH)
 
-    def _ask_remix_choice(self):
-        from korshmer.midi_generation.composer import STYLE_CHOICES
-        from korshmer.ui.widgets.dialogs.remix import RemixDialog
-
-        dialog = RemixDialog(STYLE_CHOICES, parent=self)
-        if dialog.exec() != RemixDialog.DialogCode.Accepted:
-            return None
-        return dialog.choice()
-
-    def make_remix(self, clip_id, choice=None):
+    def make_remix(self, clip_id, choice):
         from korshmer.audio_processing.clip_stems import VOCALS
 
         self.piano_roll.sync_model_from_scene()
         clip = self.model.clip_by_id(clip_id)
         if clip is None or self.clip_edit_running(clip_id):
             return None
-        if choice is None:
-            choice = self._ask_remix_choice()
-            if choice is None:
-                return None
         changes_vocal = choice.new_tune or choice.structure
         if clip.kind == VOCALS and not changes_vocal:
             self.model.snapshot()

@@ -69,17 +69,12 @@ def _vocal(window, tmp_path, line=LINE, monkeypatch=None):
     return window.arranger.add_audio_clip(str(path), 0.0, kind="vocals")
 
 
-def _pick(window, monkeypatch, choice):
-    monkeypatch.setattr(window.arranger, "_ask_remix_choice", lambda: choice)
-
-
 def test_a_remix_adds_a_backing_in_the_chosen_style_under_the_vocal(
     window, tmp_path, monkeypatch
 ):
     clip = _vocal(window, tmp_path, monkeypatch=monkeypatch)
-    _pick(window, monkeypatch, RemixChoice(style="Pop"))
 
-    assert window.arranger.make_remix(clip.id) is True
+    assert window.arranger.make_remix(clip.id, RemixChoice(style="Pop")) is True
 
     model = window.arranger.model
     names = [track.name for track in model.tracks.values()]
@@ -98,33 +93,20 @@ def test_a_remixed_vocal_sits_above_its_new_backing(
 
     clip = _vocal(window, tmp_path, monkeypatch=monkeypatch)
     clip.gain, clip.balanced = 0.5, False
-    _pick(window, monkeypatch, RemixChoice(style="Pop"))
 
-    window.arranger.make_remix(clip.id)
+    window.arranger.make_remix(clip.id, RemixChoice(style="Pop"))
 
     vocal = window.arranger.model.clip_by_id(clip.id)
     assert vocal.balanced
     assert vocal.gain == pytest.approx(10 ** (REMIX_VOCAL_LIFT_DB / 20))
 
 
-def test_closing_the_style_choice_changes_nothing(
-    window, tmp_path, monkeypatch
-):
-    clip = _vocal(window, tmp_path, monkeypatch=monkeypatch)
-    _pick(window, monkeypatch, None)
-
-    window.arranger.make_remix(clip.id)
-
-    assert window.arranger.model.note_count() == 0
-
-
 def test_a_vocal_without_a_melody_gets_no_backing_and_a_reason(
     window, tmp_path, monkeypatch
 ):
     clip = _vocal(window, tmp_path, line=(), monkeypatch=monkeypatch)
-    _pick(window, monkeypatch, RemixChoice(style="EDM"))
 
-    window.arranger.make_remix(clip.id)
+    window.arranger.make_remix(clip.id, RemixChoice(style="EDM"))
 
     assert window.arranger.model.note_count() == 0
     assert any("no sung melody" in text for text in window.shown)
@@ -154,9 +136,8 @@ def test_a_remix_can_add_a_lead_and_a_new_structure(
 
     monkeypatch.setattr(generation, "compose", compose)
     choice = RemixChoice(style="Pop", lead=True, structure=True)
-    _pick(window, monkeypatch, choice)
 
-    window.arranger.make_remix(clip.id)
+    window.arranger.make_remix(clip.id, choice)
     window.arranger.wait_for_clip_edits()
     QApplication.processEvents()
 
@@ -191,9 +172,8 @@ def test_new_chords_around_a_sung_vocal_are_still_followed_by_the_backing(
     monkeypatch.setattr(mdx_vocals, "ensure_mdx_model", lambda **_kw: None)
     voice = _sung_line(tmp_path / "voice.wav")
     clip = window.arranger.add_audio_clip(voice, 0.0, kind="vocals")
-    _pick(window, monkeypatch, RemixChoice(style="Pop", new_tune=True))
 
-    window.arranger.make_remix(clip.id)
+    window.arranger.make_remix(clip.id, RemixChoice(style="Pop", new_tune=True))
     window.arranger.wait_for_clip_edits()
     QApplication.processEvents()
 

@@ -271,9 +271,8 @@ def test_make_music_is_a_button_and_not_a_clip_action(qapp, tmp_path):
     labels = [label for label, _run in timeline.clip_actions(clip.id)]
 
     assert "Make Music" not in labels
-    assert {"Make a Remix", "Make a Mashup", "Fix Clip Automatically"} <= set(
-        labels
-    )
+    assert not {"Make a Remix", "Make a Mashup"} & set(labels)
+    assert "Fix Clip Automatically" in labels
     assert timeline.btn_make_music.isVisible()
     assert timeline.btn_make_music.toolTip() == timeline_module.MAKE_MUSIC_TIP
 

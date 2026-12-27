@@ -7,7 +7,6 @@ from PySide6.QtWidgets import QApplication
 
 from korshmer.audio_processing import clip_polish, clip_stems, mashup
 from korshmer.audio_processing.mashup import Section, Song, Track
-from korshmer.ui.managers.context_menu import ContextMenuManager
 from korshmer.ui.widgets.arranger.timeline import ArrangerTimeline
 
 RATE = 22050
@@ -494,12 +493,7 @@ def _run_mashup(timeline, clip, monkeypatch, tmp_path, made):
     monkeypatch.setattr(mashup, "build_mashup", build)
     said = []
     timeline.clip_edit_status.connect(said.append)
-    item = timeline.piano_roll._clip_items[clip.id]
-    spot = timeline.piano_roll.mapFromScene(item.sceneBoundingRect().center())
-    menu = ContextMenuManager().create_piano_roll_menu(
-        None, timeline.clip_menu_actions(spot)
-    )
-    next(a for a in menu.actions() if a.text() == "Make a Mashup").trigger()
+    timeline.make_mashup(clip.id)
     timeline.wait_for_clip_edits()
     QApplication.processEvents()
     made.extend(asked)

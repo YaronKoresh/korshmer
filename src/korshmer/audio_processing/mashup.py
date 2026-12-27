@@ -766,11 +766,22 @@ def _resampled(audio, length):
     return _take(np.ascontiguousarray(out, dtype=np.float32), 0, length)
 
 
-def warp_beats(audio, times, target_bpm, shift, chunk=CHUNK_BEATS, voice=False):
+def warp_beats(
+    audio,
+    times,
+    target_bpm,
+    shift,
+    chunk=CHUNK_BEATS,
+    voice=False,
+    halves=None,
+    wanted_half=0.5,
+):
     beat = 60.0 / target_bpm * SAMPLE_RATE
     count = len(times) - 1
     total = int(round(count * beat))
-    if count > 0 and not shift:
+    if halves is not None and not np.any(np.isfinite(halves)):
+        halves = None
+    if count > 0 and not shift and halves is None:
         line = np.linspace(times[0], times[-1], count + 1)
         speed = (times[-1] - times[0]) * SAMPLE_RATE / max(1, total)
         if (
@@ -795,6 +806,12 @@ def warp_beats(audio, times, target_bpm, shift, chunk=CHUNK_BEATS, voice=False):
         ratio[: marks[lo] - first] = gaps[lo]
         for k in range(lo, hi):
             ratio[marks[k] - first : marks[k + 1] - first] = gaps[k]
+            if halves is not None and np.isfinite(halves[k]):
+                middle = marks[k] + round(halves[k] * (marks[k + 1] - marks[k]))
+                early = halves[k] / wanted_half
+                late = (1 - halves[k]) / (1 - wanted_half)
+                ratio[marks[k] - first : middle - first] *= early
+                ratio[middle - first : marks[k + 1] - first] *= late
         stretched = _stretched(piece, ratio, shift, voice)
         lead = int(round((marks[lo] - first) / gaps[lo]))
         early = int(JOIN_EARLY_S * SAMPLE_RATE)
@@ -823,6 +840,7 @@ class Stems:
         self.tones = {}
         self.leaks = {}
         self.even = {}
+        self.hits = {}
 
     def gain(self, index, columns):
         key = (index, columns)
@@ -912,18 +930,69 @@ class Stems:
             )
         return self.leaks[index]
 
-    def get(self, index, columns, bar, before, length, counted=True):
+    def heard(self, index, columns):
+        from korshmer.audio_processing import mashup_feel
+
+        key = (index, columns)
+        if key not in self.hits:
+            track = self.tracks[index]
+            times, weights = mashup_feel.hits_of(
+                track.audio[:, columns : columns + 2]
+            )
+            feel = mashup_feel.feel_of(times, weights, self.steady(index))
+            self.hits[key] = times, weights, feel
+        return self.hits[key]
+
+    def halves(self, index, player, times):
+        from korshmer.audio_processing import mashup_feel
+
+        if player is None or player == index:
+            return None, 0.5
+        hits, weights, own = self.heard(index, 0)
+        wanted = self.heard(player, 2)[2]
+        found = mashup_feel.halves(hits, weights, times, own, wanted)
+        return found, wanted or 0.5
+
+    def slots(self, player):
+        from korshmer.audio_processing import mashup_grid
+
+        return mashup_grid.slots_for(self.heard(player, 2)[2])
+
+    def steady(self, index):
+        from korshmer.audio_processing import mashup_grid
+
+        if index not in self.even:
+            track = self.tracks[index]
+            self.even[index] = mashup_grid.in_phase(
+                even_beats(track.beats), _grid_audio(track)
+            )
+        return self.even[index]
+
+    def get(
+        self,
+        index,
+        columns,
+        bar,
+        before,
+        length,
+        counted=True,
+        player=None,
+    ):
         track = self.tracks[index]
         at = track.downbeat + bar * self.bar_beats
         first = at - int(math.ceil(before / self.beat)) - 1
         last = at + int(math.ceil((length - before) / self.beat)) + 1
-        if index not in self.even:
-            self.even[index] = even_beats(track.beats)
-        times = beat_times(track, first, last, self.even[index])
+        times = beat_times(track, first, last, self.steady(index))
         audio = track.audio[:, columns : columns + 2]
         chunk = VOCAL_CHUNK_BEATS if columns == 0 else CHUNK_BEATS
         out = warp_beats(
-            audio, times, self.bpm, track.shift, chunk, columns == 0
+            audio,
+            times,
+            self.bpm,
+            track.shift,
+            chunk,
+            columns == 0,
+            *self.halves(index, player, times),
         )
         if counted:
             self.done += 1
@@ -1656,7 +1725,7 @@ def scratch_cue(record, length, level, turn=0):
 
 
 def _vocal_line(parts, stems, bar, beat, total, made=None):
-    from korshmer.audio_processing import mashup_breaks
+    from korshmer.audio_processing import mashup_breaks, mashup_grid
 
     made = made or mashup_breaks.counts()
     out = np.zeros((total, 2), dtype=np.float32)
@@ -1684,7 +1753,15 @@ def _vocal_line(parts, stems, bar, beat, total, made=None):
                 else tail
             )
         piece = stems.get(
-            part.vocal, 0, part.vocal_bar, early, early + length + room
+            part.vocal,
+            0,
+            part.vocal_bar,
+            early,
+            early + length + room,
+            player=part.music,
+        )
+        piece = mashup_grid.seated(
+            piece, beat, mashup_grid.everywhere(stems.slots(part.music))
         )
         peak = stems.vocal_peak(part.vocal)
         end = breath_after(piece, early + length, len(piece), peak)
@@ -1738,6 +1815,23 @@ def _vocal_line(parts, stems, bar, beat, total, made=None):
     return out
 
 
+def _line_on_grid(vocal, parts, stems):
+    from korshmer.audio_processing import mashup_grid
+
+    slots = [
+        stems.slots(part.music)
+        for part in parts
+        for _beat in range(part.bars * stems.bar_beats)
+    ]
+    if not slots:
+        return vocal
+
+    def slots_at(number):
+        return slots[min(max(number, 0), len(slots) - 1)]
+
+    return mashup_grid.seated(vocal, stems.beat, slots_at, 0)
+
+
 def render(parts, stems):
     from korshmer.audio_processing import (
         mashup_band,
@@ -1758,14 +1852,15 @@ def render(parts, stems):
         glitches=backing.glitches + made["glitch"],
     )
     music = backing.audio
-    vocal = mashup_voice.steadied(vocal)
+    vocal = _line_on_grid(mashup_voice.steadied(vocal), parts, stems)
     music = with_risers(ducked(music, vocal), parts, bar, beat)
     music = mashup_voice.under_voice(music, vocal)
-    out = music + vocal
+    out = mashup_voice.evened(music + vocal)
     opening = min(bar, total)
     out[:opening] *= _ramp(opening, True)[:, None]
     closing = min(parts[-1].bars * bar, total)
     out[total - closing :] *= _ramp(closing, False)[:, None]
+    out = mashup_voice.with_headroom(out, LIMIT_DB)
     return limited(out), music, vocal, backing
 
 
