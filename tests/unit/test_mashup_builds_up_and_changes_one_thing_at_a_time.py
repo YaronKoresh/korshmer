@@ -57,8 +57,10 @@ def test_a_singer_stops_and_the_music_plays_on_before_the_next_singer():
         for i, p in enumerate(parts[:-2])
         if p.kind == "chorus" and parts[i + 1].vocal is None
     ]
-    assert len(ends) == 7
-    for index in ends:
+    back = [i for i in ends if parts[i + 2].vocal is not None]
+    assert [parts[i + 2].kind for i in back] == ["chorus", "bridge"]
+    assert len(ends) - len(back) == 7
+    for index in set(ends) - set(back):
         chorus, alone, lead, sung = parts[index : index + 4]
         assert alone.kind == "release" and alone.vocal is None
         assert alone.music == chorus.music
@@ -84,7 +86,8 @@ def test_many_songs_all_sing_in_shorter_turns(count, phrase):
 
     assert {p.vocal for p in parts if p.vocal is not None} == set(range(count))
     assert {p.music for p in parts if p.vocal} == {0}
-    assert {p.bars for p in parts if p.vocal is not None} == {phrase}
+    sung = [p for p in parts if p.vocal is not None and p.kind != "bridge"]
+    assert {p.bars for p in sung} == {phrase}
     assert sum(p.bars for p in parts) <= mashup.MOST_BARS
 
 

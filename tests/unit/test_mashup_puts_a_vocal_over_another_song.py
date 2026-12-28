@@ -213,7 +213,8 @@ def test_one_song_plays_under_the_singers_of_all_the_others():
     ]
     assert {p.vocal for p in sung} == {0, 1, 2, 3}
     assert {p.music for p in sung if p.vocal} == {0}
-    assert [p.vocal for p in sung[-4:]] == [0] * 4
+    assert [p.vocal for p in sung[-6:-2]] == [0] * 4
+    assert [p.kind for p in sung[-2:]] == ["bridge", "chorus"]
 
 
 def test_the_music_that_fits_the_singers_best_carries_the_mashup():
@@ -318,6 +319,7 @@ def test_two_songs_sing_everything_they_have_over_each_other():
     assert sung == [
         *((1, 0, bar) for bar in (8, 16, 24, 32)),
         *((0, 1, bar) for bar in (8, 16, 24, 32)),
+        *((1, 0, 16), (1, 0, 16)),
     ]
 
 
@@ -327,7 +329,7 @@ def test_a_song_with_one_chorus_sings_it_again_in_a_small_mashup():
     parts = mashup.arrange(tracks)
 
     sung = [p.vocal_bar for p in parts if p.vocal == 1]
-    assert sung == [8, 16, 8, 16]
+    assert sung == [8, 16, 8, 16, 16, 16]
 
 
 def test_every_sung_bar_of_a_song_is_used_once():
@@ -477,7 +479,7 @@ def _run_mashup(timeline, clip, monkeypatch, tmp_path, made):
     monkeypatch.setattr(mashup, "song_of", lambda path: Song(120.0))
     asked = []
 
-    def build(takes, bar_beats, folder=None, step=None):
+    def build(takes, bar_beats, folder=None, step=None, split=None):
         asked.append(takes)
         target = clip_polish.fixed_clip_path(takes[0].vocal, "mashup")
         sf.write(target, np.zeros((RATE, 2)), RATE)
@@ -581,8 +583,11 @@ def test_many_songs_with_more_choruses_use_them_in_later_rounds():
     parts = mashup.arrange(tracks)
 
     sung = [(p.vocal, p.vocal_bar) for p in parts if p.kind == "chorus"]
-    assert sung[:5] == [(1, 16), (2, 16), (3, 16), (4, 16), (1, 32)]
-    assert {vocal for vocal, _bar in sung[5:]} == {0}
+    hook = sung[-1]
+    assert sung[:3] == [(1, 16), (2, 16), (3, 16)]
+    assert sung[3] == hook and hook in sung[:3]
+    assert sung[4:6] == [(4, 16), (1, 32)]
+    assert {vocal for vocal, _bar in sung[6:-1]} == {0}
 
 
 def test_a_song_with_three_choruses_gets_a_third_round():

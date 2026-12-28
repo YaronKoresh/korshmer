@@ -91,11 +91,16 @@ def _peaks_held(vocal, ceiling_db):
     return np.ascontiguousarray(held / room, dtype=np.float32)
 
 
-def evened(audio):
+def evened(audio, planned_db=None, bar=None):
     levels = _frames_db(audio)
     if len(levels) < _frames_in(2 * EVEN_S):
         return audio
-    around = _phrase_db(levels, np.ones(len(levels), dtype=bool), EVEN_S)
+    everywhere = np.ones(len(levels), dtype=bool)
+    around = _phrase_db(levels, everywhere, EVEN_S)
+    if planned_db is not None:
+        frames = np.arange(len(levels)) * len(audio) / len(levels) / bar
+        at = np.minimum(frames.astype(np.int64), len(planned_db) - 1)
+        around = around - _phrase_db(planned_db[at], everywhere, EVEN_S)
     usual = float(np.percentile(around, 70))
     gains = np.clip(EVEN_SHARE * (usual - around), -MOST_EVEN_DB, MOST_EVEN_DB)
     gains = np.where(around > usual - EVEN_FLOOR_DB, gains, 0.0)

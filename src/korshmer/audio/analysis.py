@@ -10,6 +10,7 @@ from korshmer.audio_processing.tempo_estimation import estimate_tempo
 from korshmer.audio_processing.validation import (
     validate_pitch_shift_semitones,
 )
+from korshmer.processing import spectra
 
 
 def trim_audio_silence(audio_or_path, dir_name_or_sr=None, top_db=24):
@@ -68,7 +69,6 @@ def run_demucs(audio_file, output_dir, model_name="htdemucs_6s"):
 
 
 def pitch_shift_file(input_path, output_path, semitones=0, n_steps=None):
-
     shift = n_steps if n_steps is not None else semitones
     validate_pitch_shift_semitones(shift)
 
@@ -80,7 +80,7 @@ def pitch_shift_file(input_path, output_path, semitones=0, n_steps=None):
 def estimate_meter(audio_path):
     try:
         y, sr = librosa.load(audio_path, duration=30, sr=None)
-        onset_env = librosa.onset.onset_strength(y=y, sr=sr)
+        onset_env = spectra.onset_strength(y=y, sr=sr)
         tempo = librosa.feature.tempo(onset_envelope=onset_env, sr=sr)[0]
         pulse = librosa.beat.plp(
             onset_envelope=onset_env,

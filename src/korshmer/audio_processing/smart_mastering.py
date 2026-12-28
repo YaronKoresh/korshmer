@@ -453,6 +453,28 @@ class SmartMasteringConfig:
     keep_dynamics: float = 1.0
 
 
+FINISHED_RECORDS = {
+    "target_lufs": -10.5,
+    "correction_strength": 0.35,
+    "max_correction_db": 3.0,
+    "max_treble_boost_db": 1.0,
+    "final_match_db": 1.0,
+    "bass_db": 0.5,
+    "warmth_db": 0.5,
+    "presence_db": 0.5,
+    "mud_db": -1.0,
+    "air_db": 0.0,
+    "exciter_mix": 0.0,
+    "bass_enhance_mix": 0.0,
+    "bass_mono_hz": 100.0,
+    "stereo_width": 1.0,
+    "max_side_ratio": None,
+    "groove_pump_db": 0.0,
+    "groove_kick_db": 0.0,
+    "groove_bass_duck_db": 0.0,
+}
+
+
 @passthrough_empty_audio
 def resample(y, sr, target_sr=44100):
     validate_sample_rate(sr)
@@ -695,7 +717,6 @@ def _saturate_analog_warmth(
 ) -> np.ndarray:
 
     def curve(x):
-
         xd = x * drive
         return np.tanh(xd) + 0.14 * xd * np.abs(xd) / (1.0 + np.abs(xd))
 

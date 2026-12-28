@@ -3,7 +3,7 @@ import json
 import os
 import sys
 
-from korshmer.audio_processing import clip_stems, mashup
+from korshmer.audio_processing import clip_stems, mashup, mashup_tension
 
 
 def _separate(path, folder):
@@ -99,7 +99,11 @@ def main(argv=None):
     takes = takes_of(args.songs, args.stems)
     step = progress_printer()
     result = mashup.build_mashup(
-        takes, args.bar_beats, folder=args.out, step=step
+        takes,
+        args.bar_beats,
+        folder=args.out,
+        step=step,
+        split=mashup_tension.split_by_model,
     )
     step(1, 1)
     files = {

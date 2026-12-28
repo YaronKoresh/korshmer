@@ -1,6 +1,7 @@
 import numpy as np
 
 from korshmer.audio_processing import mashup
+from korshmer.processing import spectra
 
 STRAIGHT = 0.5
 STRAIGHT_AT = (0.43, 0.57)
@@ -15,10 +16,9 @@ STRONGEST_PERCENTILE = 99
 
 
 def hits_of(audio):
-    import librosa
     from scipy.signal import find_peaks
 
-    strength = librosa.onset.onset_strength(
+    strength = spectra.onset_strength(
         y=mashup._mono(audio),
         sr=mashup.SAMPLE_RATE,
         hop_length=mashup.FINE_HOP,

@@ -1,6 +1,7 @@
 import librosa
 import numpy as np
 
+from korshmer.processing import spectra
 from korshmer.utils.perf_metrics import measure
 from korshmer.utils.tempo import MAX_BPM, MIN_BPM, scalar_tempo
 
@@ -15,6 +16,10 @@ from .validation import (
 MAX_CLICK_TRACK_SECONDS = 3600.0
 MIN_VARIATION_WINDOW_SECONDS = 0.1
 MAX_VARIATION_WINDOW_SECONDS = 3600.0
+
+
+def _pulses(audio, sr):
+    return spectra.onset_strength(y=audio, sr=sr, aggregate=np.median)
 
 
 class BeatDetector:
@@ -45,10 +50,12 @@ class BeatDetector:
                 final_tempo = tempo1
 
             tempo, beats = librosa.beat.beat_track(
-                y=audio, sr=sr, start_bpm=final_tempo
+                onset_envelope=_pulses(audio, sr), sr=sr, start_bpm=final_tempo
             )
         else:
-            tempo, beats = librosa.beat.beat_track(y=audio, sr=sr)
+            tempo, beats = librosa.beat.beat_track(
+                onset_envelope=_pulses(audio, sr), sr=sr
+            )
 
         beat_times = librosa.frames_to_time(beats, sr=sr)
 
@@ -57,11 +64,13 @@ class BeatDetector:
     def _librosa_beat_track(
         self, audio: np.ndarray, sr: float
     ) -> tuple[float, np.ndarray]:
-        tempo, beats = librosa.beat.beat_track(y=audio, sr=sr)
+        tempo, beats = librosa.beat.beat_track(
+            onset_envelope=_pulses(audio, sr), sr=sr
+        )
         return scalar_tempo(tempo), beats
 
     def _onset_strength_tempo(self, audio: np.ndarray, sr: float) -> float:
-        onset_env = librosa.onset.onset_strength(y=audio, sr=sr)
+        onset_env = spectra.onset_strength(y=audio, sr=sr)
 
         tempogram = librosa.feature.tempogram(onset_envelope=onset_env, sr=sr)
 
@@ -78,7 +87,7 @@ class BeatDetector:
         return float(tempo_frequencies[np.argmax(candidates)])
 
     def _autocorrelation_tempo(self, audio: np.ndarray, sr: float) -> float:
-        onset_env = librosa.onset.onset_strength(y=audio, sr=sr)
+        onset_env = spectra.onset_strength(y=audio, sr=sr)
 
         ac = librosa.autocorrelate(onset_env, max_size=onset_env.shape[0])
 
@@ -128,7 +137,7 @@ class BeatDetector:
         audio, sr = librosa.load(audio_path, sr=None)
         validate_audio_not_empty(audio)
 
-        onset_env = librosa.onset.onset_strength(y=audio, sr=sr)
+        onset_env = spectra.onset_strength(y=audio, sr=sr)
         onset_times = librosa.frames_to_time(np.arange(len(onset_env)), sr=sr)
 
         confidences = []
@@ -173,7 +182,9 @@ class BeatDetector:
             window_audio = audio[start : start + window_samples]
 
             try:
-                tempo, _ = librosa.beat.beat_track(y=window_audio, sr=sr)
+                tempo, _ = librosa.beat.beat_track(
+                    onset_envelope=_pulses(window_audio, sr), sr=sr
+                )
 
                 time_position = start / sr
 

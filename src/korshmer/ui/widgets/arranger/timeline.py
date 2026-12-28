@@ -96,6 +96,8 @@ WAVEFORM_DECODE_SLOTS = 2
 ZOOM_STEP = 1.25
 TOOLBAR_SPACING = 6
 TWO_ROWS_HEIGHT = 80
+TWO_ROWS_FROM_WIDTH = 900
+TOOLBAR_SQUEEZES = (0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55, 0.5)
 EVEN_BPM_HELP = (
     "Even BPM: when a song changes tempo, move every note and audio clip "
     "onto one average tempo so the whole song sits on a single grid. "
@@ -546,6 +548,7 @@ class ArrangerTimeline(QWidget):
     clip_edit_status = Signal(str)
     remix_ready = Signal(int, object, object)
     music_ready = Signal()
+    music_from_records = False
     time_signature_changed = Signal(int)
 
     def __init__(self, parent=None):
@@ -749,7 +752,6 @@ class ArrangerTimeline(QWidget):
             self.btn_layer,
             self.btn_layer_undo,
             self.btn_loop_clear,
-            self.btn_clear,
         ):
             button.setMinimumWidth(button.sizeHint().width())
         self._toolbar_names = (
@@ -758,12 +760,15 @@ class ArrangerTimeline(QWidget):
             (self.btn_export_midi, self.btn_export_midi.text(), "⬇︎ MIDI"),
             (self.btn_export_mix, self.btn_export_mix.text(), "♫ Mix"),
             (self.btn_export_clip, self.btn_export_clip.text(), "🎬 Clip"),
+            (self.btn_clear, self.btn_clear.text(), "✕︎"),
         )
+        self._toolbar_widths = {}
         for button, name, _short in self._toolbar_names:
             button.setAccessibleName(name.split(maxsplit=1)[1])
+        self.btn_clear.setToolTip("Clear the editor")
         self.btn_sync_play.setToolTip("Play the notes of the editor")
         self.btn_export_midi.setToolTip("Save the notes as a MIDI file")
-        self._name_toolbar(short=False)
+        self._name_toolbar(0)
         for button in (
             self.btn_sync_play,
             self.btn_follow,
@@ -870,16 +875,48 @@ class ArrangerTimeline(QWidget):
         self._fit_toolbar()
         self._place_placeholder()
 
-    def _name_toolbar(self, short):
+    def _name_toolbar(self, shorter):
         for button, name, short_name in self._toolbar_names:
-            button.setText(short_name if short else name)
+            names = (name, short_name, short_name.split(maxsplit=1)[0])
+            button.setText(names[shorter])
+            button.setMinimumWidth(0)
             button.setMinimumWidth(button.sizeHint().width())
 
+    def _toolbar_fits(self):
+        width = self._toolbar.geometry().width()
+        return self._toolbar.heightForWidth(width) <= TWO_ROWS_HEIGHT
+
     def _fit_toolbar(self):
-        self._name_toolbar(short=False)
-        height = self._toolbar.heightForWidth(self._toolbar.geometry().width())
-        if height > TWO_ROWS_HEIGHT:
-            self._name_toolbar(short=True)
+        for widget, (least, most) in self._toolbar_widths.items():
+            widget.setMinimumWidth(least)
+            widget.setMaximumWidth(most)
+        self._toolbar_widths = {}
+        self.layout().activate()
+        for shorter in range(3):
+            self._name_toolbar(shorter)
+            if self._toolbar_fits():
+                return
+        if self._toolbar.geometry().width() < TWO_ROWS_FROM_WIDTH:
+            self._name_toolbar(1)
+            return
+        self._squeeze_toolbar()
+
+    def _squeeze_toolbar(self):
+        items = map(self._toolbar.itemAt, range(self._toolbar.count()))
+        widths = {
+            item.widget(): item.sizeHint().width()
+            for item in items
+            if not item.isEmpty()
+        }
+        self._toolbar_widths = {
+            widget: (widget.minimumWidth(), widget.maximumWidth())
+            for widget in widths
+        }
+        for share in TOOLBAR_SQUEEZES:
+            for widget, width in widths.items():
+                widget.setFixedWidth(int(width * share))
+            if self._toolbar_fits():
+                return
 
     def _place_placeholder(self):
         label = getattr(self, "lbl_placeholder", None)
@@ -1659,6 +1696,7 @@ class ArrangerTimeline(QWidget):
         return True
 
     def _music_done(self):
+        self.music_from_records = len(self._music["songs"]) > 1
         self._music = None
         self.remix_ready.disconnect(self._music_heard_vocal)
         self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {MUSIC_MASTERING}")
@@ -1746,6 +1784,7 @@ class ArrangerTimeline(QWidget):
             clip_polish,
             clip_stems,
             mashup,
+            mashup_tension,
         )
         from korshmer.audio_processing.separation_engine import VOCALS_END
 
@@ -1806,6 +1845,9 @@ class ArrangerTimeline(QWidget):
                 takes,
                 bar_beats,
                 step=lambda done, count: step(MASHUP_MATCH_STAGE, done, count),
+                split=lambda audio: mashup_tension.split_by_model(
+                    audio, cancelled
+                ),
             )
             step(MASHUP_MIX_STAGE, 1, 1)
             if result.path is None:
@@ -2963,6 +3005,8 @@ class ArrangerTimeline(QWidget):
             self.btn_loop_clear,
         ):
             button.setVisible(shown)
+        if hasattr(self, "_toolbar_names"):
+            self._fit_toolbar()
 
     def add_loop_layer(self):
         if self.looper is None or self.recorder is None:

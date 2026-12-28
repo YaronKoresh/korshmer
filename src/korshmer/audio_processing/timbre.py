@@ -2,6 +2,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from korshmer.processing import spectra
+
 SAMPLE_RATE = 22050
 N_FFT = 2048
 HOP_LENGTH = 512
@@ -66,8 +68,8 @@ def analyze_timbre(audio, sample_rate):
     if len(y) < MIN_AUDIO_S * SAMPLE_RATE or float(np.abs(y).max()) < 1e-4:
         return None
     y = _excerpt(y)
-    spectrum = np.abs(librosa.stft(y, n_fft=N_FFT, hop_length=HOP_LENGTH))
-    harmonic, percussive = librosa.decompose.hpss(spectrum)
+    spectrum = spectra.magnitudes(y, N_FFT, HOP_LENGTH)
+    harmonic, percussive = spectra.hpss(spectrum)
     power = spectrum**2
     frame_power = power.sum(0)
     active = frame_power > 1e-3 * frame_power.max()

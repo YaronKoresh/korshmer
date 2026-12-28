@@ -38,7 +38,7 @@ def _built(monkeypatch, steps, left_out=()):
     )
     monkeypatch.setattr(mashup_lab, "is_audio", lambda path: True)
 
-    def build(takes, bar_beats, folder=None, step=None):
+    def build(takes, bar_beats, folder=None, step=None, split=None):
         for done, total in steps:
             step(done, total)
         return mashup.MashupResult(None, left_out=left_out, why="tempo")

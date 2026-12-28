@@ -124,6 +124,7 @@ def test_one_clip_is_remixed_fixed_moved_to_the_start_and_given_its_best_bpm(
         ("tempo", clip.id, False),
     ]
     assert ready == [True]
+    assert timeline.music_from_records is False
     assert timeline.model.clip_by_id(clip.id).start == pytest.approx(0.4)
     assert [n.start for n in timeline.model.notes] == [pytest.approx(0.4)]
     assert timeline_module.MUSIC_MASTERING in said[-1]
@@ -150,6 +151,7 @@ def test_several_songs_become_a_mashup_without_selecting_them(
         ("tempo", made[0].id, False),
     ]
     assert ready == [True]
+    assert timeline.music_from_records is True
     assert [c.start for c in made] == [pytest.approx(0.5)]
 
 
@@ -280,11 +282,19 @@ def test_make_music_is_a_button_and_not_a_clip_action(qapp, tmp_path):
 class _Window(editor_actions.EditorActionsMixin):
     def __init__(self, folder, pm, clips):
         self.folder, self.pm, self.clips = folder, pm, clips
-        self.rendered, self.mastered = [], []
+        self.rendered, self.mastered, self.asked = [], [], []
+        self.records = False
 
     def _editor(self):
         clips = self.clips
-        return type("Editor", (), {"get_audio_clips": lambda self: clips})()
+        return type(
+            "Editor",
+            (),
+            {
+                "get_audio_clips": lambda self: clips,
+                "music_from_records": self.records,
+            },
+        )()
 
     def _editor_midi(self):
         return self.pm
@@ -298,6 +308,7 @@ class _Window(editor_actions.EditorActionsMixin):
 
     def _run_action(self, action, path, **options):
         self.mastered.append((action.__name__, path, options["success_msg"]))
+        self.asked.append(options)
 
 
 def test_the_finished_song_is_rendered_to_exports_and_mastered(tmp_path):
@@ -314,6 +325,19 @@ def test_the_finished_song_is_rendered_to_exports_and_mastered(tmp_path):
     assert window.mastered == [
         ("process_smart_mastering_file", path, editor_actions.MUSIC_READY)
     ]
+
+
+def test_a_mashup_of_finished_songs_is_mastered_gently(tmp_path):
+    from korshmer.audio_processing.smart_mastering import FINISHED_RECORDS
+
+    window = _Window(tmp_path, pretty_midi.PrettyMIDI(), [object()])
+    window.master_editor_music()
+    window.records = True
+    window.master_editor_music()
+
+    usual, gentle = window.asked
+    assert "target_lufs" not in usual
+    assert FINISHED_RECORDS.items() <= gentle.items()
 
 
 def test_an_empty_editor_is_not_rendered(tmp_path):

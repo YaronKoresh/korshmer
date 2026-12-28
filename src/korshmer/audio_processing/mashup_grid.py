@@ -1,6 +1,7 @@
 import numpy as np
 
 from korshmer.audio_processing import mashup
+from korshmer.processing import spectra
 
 STRAIGHT_SLOTS = (0.0, 0.25, 0.5, 0.75)
 HALF_SLOT_COST = 0.02
@@ -32,6 +33,7 @@ SYLLABLE_S = 0.115
 STRONG_HIT = 0.3
 LOOK_BACK = 6
 PATIENCE = 8
+PUSHES = (1.0, 4.0)
 
 
 def slots_for(feel):
@@ -41,13 +43,12 @@ def slots_for(feel):
 
 
 def attacks(voice):
-    import librosa
     from scipy.signal import find_peaks
 
     mono = mashup._mono(voice)
     if len(mono) < mashup.FINE_FFT or not np.any(mono):
         return np.zeros(0), np.zeros(0)
-    strength = librosa.onset.onset_strength(
+    strength = spectra.onset_strength(
         y=mono,
         sr=mashup.SAMPLE_RATE,
         hop_length=mashup.FINE_HOP,
@@ -270,12 +271,26 @@ def _rest_before(hits, rests):
 
 def seated(voice, beat, slots_at=None, whole=WHOLE_PASSES):
     slots_at = slots_at or everywhere(STRAIGHT_SLOTS)
+    best, least = _settled(voice, beat, slots_at, whole, LATE_SKIP_COST, True)
+    for push in PUSHES if least else ():
+        found, loose = _settled(
+            best, beat, slots_at, 0, push * LATE_SKIP_COST, False
+        )
+        if loose < least:
+            best, least = found, loose
+        if not least:
+            break
+    return best
+
+
+def _settled(voice, beat, slots_at, whole, late_skip, once):
     best, least, waited = voice, 2.0, 0
     out = voice
+    path = np.zeros(0), np.zeros(0)
     for turn in range(PASSES + 1):
         hits, weights = attacks(out)
         if not len(hits):
-            return best
+            return best, 0.0
         loose = loose_share(hits, weights, beat, slots_at)
         waited += 1
         if (turn or not whole) and loose < least:
@@ -285,7 +300,7 @@ def seated(voice, beat, slots_at=None, whole=WHOLE_PASSES):
             break
         rests = _rest_map(out)
         gaps = _rest_before(hits, rests)
-        skip = SKIP_COST if turn < whole + 2 else LATE_SKIP_COST
+        skip = SKIP_COST if turn < whole + 2 else late_skip
         chosen = seats(hits / beat, weights, slots_at, gaps / beat, skip)
         sources = np.array([hits[k] for k, _target in chosen])
         targets = np.array([target * beat for _k, target in chosen])
@@ -294,11 +309,22 @@ def seated(voice, beat, slots_at=None, whole=WHOLE_PASSES):
             targets = np.where(near, sources, targets)
         inside = (targets > 0) & (targets < len(out)) & (sources > 0)
         if not np.any(inside):
-            return best
-        out = _warped(
-            out, *_through_rests(sources[inside], targets[inside], rests)
-        )
-    return best
+            break
+        moved, placed = _through_rests(sources[inside], targets[inside], rests)
+        if once:
+            made, heard = _source_of(*path, len(voice))
+            path = _climbing(np.interp(moved, heard, made), placed)
+            out = _warped(voice, *path)
+        else:
+            out = _warped(out, moved, placed)
+    return best, least
+
+
+def _climbing(sources, targets):
+    order = (
+        np.r_[True, np.diff(sources) > 8] & np.r_[True, np.diff(targets) > 8]
+    )
+    return sources[order], targets[order]
 
 
 def _through_rests(sources, targets, rests):
@@ -315,8 +341,7 @@ def _through_rests(sources, targets, rests):
                         dst += [a, b]
         src.append(sources[k])
         dst.append(targets[k])
-    order = np.r_[True, np.diff(src) > 8] & np.r_[True, np.diff(dst) > 8]
-    return np.asarray(src)[order], np.asarray(dst)[order]
+    return _climbing(np.asarray(src), np.asarray(dst))
 
 
 def in_phase(beats, audio):

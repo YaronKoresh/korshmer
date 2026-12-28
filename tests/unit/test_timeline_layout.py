@@ -105,12 +105,15 @@ def test_looper_buttons_only_show_while_loop_is_on():
         arranger.close()
 
 
-@pytest.mark.parametrize("spacing", [110, 150, 190])
-def test_toolbar_keeps_two_rows_at_1000px_with_a_wider_font(spacing):
+@pytest.mark.parametrize("size", [None, 11, 14])
+@pytest.mark.parametrize("spacing", [110, 150, 190, 260])
+def test_toolbar_keeps_two_rows_at_1000px_with_a_wider_font(spacing, size):
     app = QApplication.instance()
     normal = app.font()
     wider = QFont(normal)
     wider.setLetterSpacing(QFont.PercentageSpacing, spacing)
+    if size is not None:
+        wider.setPointSize(size)
     app.setFont(wider)
     try:
         arranger = ArrangerTimeline()

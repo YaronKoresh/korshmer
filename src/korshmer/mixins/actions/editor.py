@@ -581,11 +581,13 @@ class EditorActionsMixin:
         self.export_thread.start()
 
     def master_editor_music(self):
+        from korshmer.audio_processing.smart_mastering import FINISHED_RECORDS
         from korshmer.audio_processors import process_smart_mastering_file
 
         arranger = self._editor()
         if arranger is None:
             return None
+        records = getattr(arranger, "music_from_records", False)
         pm = self._editor_midi()
         clips = arranger.get_audio_clips()
         notes = sum(len(i.notes) for i in pm.instruments) if pm else 0
@@ -601,6 +603,7 @@ class EditorActionsMixin:
                 success_msg=MUSIC_READY,
                 is_audio=True,
                 progress_label="Mastering",
+                **(FINISHED_RECORDS if records is True else {}),
             )
 
         def on_fail(err):

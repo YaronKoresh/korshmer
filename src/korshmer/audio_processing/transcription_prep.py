@@ -6,6 +6,8 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
+from korshmer.processing import spectra
+
 from .validation import validate_effect_number
 
 TARGET_RATE = 22050
@@ -111,9 +113,7 @@ ATTACK_HOP = 256
 def attack_profile(path):
     try:
         y, sr = librosa.load(path, sr=TARGET_RATE, mono=True)
-        strength = librosa.onset.onset_strength(
-            y=y, sr=sr, hop_length=ATTACK_HOP
-        )
+        strength = spectra.onset_strength(y=y, sr=sr, hop_length=ATTACK_HOP)
     except Exception:
         return None
     sounding = strength[strength > 0]
@@ -151,7 +151,7 @@ def band_limit(y, sr, low_hz, high_hz):
 def harmonic_part(y, margin=2.0):
     if len(y) < 2048:
         return y
-    return librosa.effects.harmonic(y, margin=float(margin))
+    return spectra.harmonic(y, margin=float(margin))
 
 
 def soften_transients(y, sr, amount):

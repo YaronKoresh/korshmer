@@ -6,6 +6,7 @@ import numpy as np
 import pretty_midi
 
 from korshmer.audio_processing import mashup
+from korshmer.processing import spectra
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ def _thin_stretch(music, bar):
     heard = np.abs(
         librosa.stft(mono, n_fft=LISTEN_FFT, hop_length=LISTEN_HOP)
     ) / (LISTEN_FFT / 2 * np.sqrt(0.75))
-    held, hits = librosa.decompose.hpss(heard, margin=HIT_MARGIN)
+    held, hits = spectra.hpss(heard, margin=HIT_MARGIN)
     bars = len(level)
     empty = level < EMPTY_DB
     kick = _band_db(hits, BASS_HZ, bars, bar) < THIN_KICK_DB
@@ -189,7 +190,12 @@ def chords_of(parts, tracks, home, own_music):
                     continue
                 if not np.any(track.tones[bar]):
                     continue
-                tone = np.roll(track.tones[bar], track.shift)
+                moved = (
+                    mashup.voice_shift(part, tracks)
+                    if index == part.vocal and bar != part.music_bar + step
+                    else track.shift
+                )
+                tone = np.roll(track.tones[bar], moved)
                 chosen = max(
                     inside,
                     key=lambda triad, tone=tone: sum(
@@ -418,7 +424,7 @@ def with_turns(music, vocal, spots, bar, beat):
     return out, made
 
 
-def fill(parts, stems, music, vocal, bar):
+def fill(parts, stems, music, vocal, bar, planned=None):
     thin = thin_bars(music, bar)
     faint = {
         index: faint_music(stems.tracks[index])
@@ -426,6 +432,8 @@ def fill(parts, stems, music, vocal, bar):
     }
     lost = np.concatenate([[faint[part.music]] * part.bars for part in parts])
     thin = {layer: bars | lost for layer, bars in thin.items()}
+    for layer in (DRUMS, BASS) if planned else ():
+        thin[layer] = thin[layer] & ~planned[layer]
     blocks = blocks_to_fill(parts, thin)
     if not blocks:
         return Backing(music)

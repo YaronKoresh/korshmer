@@ -8,6 +8,7 @@ import librosa
 import numpy as np
 
 from korshmer.constants import NOTE_NAMES
+from korshmer.processing import spectra
 
 SAMPLE_RATE = 44100
 STEM_QUALITY = "best"
@@ -86,6 +87,7 @@ PART_LIFT_DB = {
     "intro": -2.0,
     "verse": -1.0,
     "break": -2.0,
+    "bridge": -1.0,
     "chorus": 0.0,
     "release": -1.0,
     "outro": -1.0,
@@ -138,6 +140,10 @@ LIMIT_RELEASE_MS = 100.0
 QUIET_LUFS = -70.0
 SUNG_BAR_DB = -50.0
 ALONE_UNDER_DB = 20.0
+MOST_VOICE_SHIFT = 4
+BRIDGE_BARS = 8
+HOOK_FROM_TURNS = 3
+MIDDLE_HOOK_FROM_TURNS = 6
 
 
 @dataclass(frozen=True)
@@ -181,6 +187,8 @@ class Track:
     sung: np.ndarray = field(default_factory=lambda: np.zeros(0))
     played: np.ndarray = field(default_factory=lambda: np.zeros(0))
     tones: np.ndarray = field(default_factory=lambda: np.zeros((0, 12)))
+    notes: np.ndarray = field(default_factory=lambda: np.zeros((0, 12)))
+    chords: np.ndarray = field(default_factory=lambda: np.zeros((0, 12)))
     drive: float = 0.0
 
 
@@ -193,6 +201,7 @@ class Part:
     vocal: int | None = None
     vocal_bar: int = 0
     lift: float = 0.0
+    tune: int | None = None
 
 
 @dataclass(frozen=True)
@@ -343,7 +352,7 @@ def _grid_audio(track):
 
 
 def _onsets(mono):
-    return librosa.onset.onset_strength(
+    return spectra.onset_strength(
         y=mono, sr=SAMPLE_RATE, hop_length=ONSET_HOP, aggregate=np.median
     )
 
@@ -433,7 +442,7 @@ def on_beat(times, strength):
 
 
 def refined(times, mono):
-    strength = librosa.onset.onset_strength(
+    strength = spectra.onset_strength(
         y=mono, sr=SAMPLE_RATE, hop_length=FINE_HOP, n_fft=FINE_FFT
     )
     if not strength.size:
@@ -510,7 +519,7 @@ def bar_pulse(hits, bpm):
 
 
 def _low_onsets(mono):
-    spec = np.abs(librosa.stft(mono, n_fft=2048, hop_length=ONSET_HOP))
+    spec = spectra.magnitudes(mono, 2048, ONSET_HOP)
     freqs = librosa.fft_frequencies(sr=SAMPLE_RATE, n_fft=2048)
     low = spec[freqs < BASS_HZ]
     rise = np.maximum(0.0, np.diff(low, axis=1, prepend=low[:, :1]))
@@ -698,6 +707,8 @@ def listen(track):
 
 
 def analyse(track, target_bpm, bar_beats=BAR_BEATS):
+    from korshmer.audio_processing import mashup_harmony
+
     grid = _grid_audio(track)
     fold = tempo_fold(track.bpm, target_bpm)
     hits = _low_onsets(_mono(grid)) if fold == 0.5 else None
@@ -715,6 +726,10 @@ def analyse(track, target_bpm, bar_beats=BAR_BEATS):
         else np.full(bars, SILENT_DB)
     )
     track.tones = bar_tones(grid, starts)
+    if track.has_vocal:
+        track.notes = mashup_harmony.sung_notes(vocal_of(track), starts)
+    if track.has_music:
+        track.chords = mashup_harmony.played_tones(music_of(track), starts)
     track.drive = drive_of(grid)
     track.sections = find_sections(track.sung, track.played, track.tones)
     return track
@@ -740,6 +755,17 @@ def _stretched(audio, ratio, shift, voice=False):
         preserve_formants=bool(voice and shift),
     ).T
     return np.ascontiguousarray(out, dtype=np.float32)
+
+
+def _all_stretched(jobs):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from korshmer.utils.worker_count import compute_worker_count
+
+    if len(jobs) < 2:
+        return [_stretched(*job) for job in jobs]
+    with ThreadPoolExecutor(compute_worker_count("compute")) as pool:
+        return list(pool.map(lambda job: _stretched(*job), jobs))
 
 
 def even_beats(times):
@@ -795,6 +821,7 @@ def warp_beats(
     fade = int(JOIN_FADE_S * SAMPLE_RATE)
     marks = np.round(times * SAMPLE_RATE).astype(np.int64)
     gaps = np.diff(times) * SAMPLE_RATE / beat
+    spans, jobs = [], []
     for lo in range(0, count, chunk):
         hi = min(count, lo + chunk)
         first = int(marks[lo] - round(JOIN_MARGIN_S * SAMPLE_RATE * gaps[lo]))
@@ -812,7 +839,11 @@ def warp_beats(
                 late = (1 - halves[k]) / (1 - wanted_half)
                 ratio[marks[k] - first : middle - first] *= early
                 ratio[middle - first : marks[k + 1] - first] *= late
-        stretched = _stretched(piece, ratio, shift, voice)
+        spans.append((lo, hi, first))
+        jobs.append((piece, ratio, shift, voice))
+    for (lo, hi, first), stretched in zip(
+        spans, _all_stretched(jobs), strict=True
+    ):
         lead = int(round((marks[lo] - first) / gaps[lo]))
         early = int(JOIN_EARLY_S * SAMPLE_RATE)
         place = int(round(lo * beat))
@@ -828,7 +859,14 @@ def warp_beats(
 
 
 class Stems:
-    def __init__(self, tracks, target_bpm, bar_beats=BAR_BEATS, step=None):
+    def __init__(
+        self,
+        tracks,
+        target_bpm,
+        bar_beats=BAR_BEATS,
+        step=None,
+    ):
+        self.split = None
         self.step = step or (lambda done: None)
         self.done = 0
         self.tracks = tracks
@@ -977,6 +1015,7 @@ class Stems:
         length,
         counted=True,
         player=None,
+        shift=None,
     ):
         track = self.tracks[index]
         at = track.downbeat + bar * self.bar_beats
@@ -989,7 +1028,7 @@ class Stems:
             audio,
             times,
             self.bpm,
-            track.shift,
+            track.shift if shift is None else shift,
             chunk,
             columns == 0,
             *self.halves(index, player, times),
@@ -1060,7 +1099,14 @@ def chord_fit(sung, played):
     return sum(chords_agree(a, b) for a, b in pairs) / len(pairs)
 
 
-def harmony(singer, sung_bar, player, played_bar, bars):
+def harmony(singer, sung_bar, player, played_bar, bars, tune=None):
+    if tune is not None:
+        from korshmer.audio_processing import mashup_harmony
+
+        found = mashup_harmony.fit(
+            singer, sung_bar, player, played_bar, bars, tune - player.shift
+        )
+        return GOOD_FIT + found - mashup_harmony.REAL_SONG_FIT
     a = singer.tones[sung_bar : sung_bar + bars]
     b = player.tones[played_bar : played_bar + bars]
     n = min(len(a), len(b))
@@ -1083,7 +1129,15 @@ def times_used(used, first, bars):
 
 
 def pick_music(
-    singer, sung_bar, player, bars, kinds, above=None, used=None, after=None
+    singer,
+    sung_bar,
+    player,
+    bars,
+    kinds,
+    above=None,
+    used=None,
+    after=None,
+    tune=None,
 ):
     choices = []
     for kind in kinds:
@@ -1110,7 +1164,7 @@ def pick_music(
         choices,
         key=lambda f: (
             above is None or music_level(player, f, bars) >= above,
-            harmony(singer, sung_bar, player, f, bars)
+            harmony(singer, sung_bar, player, f, bars, tune)
             - USED_MUSIC_COST * times_used(used, f, bars)
             + PLAY_ON_WORTH * (f == after),
             -f,
@@ -1177,11 +1231,19 @@ def sung_turns(track, longest=LONGEST_PART_BARS, with_verse=True):
     return turns
 
 
-def music_for(singer, player, wanted, used=None):
+def _music_in_tune(singer, player, wanted, used, tune):
     starts, level, fits, after = [], None, [], None
     for kind, first, bars in wanted:
         start = pick_music(
-            singer, first, player, bars, MUSIC_FOR[kind], level, used, after
+            singer,
+            first,
+            player,
+            bars,
+            MUSIC_FOR[kind],
+            level,
+            used,
+            after,
+            tune,
         )
         if start is None:
             return None
@@ -1189,11 +1251,28 @@ def music_for(singer, player, wanted, used=None):
         level = music_level(player, start, bars)
         after = start + bars
         starts.append(start)
-        fits.append((rises, harmony(singer, first, player, start, bars)))
+        fits.append((rises, harmony(singer, first, player, start, bars, tune)))
     return (
         starts,
         all(rises for rises, _fit in fits),
         float(np.mean([fit for _rises, fit in fits])),
+        tune,
+    )
+
+
+def music_for(singer, player, wanted, used=None):
+    from korshmer.audio_processing import mashup_harmony
+
+    if not mashup_harmony.known(singer, player):
+        return _music_in_tune(singer, player, wanted, used, None)
+    tried = [
+        _music_in_tune(singer, player, wanted, used, shift)
+        for shift in range(-MOST_VOICE_SHIFT, MOST_VOICE_SHIFT + 1)
+    ]
+    return max(
+        (found for found in tried if found is not None),
+        key=lambda found: mashup_harmony.shift_worth(found[2], found[3]),
+        default=None,
     )
 
 
@@ -1220,7 +1299,7 @@ def _music_turn(tracks, singer, wanted, players, used, last):
         found = music_for(tracks[singer], tracks[player], wanted, used[player])
         if found is None:
             continue
-        starts, rises, fit = found
+        starts, rises, fit, tune = found
         score = (
             -sum(used[player].values()),
             fit >= GOOD_FIT,
@@ -1230,7 +1309,7 @@ def _music_turn(tracks, singer, wanted, players, used, last):
             -((player - singer) % len(tracks)),
         )
         if best is None or score > best[0]:
-            best = (score, player, starts)
+            best = (score, player, starts, tune)
     return best
 
 
@@ -1287,18 +1366,15 @@ def _turn_of_parts(tracks, singer, wanted, players, used, parts):
                 break
     if not best:
         return []
-    _score, player, starts = best
+    _score, player, starts, tune = best
     made = []
     if parts:
-        ended = parts[-1]
-        after = ended.music_bar + ended.bars
-        if music_holds(tracks[ended.music], after, RELEASE_BARS):
-            made.append(Part("release", RELEASE_BARS, ended.music, after))
+        made.extend(_release_after(parts[-1], tracks))
     lead = starts[0] - BREAK_BARS
     if parts and music_holds(tracks[player], lead, BREAK_BARS):
         made.append(Part("break", BREAK_BARS, player, lead))
     made.extend(
-        Part(kind, bars, player, start, singer, first)
+        Part(kind, bars, player, start, singer, first, tune=tune)
         for (kind, first, bars), start in zip(wanted, starts, strict=True)
     )
     return made
@@ -1319,6 +1395,7 @@ def arrange(tracks):
     backbone = backbone_of(tracks, singers, players, longest, with_verse)
     if backbone is None:
         return []
+    in_key_of(tracks, backbone)
     others = [i for i in players if i != backbone]
     leads = [i for i in singers if i != backbone]
     leads.sort(key=lambda i: tracks[i].drive)
@@ -1359,6 +1436,9 @@ def arrange(tracks):
         else part
         for part, turn in zip(parts, turn_of, strict=True)
     ]
+    if done >= HOOK_FROM_TURNS:
+        room = MOST_BARS - INTRO_BARS - OUTRO_BARS
+        parts = with_hook(parts, turn_of, tracks, room)
     head = parts[0]
     intro = head.music_bar - INTRO_BARS
     if not music_holds(tracks[head.music], intro, INTRO_BARS):
@@ -1589,14 +1669,98 @@ def build_up(music, at, bar, beat, seed=0):
     return (out + riser(bar, level)).astype(np.float32)
 
 
+def leads_into_chorus(parts, number):
+    return (
+        number + 1 < len(parts)
+        and parts[number].kind != "chorus"
+        and parts[number + 1].kind == "chorus"
+    )
+
+
 def builds_of(parts):
     return [
         number
-        for number, part in enumerate(parts)
-        if number
-        and part.kind == "chorus"
-        and parts[number - 1].kind != "chorus"
+        for number in range(1, len(parts))
+        if leads_into_chorus(parts, number - 1)
     ]
+
+
+def voice_shift(part, tracks):
+    return tracks[part.vocal].shift if part.tune is None else part.tune
+
+
+def in_key_of(tracks, player):
+    steps = tracks[player].shift
+    for track in tracks:
+        shift = (track.shift - steps) % SEMITONES_PER_OCTAVE
+        track.shift = shift - SEMITONES_PER_OCTAVE if shift > 6 else shift
+
+
+def _hook_of(parts, turn_of, tracks, last_turn):
+    from korshmer.audio_processing import mashup_harmony
+
+    def fit(number):
+        part = parts[number]
+        singer, player = tracks[part.vocal], tracks[part.music]
+        found = harmony(
+            singer,
+            part.vocal_bar,
+            player,
+            part.music_bar,
+            part.bars,
+            part.tune,
+        )
+        return mashup_harmony.shift_worth(found, part.tune or 0)
+
+    sung = [
+        number
+        for number, part in enumerate(parts)
+        if part.kind == "chorus" and turn_of[number] <= last_turn
+    ]
+    return max(sung, key=lambda n: (fit(n), -n), default=None)
+
+
+def _release_after(part, tracks):
+    after = part.music_bar + part.bars
+    if music_holds(tracks[part.music], after, RELEASE_BARS):
+        return [Part("release", RELEASE_BARS, part.music, after)]
+    return []
+
+
+def with_hook(parts, turn_of, tracks, room):
+    turns = max(turn_of) + 1
+    half = turns // 2 if turns >= MIDDLE_HOOK_FROM_TURNS else None
+    chosen = _hook_of(
+        parts, turn_of, tracks, turns if half is None else half - 1
+    )
+    if chosen is None:
+        return parts
+    hook = replace(parts[chosen], lift=0.0)
+    calm = replace(hook, kind="bridge", bars=min(BRIDGE_BARS, hook.bars))
+    ending = [*_release_after(parts[-1], tracks), calm, hook]
+    if sum(part.bars for part in (*parts, *ending)) > room:
+        return parts
+    made = [*parts, *ending]
+    if half is None:
+        return made
+    sung_last = {
+        turn: (part.vocal, part.vocal_bar)
+        for turn, part in zip(turn_of, parts, strict=True)
+        if part.vocal is not None
+    }
+    if sung_last.get(half - 1) == (hook.vocal, hook.vocal_bar):
+        half += 1
+    at = turn_of.index(half)
+    before = parts[at - 1]
+    middle = [
+        *([] if before.kind == "release" else _release_after(before, tracks)),
+        replace(hook, lift=parts[at].lift),
+    ]
+    if parts[at].kind != "release":
+        middle += _release_after(hook, tracks)
+    if sum(part.bars for part in (*made, *middle)) > room:
+        return made
+    return [*made[:at], *middle, *made[at:]]
 
 
 def scratches_of(parts):
@@ -1636,8 +1800,8 @@ def _follows(before, part, kind):
     )
 
 
-def _music_bed(parts, stems, bar, beat, total, made=None):
-    from korshmer.audio_processing import mashup_breaks
+def _music_bed(parts, stems, bar, beat, total, made=None, shapes=None):
+    from korshmer.audio_processing import mashup_breaks, mashup_tension
 
     made = made or mashup_breaks.counts()
     out = np.zeros((total, 2), dtype=np.float32)
@@ -1677,12 +1841,28 @@ def _music_bed(parts, stems, bar, beat, total, made=None):
         changes = lo and before.music != part.music
         cue = piece[: lo + scratch].copy() if changes else None
         cues.append(cue)
+        pieces.append((at - lo, lo, hi, piece))
+        at += length
+    if shapes is not None:
+        made_pieces = mashup_tension.shaped(
+            [piece for *_place, piece in pieces],
+            [lo for _start, lo, _hi, _piece in pieces],
+            shapes,
+            beat,
+            stems.split or mashup_tension.split_by_ear,
+        )
+        pieces = [
+            (start, lo, hi, piece)
+            for (start, lo, hi, _old), piece in zip(
+                pieces, made_pieces, strict=True
+            )
+        ]
+    for _start, lo, hi, piece in pieces:
         if lo:
             piece[: 2 * lo] = _faded(piece[: 2 * lo], True)
         if hi:
             piece[-2 * hi :] = _faded(piece[-2 * hi :], False)
-        pieces.append((at - lo, piece))
-        at += length
+    pieces = [(start, piece) for start, _lo, _hi, piece in pieces]
     gains = part_gains(levels, [part.kind for part in parts])
     gains = [gain + part.lift for gain, part in zip(gains, parts, strict=True)]
     for (start, piece), gain in zip(pieces, gains, strict=True):
@@ -1759,9 +1939,14 @@ def _vocal_line(parts, stems, bar, beat, total, made=None):
             early,
             early + length + room,
             player=part.music,
+            shift=voice_shift(part, stems.tracks),
         )
+        own_music = stems.tracks[part.vocal].has_music
         piece = mashup_grid.seated(
-            piece, beat, mashup_grid.everywhere(stems.slots(part.music))
+            piece,
+            beat,
+            mashup_grid.everywhere(stems.slots(part.music)),
+            0 if own_music else mashup_grid.WHOLE_PASSES,
         )
         peak = stems.vocal_peak(part.vocal)
         end = breath_after(piece, early + length, len(piece), peak)
@@ -1836,16 +2021,25 @@ def render(parts, stems):
     from korshmer.audio_processing import (
         mashup_band,
         mashup_breaks,
+        mashup_tension,
         mashup_voice,
     )
 
     beat = stems.beat
+    shapes = mashup_tension.shapes_of(parts, stems.bar_beats)
     bar = int(round(beat * stems.bar_beats))
     total = sum(p.bars for p in parts) * bar
     made = mashup_breaks.counts()
-    music = _music_bed(parts, stems, bar, beat, total, made)
+    music = _music_bed(parts, stems, bar, beat, total, made, shapes)
     vocal = _vocal_line(parts, stems, bar, beat, total, made)
-    backing = mashup_band.fill(parts, stems, music, vocal, bar)
+    backing = mashup_band.fill(
+        parts,
+        stems,
+        music,
+        vocal,
+        bar,
+        mashup_tension.planned_thin(shapes, stems.bar_beats),
+    )
     backing = replace(
         backing,
         scratches=backing.scratches + made["scratch"],
@@ -1854,8 +2048,11 @@ def render(parts, stems):
     music = backing.audio
     vocal = _line_on_grid(mashup_voice.steadied(vocal), parts, stems)
     music = with_risers(ducked(music, vocal), parts, bar, beat)
+    music = mashup_tension.with_gaps(music, parts, bar, beat)
     music = mashup_voice.under_voice(music, vocal)
-    out = mashup_voice.evened(music + vocal)
+    out = mashup_voice.evened(
+        music + vocal, mashup_tension.planned_db(shapes), bar
+    )
     opening = min(bar, total)
     out[:opening] *= _ramp(opening, True)[:, None]
     closing = min(parts[-1].bars * bar, total)
@@ -1893,7 +2090,7 @@ def off_beat_ms(music, target_bpm):
     mono = _mono(music)
     if len(mono) < SAMPLE_RATE * 4:
         return 0.0
-    strength = librosa.onset.onset_strength(
+    strength = spectra.onset_strength(
         y=mono, sr=SAMPLE_RATE, hop_length=FINE_HOP, n_fft=FINE_FFT
     )
     beat = 60.0 / target_bpm * SAMPLE_RATE / FINE_HOP
@@ -1922,6 +2119,30 @@ def alone_bars(music, vocal, bar):
         if _power_db(music[b * bar : (b + 1) * bar]) < v - ALONE_UNDER_DB:
             count += 1
     return count, sung
+
+
+def voice_fits(parts, tracks):
+    from korshmer.audio_processing import mashup_harmony
+
+    return [
+        {
+            "voice": tracks[p.vocal].name,
+            "shift": p.tune,
+            "fit": round(
+                mashup_harmony.fit(
+                    tracks[p.vocal],
+                    p.vocal_bar,
+                    tracks[p.music],
+                    p.music_bar,
+                    p.bars,
+                    p.tune - tracks[p.music].shift,
+                ),
+                2,
+            ),
+        }
+        for p in parts
+        if p.vocal is not None and p.tune is not None
+    ]
 
 
 def report_of(
@@ -1955,6 +2176,7 @@ def report_of(
         "sung_bars": sung,
         "off_beat_ms": round(off_beat_ms(music, target_bpm), 1),
         "pitch_shifts": {tracks[i].name: tracks[i].shift for i in used},
+        "voice_fits": voice_fits(parts, tracks),
         "tempo_changes": {
             tracks[i].name: round(target_bpm / tracks[i].bpm, 3) for i in used
         },
@@ -2032,7 +2254,9 @@ def plan(takes, bar_beats=BAR_BEATS, step=None):
     return target_bpm, chosen, left_out, None
 
 
-def build_mashup(takes, bar_beats=BAR_BEATS, folder=None, step=None):
+def build_mashup(
+    takes, bar_beats=BAR_BEATS, folder=None, step=None, split=None
+):
     from korshmer.audio_processing import clip_polish
 
     step = step or (lambda done, total: None)
@@ -2050,6 +2274,7 @@ def build_mashup(takes, bar_beats=BAR_BEATS, folder=None, step=None):
         bar_beats,
         lambda done: step(pieces + done, 2 * pieces),
     )
+    stems.split = split
     out, music, vocal, backing = render(parts, stems)
     report = report_of(
         parts, chosen, out, music, vocal, target_bpm, bar_beats, left_out

@@ -5,6 +5,7 @@ import numpy as np
 import soundfile as sf
 
 from korshmer import gpu_process
+from korshmer.processing import spectra
 
 from .basic_effects import trim_audio_silence as trim_file_or_audio
 from .tempo_estimation import estimate_tempo
@@ -100,7 +101,6 @@ def shifted_keeping_formants(y, sr, shift):
 
 
 def pitch_shift_file(input_path, output_path, semitones=0, n_steps=None):
-
     shift = n_steps if n_steps is not None else semitones
     validate_pitch_shift_semitones(shift)
 
@@ -115,7 +115,7 @@ def estimate_meter(audio_path):
     try:
         y, sr = librosa.load(audio_path, duration=30, sr=None)
         validate_audio_not_empty(y)
-        onset_env = librosa.onset.onset_strength(y=y, sr=sr)
+        onset_env = spectra.onset_strength(y=y, sr=sr)
         tempo = librosa.feature.tempo(onset_envelope=onset_env, sr=sr)[0]
         pulse = librosa.beat.plp(
             onset_envelope=onset_env,
