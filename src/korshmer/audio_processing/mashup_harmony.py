@@ -15,6 +15,7 @@ MUSIC_OCTAVES = 5
 SHIFTS = tuple(range(-5, 7))
 SHIFT_COST = 0.05
 REAL_SONG_FIT = 0.35
+CLASH_FIT = 0.3
 FEWEST_NOTES_S = 1.0
 
 
@@ -126,5 +127,5 @@ def fit(singer, sung_bar, player, played_bar, bars, shift):
     return float(found[(shift - SHIFTS[0]) % 12])
 
 
-def shift_worth(value, shift):
-    return value - SHIFT_COST * abs(shift)
+def shift_cost(shift):
+    return SHIFT_COST * abs(shift)

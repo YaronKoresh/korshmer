@@ -94,6 +94,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A damaged conversion preset or shortcut file is kept, not overwritten.
 - Two song versions saved within one second are both kept.
 - Cleaning up old backups no longer removes those of another song.
+- Mastering works for any song length; mashup parts keep in key.
 
 ## [2.0.0] - 2026-12-14
 

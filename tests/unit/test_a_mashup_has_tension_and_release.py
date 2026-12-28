@@ -155,11 +155,58 @@ def test_a_voice_is_moved_only_as_far_as_it_still_sounds_natural():
     player.chords = np.tile(np.eye(12)[6] * 3 - 0.25, (40, 1))
     player.chords[:, 3] = 1.5
 
-    *_rest, tune = mashup.music_for(singer, player, [("chorus", 16, 8)])
+    found = mashup.music_for(singer, player, [("chorus", 16, 8)])
 
-    assert tune == 3
-    moved = mashup_harmony.fit(singer, 16, player, 16, 8, tune - 12)
+    assert found.tunes == (3,)
+    moved = mashup_harmony.fit(singer, 16, player, 16, 8, 3 - 12)
     assert moved == pytest.approx(1.5)
+
+
+def _agreeing(singer, player, sung_bar, played_bar, shift):
+    note = 5 if sung_bar < 16 else 0
+    singer.notes[sung_bar : sung_bar + 8] = np.eye(12)[note]
+    tone = np.eye(12)[(note + shift) % 12] * 3 - 0.25
+    player.chords[played_bar : played_bar + 8] = tone
+
+
+def test_a_verse_and_a_chorus_each_get_a_key_that_agrees():
+    singer, player = _track("a"), _track("b")
+    singer.notes, player.chords = np.zeros((40, 12)), np.zeros((40, 12))
+    _agreeing(singer, player, 8, 8, 2)
+    _agreeing(singer, player, 16, 16, -3)
+
+    found = mashup.music_for(
+        singer, player, [("verse", 8, 8), ("chorus", 16, 8)]
+    )
+
+    assert min(found.fits) >= mashup.GOOD_FIT
+    assert found.tunes == (2, -3)
+
+
+def test_music_that_agrees_is_taken_from_any_part_of_the_song():
+    singer, player = _track("a"), _track("b")
+    singer.notes, player.chords = np.zeros((40, 12)), np.zeros((40, 12))
+    _agreeing(singer, player, 16, 0, 0)
+
+    found = mashup.music_for(singer, player, [("chorus", 16, 8)])
+
+    assert found.starts == [0] and found.tunes == (0,)
+
+
+def test_music_that_never_agrees_steps_back_and_leaves_the_drums():
+    singer, player = _track("a"), _track("b")
+    singer.notes = np.tile(np.eye(12)[0], (40, 1))
+    player.chords = np.tile(np.eye(12)[6] * 3 - 0.25, (40, 1))
+    clash = Part("chorus", 8, 1, 16, 0, 16, tune=0)
+    agree = Part("chorus", 8, 1, 16, 0, 16, tune=6)
+
+    clashing = mashup.clashing_parts([clash, agree], [singer, player])
+
+    assert clashing == {0}
+    first, second = mashup_tension.shapes_of([clash, agree], 4, clashing)
+    assert not first.thin("drums", 4).any()
+    assert first.thin("bass", 4).all() and first.thin("rest", 4).all()
+    assert not second.changed
 
 
 def test_a_silent_voice_has_no_key():

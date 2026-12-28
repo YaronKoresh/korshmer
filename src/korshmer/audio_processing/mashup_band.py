@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pretty_midi
 
-from korshmer.audio_processing import mashup
+from korshmer.audio_processing import mashup, mashup_tension
 from korshmer.processing import spectra
 
 logger = logging.getLogger(__name__)
@@ -432,8 +432,10 @@ def fill(parts, stems, music, vocal, bar, planned=None):
     }
     lost = np.concatenate([[faint[part.music]] * part.bars for part in parts])
     thin = {layer: bars | lost for layer, bars in thin.items()}
-    for layer in (DRUMS, BASS) if planned else ():
-        thin[layer] = thin[layer] & ~planned[layer]
+    if planned:
+        thin[DRUMS] = thin[DRUMS] & ~planned[mashup_tension.DRUMS]
+        thin[BASS] = thin[BASS] & ~planned[mashup_tension.BASS]
+        thin[CHORDS] = thin[CHORDS] & ~planned[mashup_tension.REST]
     blocks = blocks_to_fill(parts, thin)
     if not blocks:
         return Backing(music)

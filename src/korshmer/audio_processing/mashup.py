@@ -1139,6 +1139,12 @@ def pick_music(
     after=None,
     tune=None,
 ):
+    def fit(first):
+        return harmony(singer, sung_bar, player, first, bars, tune)
+
+    def agrees(first):
+        return tune is None or fit(first) >= GOOD_FIT
+
     choices = []
     for kind in kinds:
         choices = [
@@ -1150,9 +1156,9 @@ def pick_music(
             )
             if music_holds(player, first, bars)
         ]
-        if choices:
+        if any(map(agrees, choices)):
             break
-    if not choices:
+    if not any(map(agrees, choices)):
         choices = [
             first
             for first in range(0, len(player.played) - bars + 1, BLOCK_BARS)
@@ -1163,8 +1169,9 @@ def pick_music(
     return max(
         choices,
         key=lambda f: (
+            agrees(f),
             above is None or music_level(player, f, bars) >= above,
-            harmony(singer, sung_bar, player, f, bars, tune)
+            fit(f)
             - USED_MUSIC_COST * times_used(used, f, bars)
             + PLAY_ON_WORTH * (f == after),
             -f,
@@ -1231,9 +1238,21 @@ def sung_turns(track, longest=LONGEST_PART_BARS, with_verse=True):
     return turns
 
 
-def _music_in_tune(singer, player, wanted, used, tune):
-    starts, level, fits, after = [], None, [], None
-    for kind, first, bars in wanted:
+@dataclass(frozen=True)
+class MusicForTurn:
+    starts: list
+    rises: bool
+    fits: list
+    tunes: tuple
+
+    @property
+    def fit(self):
+        return float(np.mean(self.fits))
+
+
+def _music_in_tune(singer, player, wanted, used, tunes):
+    starts, level, rises, fits, after = [], None, [], [], None
+    for (kind, first, bars), tune in zip(wanted, tunes, strict=True):
         start = pick_music(
             singer,
             first,
@@ -1247,33 +1266,50 @@ def _music_in_tune(singer, player, wanted, used, tune):
         )
         if start is None:
             return None
-        rises = level is None or music_level(player, start, bars) >= level
+        rises.append(level is None or music_level(player, start, bars) >= level)
         level = music_level(player, start, bars)
         after = start + bars
         starts.append(start)
-        fits.append((rises, harmony(singer, first, player, start, bars, tune)))
-    return (
-        starts,
-        all(rises for rises, _fit in fits),
-        float(np.mean([fit for _rises, fit in fits])),
-        tune,
-    )
+        fits.append(harmony(singer, first, player, start, bars, tune))
+    return MusicForTurn(starts, all(rises), fits, tunes)
+
+
+def _tune_worth(found):
+    from korshmer.audio_processing import mashup_harmony
+
+    worst = min(min(found.fits), GOOD_FIT)
+    moved = [mashup_harmony.shift_cost(tune) for tune in found.tunes]
+    return found.fit + worst - float(np.mean(moved))
 
 
 def music_for(singer, player, wanted, used=None):
     from korshmer.audio_processing import mashup_harmony
 
     if not mashup_harmony.known(singer, player):
-        return _music_in_tune(singer, player, wanted, used, None)
-    tried = [
-        _music_in_tune(singer, player, wanted, used, shift)
-        for shift in range(-MOST_VOICE_SHIFT, MOST_VOICE_SHIFT + 1)
-    ]
-    return max(
-        (found for found in tried if found is not None),
-        key=lambda found: mashup_harmony.shift_worth(found[2], found[3]),
-        default=None,
-    )
+        return _music_in_tune(
+            singer, player, wanted, used, (None,) * len(wanted)
+        )
+    every = range(-MOST_VOICE_SHIFT, MOST_VOICE_SHIFT + 1)
+
+    def best_of(choices):
+        tried = (
+            _music_in_tune(singer, player, wanted, used, tunes)
+            for tunes in choices
+        )
+        return max(
+            (found for found in tried if found is not None),
+            key=_tune_worth,
+            default=None,
+        )
+
+    best = best_of((tune,) * len(wanted) for tune in every)
+    if best is None or min(best.fits) >= GOOD_FIT:
+        return best
+    for number in range(len(wanted)):
+        if best.fits[number] < GOOD_FIT:
+            head, tail = best.tunes[:number], best.tunes[number + 1 :]
+            best = best_of([best.tunes, *((*head, t, *tail) for t in every)])
+    return best
 
 
 def turn_shape(count):
@@ -1299,17 +1335,16 @@ def _music_turn(tracks, singer, wanted, players, used, last):
         found = music_for(tracks[singer], tracks[player], wanted, used[player])
         if found is None:
             continue
-        starts, rises, fit, tune = found
         score = (
             -sum(used[player].values()),
-            fit >= GOOD_FIT,
+            found.fit >= GOOD_FIT,
             player != last,
-            rises,
-            fit,
+            found.rises,
+            found.fit,
             -((player - singer) % len(tracks)),
         )
         if best is None or score > best[0]:
-            best = (score, player, starts, tune)
+            best = (score, player, found)
     return best
 
 
@@ -1325,7 +1360,7 @@ def backbone_of(tracks, singers, players, longest, with_verse):
             if found is None and len(wanted) > 1:
                 found = music_for(tracks[singer], tracks[player], wanted[-1:])
             if found is not None:
-                fits.append(found[2])
+                fits.append(found.fit)
         if not fits:
             continue
         score = (len(fits), float(np.mean(fits)), -player)
@@ -1366,7 +1401,8 @@ def _turn_of_parts(tracks, singer, wanted, players, used, parts):
                 break
     if not best:
         return []
-    _score, player, starts, tune = best
+    _score, player, found = best
+    starts = found.starts
     made = []
     if parts:
         made.extend(_release_after(parts[-1], tracks))
@@ -1375,7 +1411,9 @@ def _turn_of_parts(tracks, singer, wanted, players, used, parts):
         made.append(Part("break", BREAK_BARS, player, lead))
     made.extend(
         Part(kind, bars, player, start, singer, first, tune=tune)
-        for (kind, first, bars), start in zip(wanted, starts, strict=True)
+        for (kind, first, bars), start, tune in zip(
+            wanted, starts, found.tunes, strict=True
+        )
     )
     return made
 
@@ -1710,7 +1748,7 @@ def _hook_of(parts, turn_of, tracks, last_turn):
             part.bars,
             part.tune,
         )
-        return mashup_harmony.shift_worth(found, part.tune or 0)
+        return found - mashup_harmony.shift_cost(part.tune or 0)
 
     sung = [
         number
@@ -2026,7 +2064,9 @@ def render(parts, stems):
     )
 
     beat = stems.beat
-    shapes = mashup_tension.shapes_of(parts, stems.bar_beats)
+    shapes = mashup_tension.shapes_of(
+        parts, stems.bar_beats, clashing_parts(parts, stems.tracks)
+    )
     bar = int(round(beat * stems.bar_beats))
     total = sum(p.bars for p in parts) * bar
     made = mashup_breaks.counts()
@@ -2121,24 +2161,38 @@ def alone_bars(music, vocal, bar):
     return count, sung
 
 
-def voice_fits(parts, tracks):
+def clashing_parts(parts, tracks):
     from korshmer.audio_processing import mashup_harmony
 
+    return {
+        number
+        for number, part in enumerate(parts)
+        if part.vocal is not None
+        and part.tune is not None
+        and _voice_fit(part, tracks) < mashup_harmony.CLASH_FIT
+    }
+
+
+def _voice_fit(part, tracks):
+    from korshmer.audio_processing import mashup_harmony
+
+    player = tracks[part.music]
+    return mashup_harmony.fit(
+        tracks[part.vocal],
+        part.vocal_bar,
+        player,
+        part.music_bar,
+        part.bars,
+        part.tune - player.shift,
+    )
+
+
+def voice_fits(parts, tracks):
     return [
         {
             "voice": tracks[p.vocal].name,
             "shift": p.tune,
-            "fit": round(
-                mashup_harmony.fit(
-                    tracks[p.vocal],
-                    p.vocal_bar,
-                    tracks[p.music],
-                    p.music_bar,
-                    p.bars,
-                    p.tune - tracks[p.music].shift,
-                ),
-                2,
-            ),
+            "fit": round(_voice_fit(p, tracks), 2),
         }
         for p in parts
         if p.vocal is not None and p.tune is not None

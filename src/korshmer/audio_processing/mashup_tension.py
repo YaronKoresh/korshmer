@@ -16,6 +16,7 @@ EDGE_S = 0.012
 MARGIN_S = 1.0
 GAP_BEATS = 0.5
 BUILD_BARS = 3
+CLASH_GAIN = 0.25
 BASS_BELOW_HZ = 160.0
 HIT_MARGIN = 1.5
 HISS_FROM_HZ = 7000.0
@@ -50,12 +51,14 @@ def _quiet(gain, first, last, bar_beats, value=0.0):
     gain[max(0, first) * bar_beats : max(0, last) * bar_beats] = value
 
 
-def shape_of(parts, number, bar_beats):
+def shape_of(parts, number, bar_beats, clashes=False):
     part = parts[number]
     bars, kind = part.bars, part.kind
     before = parts[number - 1].kind if number else None
     gains = {layer: np.ones(bars * bar_beats) for layer in LAYERS}
     drums, bass = gains[DRUMS], gains[BASS]
+    if clashes:
+        gains[BASS][:] = gains[REST][:] = CLASH_GAIN
     levels = np.linspace(*LEVELS_DB.get(kind, (0.0, 0.0)), bars)
     leads = number + 1 < len(parts) and mashup.leads_into_chorus(parts, number)
     if kind == "intro":
@@ -81,8 +84,11 @@ def shape_of(parts, number, bar_beats):
     return Shape(gains, levels)
 
 
-def shapes_of(parts, bar_beats):
-    return [shape_of(parts, number, bar_beats) for number in range(len(parts))]
+def shapes_of(parts, bar_beats, clashing=()):
+    return [
+        shape_of(parts, number, bar_beats, number in clashing)
+        for number in range(len(parts))
+    ]
 
 
 def planned_db(shapes):
