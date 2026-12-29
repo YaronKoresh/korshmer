@@ -127,6 +127,7 @@ class MainWindow(
     osc_tempo = Signal(float)
     obs_status = Signal(str)
     obs_connected = Signal(bool)
+    gpu_status = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -209,6 +210,17 @@ class MainWindow(
         self._remembers_layout = False
         self._wire_time_display()
         apply_accessible_names(self)
+
+    def _set_up_gpu(self):
+        from korshmer.acceleration_setup import set_up
+
+        self.gpu_status.connect(self._on_status_update)
+        threading.Thread(
+            target=set_up,
+            args=(self.gpu_status.emit,),
+            name="korshmer-gpu",
+            daemon=True,
+        ).start()
 
     def _preload_live_synth(self):
         if os.path.exists(SF3_PATH):
@@ -1500,6 +1512,16 @@ def load_plugins():
         logging.getLogger(__name__).error(f"Plugin loading failed: {e}")
 
 
+def check_gpu(argv=None):
+    from korshmer import acceleration_setup, gpu_process
+
+    words = sys.argv[1:] if argv is None else argv
+    if words[:1] == [acceleration_setup.CHECK_OPTION]:
+        sys.exit(acceleration_setup.check(words[1]))
+    if words[:1] == [gpu_process.WORK_OPTION]:
+        sys.exit(gpu_process.work(words[1]))
+
+
 def read_command_line(argv=None):
     parser = argparse.ArgumentParser(
         prog="korshmer",
@@ -1513,6 +1535,7 @@ def read_command_line(argv=None):
 
 
 def main(argv=None):
+    check_gpu(argv)
     read_command_line(argv)
     initialize_logging()
     install_crash_handler()
@@ -1524,6 +1547,7 @@ def main(argv=None):
     window.restore_window_layout()
     window.show()
     QTimer.singleShot(LIVE_PRELOAD_DELAY_MS, window._preload_live_synth)
+    QTimer.singleShot(LIVE_PRELOAD_DELAY_MS, window._set_up_gpu)
     sys.exit(app.exec())
 
 

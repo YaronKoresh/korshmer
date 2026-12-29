@@ -6,6 +6,8 @@ import soundfile as sf
 from scipy.ndimage import median_filter
 from scipy.special import expit
 
+from korshmer.processing import spectra
+
 from .validation import validate_effect_integer, validate_effect_number
 
 logger = logging.getLogger(__name__)
@@ -204,9 +206,7 @@ def _chunks(y):
 
 
 def _magnitude(chunk):
-    import librosa
-
-    return np.abs(librosa.stft(chunk, n_fft=N_FFT, hop_length=HOP_LENGTH))
+    return spectra.magnitudes(chunk, N_FFT, HOP_LENGTH)
 
 
 def _signal_statistics(chunks):
@@ -239,8 +239,7 @@ def _chunk_features(chunk, db_floor, tuning):
 
     spectrum = _magnitude(chunk)
     band = spectrum[BIN_LOW:BIN_HIGH] + MAGNITUDE_FLOOR
-    harmonic = median_filter(band, size=(1, HPSS_KERNEL), mode="nearest")
-    percussive = median_filter(band, size=(HPSS_KERNEL, 1), mode="nearest")
+    harmonic, percussive = spectra.held_and_hits(band, HPSS_KERNEL, "edge")
     share = harmonic**2 / (harmonic**2 + percussive**2)
     power = band**2
     level_db = np.maximum(librosa.amplitude_to_db(band, top_db=None), db_floor)
@@ -440,9 +439,7 @@ def segment_music(
 
 
 def _onset_envelope(audio):
-    import librosa
-
-    return librosa.onset.onset_strength(
+    return spectra.onset_strength(
         y=audio, sr=SAMPLE_RATE, hop_length=HOP_LENGTH
     )
 

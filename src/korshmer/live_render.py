@@ -28,6 +28,55 @@ from korshmer.audio_processors import (
 LIVE_GAIN_DB = 16.0
 MAX_LEVEL_CHANGE_DB = 24.0
 START_SECONDS = 0.2
+STUDIO_GLUE = (-18.0, 2.0, 10.0, 120.0)
+STUDIO_MAKEUP_DB = 2.8
+STUDIO_ROOM = (0.25, 0.12, 150.0)
+STUDIO_WARMTH = ((180.0, 1.5), (9000.0, -1.5))
+
+
+class StudioSound:
+    def __init__(self, rate):
+        from pedalboard import (
+            Compressor,
+            Gain,
+            HighpassFilter,
+            HighShelfFilter,
+            LowShelfFilter,
+            Pedalboard,
+            Reverb,
+        )
+
+        threshold, ratio, attack, release = STUDIO_GLUE
+        size, self.wet, cut_hz = STUDIO_ROOM
+        (low_hz, low_db), (high_hz, high_db) = STUDIO_WARMTH
+        self.rate = int(rate)
+        self.board = Pedalboard(
+            [
+                Compressor(
+                    threshold_db=threshold,
+                    ratio=ratio,
+                    attack_ms=attack,
+                    release_ms=release,
+                ),
+                LowShelfFilter(cutoff_frequency_hz=low_hz, gain_db=low_db),
+                HighShelfFilter(cutoff_frequency_hz=high_hz, gain_db=high_db),
+                Gain(gain_db=STUDIO_MAKEUP_DB),
+            ]
+        )
+        self.room = Pedalboard(
+            [
+                HighpassFilter(cutoff_frequency_hz=cut_hz),
+                Reverb(room_size=size, wet_level=1.0, dry_level=0.0),
+            ]
+        )
+
+    def process(self, left, right):
+        stereo = np.stack([left, right]).astype(np.float32)
+        out = self.board.process(stereo, self.rate, reset=False)
+        out = out + self.wet * self.room.process(out, self.rate, reset=False)
+        return out[0], out[1]
+
+
 CHANNELS = 2
 PROBE_HOLD_SECONDS = 0.6
 PROBE_TAIL_SECONDS = 0.6
@@ -378,6 +427,7 @@ class LiveRender:
             gain = np.float32(10 ** (self.gain_db / 20.0))
             start_frames = min(int(START_SECONDS * rate), len(self.audio))
             started = False
+            studio = StudioSound(rate)
 
             def on_chunk(at, left, right):
                 nonlocal started
@@ -385,8 +435,9 @@ class LiveRender:
                 if stop <= at:
                     return
                 region = self.audio[at:stop]
-                region[:, 0] += left[: stop - at] * gain
-                region[:, 1] += right[: stop - at] * gain
+                left, right = studio.process(left * gain, right * gain)
+                region[:, 0] += left[: stop - at]
+                region[:, 1] += right[: stop - at]
                 limited_render(region)
                 self.rendered = stop
                 if not started and stop >= start_frames:

@@ -1,8 +1,6 @@
-import contextlib
 import logging
 import os
 import platform
-import sys
 from ctypes import CDLL, c_char_p, c_double, c_int, c_void_p
 from ctypes.util import find_library
 from pathlib import Path
@@ -15,68 +13,8 @@ from korshmer.midi.message_validator import (
     validate_note_message,
     validate_pitch_bend,
 )
+from korshmer.utils.system import suppress_stderr
 from korshmer.utils.worker_count import compute_worker_count
-
-_stderr_suppression_count = 0
-
-
-@contextlib.contextmanager
-def suppress_stderr():
-    global _stderr_suppression_count
-
-    should_suppress = False
-    _stderr_suppression_count = getattr(suppress_stderr, "_count", 0)
-    _stderr_suppression_count += 1
-    suppress_stderr._count = _stderr_suppression_count
-    should_suppress = _stderr_suppression_count == 1
-
-    if not should_suppress:
-        try:
-            yield
-        finally:
-            _stderr_suppression_count -= 1
-            suppress_stderr._count = _stderr_suppression_count
-        return
-
-    old_stderr = None
-    devnull = None
-    try:
-        if sys.platform == "win32":
-            null_file = "NUL"
-        else:
-            null_file = "/dev/null"
-
-        try:
-            stderr_fd = sys.stderr.fileno()
-            old_stderr = os.dup(stderr_fd)
-            devnull = open(null_file, "w")
-            os.dup2(devnull.fileno(), stderr_fd)
-        except (AttributeError, OSError) as e:
-            logging.debug(f"Could not suppress stderr: {e}")
-
-        yield
-
-    finally:
-        _stderr_suppression_count -= 1
-        suppress_stderr._count = _stderr_suppression_count
-
-        if old_stderr is not None:
-            try:
-                stderr_fd = sys.stderr.fileno()
-                os.dup2(old_stderr, stderr_fd)
-            except OSError:
-                pass
-            try:
-                os.close(old_stderr)
-            except OSError:
-                pass
-
-        if devnull is not None:
-            try:
-                devnull.close()
-            except Exception:
-                pass
-
 
 POLYPHONY = 4096
 

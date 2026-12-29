@@ -15,6 +15,7 @@ from korshmer.ui.widgets.arranger.timeline import ArrangerTimeline
 
 RATE = 22050
 BAR = 2.0
+LONG = 31.0
 
 
 @pytest.fixture
@@ -50,7 +51,7 @@ def _work(timeline, clip_id, label):
     )
 
 
-def _staged(timeline, monkeypatch, backing=True, vocal=True):
+def _staged(timeline, monkeypatch, backing=True, vocal=True, why=None):
     calls = []
 
     def remix(clip_id, choice=None):
@@ -72,8 +73,23 @@ def _staged(timeline, monkeypatch, backing=True, vocal=True):
         calls.append(("tempo", clip_id, choose is not None))
         return _work(timeline, clip_id, "tempo")
 
-    def mashup(clip_id, clip_ids=None):
+    def failed(clip_id, tracks):
+        return timeline._start_clip_edit(
+            clip_id,
+            "mashup",
+            (),
+            lambda report, cancelled: {
+                "mashup": None,
+                "made": [],
+                "why": why,
+                "tracks": sorted(tracks),
+            },
+        )
+
+    def mashup(clip_id, clip_ids=None, tracks=()):
         calls.append(("mashup", tuple(clip_ids)))
+        if why is not None:
+            return failed(clip_id, tracks)
         made = timeline.model.add_clip(
             timeline.model.clip_by_id(clip_id).path, start=6.5, name="mashup"
         )
@@ -111,7 +127,9 @@ def test_one_clip_is_remixed_fixed_moved_to_the_start_and_given_its_best_bpm(
     qapp, tmp_path, monkeypatch
 ):
     timeline = _timeline(qapp)
-    clip = timeline.add_audio_clip(_wav(tmp_path / "me.wav"), 3 * BAR + 0.4)
+    clip = timeline.add_audio_clip(
+        _wav(tmp_path / "me.wav", LONG), 3 * BAR + 0.4
+    )
     calls = _staged(timeline, monkeypatch)
     said, ready = _listen(timeline)
 
@@ -124,6 +142,7 @@ def test_one_clip_is_remixed_fixed_moved_to_the_start_and_given_its_best_bpm(
         ("tempo", clip.id, False),
     ]
     assert ready == [True]
+    assert timeline.music_from_records is False
     assert timeline.model.clip_by_id(clip.id).start == pytest.approx(0.4)
     assert [n.start for n in timeline.model.notes] == [pytest.approx(0.4)]
     assert timeline_module.MUSIC_MASTERING in said[-1]
@@ -150,6 +169,7 @@ def test_several_songs_become_a_mashup_without_selecting_them(
         ("tempo", made[0].id, False),
     ]
     assert ready == [True]
+    assert timeline.music_from_records is True
     assert [c.start for c in made] == [pytest.approx(0.5)]
 
 
@@ -170,23 +190,6 @@ def test_one_selected_song_among_several_does_not_narrow_the_mashup(
 
     assert [call[0] for call in calls] == ["mashup", "tempo"]
     assert set(calls[0][1]) == {clip.id for clip in clips}
-
-
-def test_a_right_clicked_song_among_several_is_remixed_alone(
-    qapp, tmp_path, monkeypatch
-):
-    timeline = _timeline(qapp)
-    clips = [
-        timeline.add_audio_clip(_wav(tmp_path / f"s{n}.wav"), 3.0 * n)
-        for n in range(3)
-    ]
-    timeline.piano_roll.scene.clearSelection()
-    calls = _staged(timeline, monkeypatch)
-
-    timeline.make_music(clips[1].id)
-    _finish(timeline)
-
-    assert calls[0][:2] == ("remix", clips[1].id)
 
 
 def test_only_the_selected_songs_are_mashed_up(qapp, tmp_path, monkeypatch):
@@ -211,7 +214,7 @@ def test_it_stops_when_no_music_could_be_made_for_the_clip(
     qapp, tmp_path, monkeypatch
 ):
     timeline = _timeline(qapp)
-    timeline.add_audio_clip(_wav(tmp_path / "noise.wav"), 0.0)
+    timeline.add_audio_clip(_wav(tmp_path / "noise.wav", LONG), 0.0)
     calls = _staged(timeline, monkeypatch, backing=False, vocal=False)
     said, ready = _listen(timeline)
 
@@ -220,7 +223,7 @@ def test_it_stops_when_no_music_could_be_made_for_the_clip(
 
     assert [call[0] for call in calls] == ["remix"]
     assert ready == []
-    assert timeline_module.MUSIC_NO_BACKING in said[-2]
+    assert timeline_module.MUSIC_NO_BACKING in said[-1]
     assert timeline_module.MUSIC_STOPPED in said[-1]
 
 
@@ -228,7 +231,7 @@ def test_a_step_waits_for_the_result_of_the_step_before_it(
     qapp, tmp_path, monkeypatch
 ):
     timeline = _timeline(qapp)
-    timeline.add_audio_clip(_wav(tmp_path / "noise.wav"), 0.0)
+    timeline.add_audio_clip(_wav(tmp_path / "noise.wav", LONG), 0.0)
     _staged(timeline, monkeypatch, backing=False, vocal=False)
     remix = timeline.make_remix
 
@@ -243,13 +246,13 @@ def test_a_step_waits_for_the_result_of_the_step_before_it(
     timeline.make_music()
     _finish(timeline)
 
-    assert timeline_module.MUSIC_NO_BACKING in said[-2]
+    assert timeline_module.MUSIC_NO_BACKING in said[-1]
     assert timeline_module.MUSIC_STOPPED in said[-1]
 
 
 def test_a_failing_step_stops_the_rest(qapp, tmp_path, monkeypatch):
     timeline = _timeline(qapp)
-    clip = timeline.add_audio_clip(_wav(tmp_path / "me.wav"), 0.0)
+    timeline.add_audio_clip(_wav(tmp_path / "me.wav", LONG), 0.0)
     calls = _staged(timeline, monkeypatch)
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
 
@@ -264,7 +267,7 @@ def test_a_failing_step_stops_the_rest(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(timeline, "fix_clip_automatically", broken)
     _said, ready = _listen(timeline)
 
-    timeline.make_music(clip.id)
+    timeline.make_music()
     _finish(timeline)
 
     assert [call[0] for call in calls] == ["remix", "fix"]
@@ -281,16 +284,15 @@ def test_an_empty_editor_asks_for_a_recording_or_a_song(qapp):
     assert ready == []
 
 
-def test_make_music_is_one_button_and_the_first_clip_action(qapp, tmp_path):
+def test_make_music_is_a_button_and_not_a_clip_action(qapp, tmp_path):
     timeline = _timeline(qapp)
     clip = timeline.add_audio_clip(_wav(tmp_path / "me.wav"), 0.0)
 
     labels = [label for label, _run in timeline.clip_actions(clip.id)]
 
-    assert labels[0] == "Make Music"
-    assert {"Make a Remix", "Make a Mashup", "Fix Clip Automatically"} <= set(
-        labels
-    )
+    assert "Make Music" not in labels
+    assert not {"Make a Remix", "Make a Mashup"} & set(labels)
+    assert "Fix Clip Automatically" in labels
     assert timeline.btn_make_music.isVisible()
     assert timeline.btn_make_music.toolTip() == timeline_module.MAKE_MUSIC_TIP
 
@@ -298,11 +300,19 @@ def test_make_music_is_one_button_and_the_first_clip_action(qapp, tmp_path):
 class _Window(editor_actions.EditorActionsMixin):
     def __init__(self, folder, pm, clips):
         self.folder, self.pm, self.clips = folder, pm, clips
-        self.rendered, self.mastered = [], []
+        self.rendered, self.mastered, self.asked = [], [], []
+        self.records = False
 
     def _editor(self):
         clips = self.clips
-        return type("Editor", (), {"get_audio_clips": lambda self: clips})()
+        return type(
+            "Editor",
+            (),
+            {
+                "get_audio_clips": lambda self: clips,
+                "music_from_records": self.records,
+            },
+        )()
 
     def _editor_midi(self):
         return self.pm
@@ -316,6 +326,7 @@ class _Window(editor_actions.EditorActionsMixin):
 
     def _run_action(self, action, path, **options):
         self.mastered.append((action.__name__, path, options["success_msg"]))
+        self.asked.append(options)
 
 
 def test_the_finished_song_is_rendered_to_exports_and_mastered(tmp_path):
@@ -332,6 +343,19 @@ def test_the_finished_song_is_rendered_to_exports_and_mastered(tmp_path):
     assert window.mastered == [
         ("process_smart_mastering_file", path, editor_actions.MUSIC_READY)
     ]
+
+
+def test_a_mashup_of_finished_songs_is_mastered_gently(tmp_path):
+    from korshmer.audio_processing.smart_mastering import FINISHED_RECORDS
+
+    window = _Window(tmp_path, pretty_midi.PrettyMIDI(), [object()])
+    window.master_editor_music()
+    window.records = True
+    window.master_editor_music()
+
+    usual, gentle = window.asked
+    assert "target_lufs" not in usual
+    assert FINISHED_RECORDS.items() <= gentle.items()
 
 
 def test_an_empty_editor_is_not_rendered(tmp_path):
@@ -374,7 +398,7 @@ def test_notes_in_another_key_follow_the_key_of_the_recording(
         timeline, [61, 63, 65, 66, 68, 70, 72, 73], np.arange(8.0)
     )
     _hears(monkeypatch, "C", "Major")
-    calls = _staged(timeline, monkeypatch)
+    calls = _staged(timeline, monkeypatch, why="vocal")
     said, ready = _listen(timeline)
 
     assert timeline.make_music() is True
@@ -391,8 +415,10 @@ def test_notes_in_another_key_follow_the_key_of_the_recording(
         71,
         72,
     ]
-    assert [call[0] for call in calls] == ["remix", "fix", "tempo"]
+    assert [call[0] for call in calls] == ["mashup", "tempo"]
     assert ready == [True]
+    assert timeline.finished_clip_id is None
+    assert any(timeline_module.MUSIC_NOTES_ASIDE in text for text in said)
     assert any(timeline_module.MUSIC_NOTES_KEY in text for text in said)
 
 
@@ -403,7 +429,7 @@ def test_a_short_pattern_of_notes_repeats_until_the_recording_ends(
     timeline.add_audio_clip(_wav(tmp_path / "me.wav", 8.0), 0.0)
     track, _mine = _own_notes(timeline, [60, 64], [0.0, 1.0])
     _hears(monkeypatch, "C", "Major")
-    _staged(timeline, monkeypatch, backing=True)
+    _staged(timeline, monkeypatch, why="vocal")
 
     timeline.make_music()
     _finish(timeline)
@@ -428,7 +454,7 @@ def test_notes_after_the_end_of_the_recording_are_left_out(
         timeline, [60, 62, 64, 65, 67], [0.0, 2.0, 4.0, 6.0, 12.0]
     )
     _hears(monkeypatch, "C", "Major")
-    _staged(timeline, monkeypatch)
+    _staged(timeline, monkeypatch, why="vocal")
 
     timeline.make_music()
     _finish(timeline)
@@ -445,7 +471,7 @@ def test_drum_notes_keep_their_pitch(qapp, tmp_path, monkeypatch):
     track, mine = _own_notes(timeline, [37, 39, 37, 39], np.arange(4.0) * 2)
     track.is_drum = True
     _hears(monkeypatch, "C", "Major")
-    _staged(timeline, monkeypatch)
+    _staged(timeline, monkeypatch, why="vocal")
 
     timeline.make_music()
     _finish(timeline)
@@ -520,3 +546,29 @@ def test_make_music_finishes_after_the_clips_follow_the_new_tempo(
     assert timeline.make_music() is True
     _finish(timeline)
     assert ready == [True]
+
+
+def _voices(timeline, tmp_path, monkeypatch, why="music"):
+    clips = [
+        timeline.add_audio_clip(
+            _wav(tmp_path / f"v{n}.wav", 1.5 + 2 * n), 9.0 * n + 4.3
+        )
+        for n in range(3)
+    ]
+    calls = _staged(timeline, monkeypatch, why=why)
+    return clips, calls
+
+
+def test_songs_that_cannot_be_joined_say_why(qapp, tmp_path, monkeypatch):
+    timeline = _timeline(qapp)
+    clips, _calls = _voices(timeline, tmp_path, monkeypatch, why="tempo")
+    said, ready = _listen(timeline)
+
+    timeline.make_music()
+    _finish(timeline)
+
+    assert ready == []
+    assert timeline_module.MASHUP_PROBLEMS["tempo"] in said[-1]
+    assert timeline_module.MUSIC_STOPPED in said[-1]
+    kept = [timeline.model.clip_by_id(clip.id).start for clip in clips]
+    assert kept == pytest.approx([4.3, 13.3, 22.3])

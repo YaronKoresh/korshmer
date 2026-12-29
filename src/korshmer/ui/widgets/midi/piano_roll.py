@@ -320,7 +320,7 @@ class PianoKeyItem(QGraphicsRectItem):
 
 class InteractivePianoRoll(QGraphicsView):
     midi_dropped = Signal(str)
-    audio_dropped = Signal(str)
+    audio_dropped = Signal(list)
     notes_changed = Signal()
     clips_changed = Signal()
     model_changed = Signal()
@@ -1454,6 +1454,7 @@ class InteractivePianoRoll(QGraphicsView):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
+        songs, lanes = [], []
         for url in event.mimeData().urls():
             path = url.toLocalFile()
             try:
@@ -1461,13 +1462,15 @@ class InteractivePianoRoll(QGraphicsView):
             except InvalidFileError:
                 continue
             if is_midi_path(path):
-                event.acceptProposedAction()
-                self.midi_dropped.emit(path)
-                return
-            if is_audio_path(path):
-                event.acceptProposedAction()
-                self.audio_dropped.emit(path)
-                return
+                lanes.append(path)
+            elif is_audio_path(path):
+                songs.append(path)
+        if songs or lanes:
+            event.acceptProposedAction()
+        for path in lanes:
+            self.midi_dropped.emit(path)
+        if songs:
+            self.audio_dropped.emit(songs)
 
     def _is_editor_shortcut(self, event):
         key = event.key()

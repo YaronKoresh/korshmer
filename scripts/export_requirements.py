@@ -1,15 +1,30 @@
+import ast
+import re
 import sys
 from pathlib import Path
 
-import tomllib
+try:
+    import tomllib
+except ImportError:
+    tomllib = None
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _dependencies(text):
+    if tomllib is not None:
+        return tomllib.loads(text)["project"]["dependencies"]
+    project = re.search(r"^\[project\]\s*$(.*?)(?=^\[)", text, re.M | re.S)
+    found = re.search(
+        r"^dependencies\s*=\s*(\[.*?\])", project.group(1), re.M | re.S
+    )
+    return ast.literal_eval(found.group(1))
+
+
 def runtime_requirements(pyproject):
-    data = tomllib.loads(Path(pyproject).read_text(encoding="utf-8"))
+    text = Path(pyproject).read_text(encoding="utf-8")
     names = []
-    for entry in data["project"]["dependencies"]:
+    for entry in _dependencies(text):
         requirement = entry.split(";")[0].strip()
         if "@" in requirement:
             continue

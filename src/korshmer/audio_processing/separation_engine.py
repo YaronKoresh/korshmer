@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from korshmer import gpu_process
 from korshmer.audio_processing import mdx_vocals
 from korshmer.audio_processing.stem_session import (
     _load_stereo_at_rate,
@@ -110,12 +111,30 @@ def _mdx_vocals(mix, mdx_overlap, report, should_stop):
     )
 
 
+def stem_job(mix, arguments, _progress):
+    return _specialist_stem(mix, should_stop=None, **arguments)
+
+
 def _specialist_stem(mix, member, stem, shifts, overlap, should_stop):
+    found = gpu_process.attempt(
+        "stem",
+        ("torch",),
+        mix,
+        {
+            "member": member,
+            "stem": stem,
+            "shifts": shifts,
+            "overlap": overlap,
+        },
+        should_stop=should_stop,
+    )
+    if found is not gpu_process.MISSING:
+        return found
     import torch
     from demucs.apply import apply_model
     from demucs.pretrained import get_model
 
-    from korshmer.processing.device import get_device_manager
+    from korshmer.processing.device import run_on_best_device
 
     _check_stop(should_stop)
     model = get_model(VOCAL_SPECIALIST_MODEL).models[member]
@@ -131,14 +150,16 @@ def _specialist_stem(mix, member, stem, shifts, overlap, should_stop):
     scale = max(float(reference.std()), MIN_STD)
     wav = (wav - reference.mean()) / scale
     with torch.no_grad():
-        sources = apply_model(
-            model,
-            wav[None],
-            shifts=shifts,
-            overlap=overlap,
-            split=True,
-            device=get_device_manager().select_device(),
-            **extra,
+        sources = run_on_best_device(
+            lambda device: apply_model(
+                model,
+                wav[None],
+                shifts=shifts,
+                overlap=overlap,
+                split=True,
+                device=device,
+                **extra,
+            )
         )[0]
     sources = sources * scale + reference.mean()
     return sources[model.sources.index(stem)].cpu().numpy()

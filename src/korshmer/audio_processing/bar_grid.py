@@ -1,8 +1,8 @@
 from dataclasses import dataclass, field
 
-import librosa
 import numpy as np
 
+from korshmer.processing import spectra
 from korshmer.utils.tempo import MAX_BPM, MIN_BPM
 
 from .validation import (
@@ -72,12 +72,12 @@ def _onset_envelope(audio, sr):
     piece = (int(ENVELOPE_CHUNK_SECONDS * sr) // hop) * hop
     pad = (int(ENVELOPE_PAD_SECONDS * sr) // hop) * hop
     if len(audio) <= piece + 2 * pad:
-        return librosa.onset.onset_strength(y=audio, sr=sr, hop_length=hop)
+        return spectra.onset_strength(y=audio, sr=sr, hop_length=hop)
     parts = []
     for start in range(0, len(audio), piece):
         first = max(0, start - pad)
         chunk = audio[first : start + piece + pad]
-        env = librosa.onset.onset_strength(y=chunk, sr=sr, hop_length=hop)
+        env = spectra.onset_strength(y=chunk, sr=sr, hop_length=hop)
         skip = (start - first) // hop
         parts.append(env[skip : skip + piece // hop])
     envelope = np.concatenate(parts)

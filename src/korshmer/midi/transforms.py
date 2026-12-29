@@ -242,6 +242,9 @@ def randomize_velocity(midi_data, amount=None, min_v=None, max_v=None):
     return midi_data
 
 
+SAME_HIT_SECONDS = 0.03
+
+
 def extract_rhythm(midi_data, pitch=60):
     pitch = _validate_whole_number(pitch, "Rhythm pitch")
     if not 0 <= pitch <= 127:
@@ -249,8 +252,17 @@ def extract_rhythm(midi_data, pitch=60):
     for inst in midi_data.instruments:
         if inst.is_drum:
             continue
-        for n in inst.notes:
+        hits = []
+        for n in sorted(inst.notes, key=lambda note: note.start):
             n.pitch = pitch
+            if hits and n.start - hits[-1].start < SAME_HIT_SECONDS:
+                hits[-1].end = max(hits[-1].end, n.end)
+                hits[-1].velocity = max(hits[-1].velocity, n.velocity)
+                continue
+            if hits:
+                hits[-1].end = min(hits[-1].end, n.start)
+            hits.append(n)
+        inst.notes = hits
     return midi_data
 
 

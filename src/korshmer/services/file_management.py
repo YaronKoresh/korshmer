@@ -7,6 +7,7 @@ from pathlib import Path
 
 from korshmer.constants import INPUT_LIST_FILE
 from korshmer.exceptions import InvalidFileError
+from korshmer.utils.damaged_file import keep_damaged_file
 from korshmer.utils.filesystem import MIDI_EXTENSIONS, sanitize_path
 
 INTERNAL_OUTPUT_NAMES = frozenset(
@@ -46,7 +47,7 @@ WORKING_FILE_NAMES = frozenset(
 )
 WORKING_FILE_PREFIXES = ("~", ".")
 WORKING_FILE_ENDINGS = (".tmp", ".temp", ".part", ".bak", ".lock", ".log")
-WORKING_FILE_MARKS = (".temp.", ".tmp.")
+WORKING_FILE_MARKS = (".temp.", ".tmp.", ".damaged")
 RUN_FOLDER_RE = re.compile(
     r"^(\d{4})_(\d{2})_(\d{2})__(\d{2})_(\d{2})_(\d{2})(?:__\d+)?$"
 )
@@ -115,7 +116,7 @@ class FileManagementService:
                 with open(INPUT_LIST_FILE, encoding="utf-8") as f:
                     paths = json.load(f)
                 if not isinstance(paths, list):
-                    return []
+                    raise ValueError("the file list must be a list")
                 result = []
                 for p in paths:
                     try:
@@ -126,8 +127,11 @@ class FileManagementService:
                     if os.path.exists(p):
                         result.append(p)
                 return result
-            except (OSError, ValueError) as e:
-                logging.debug(f"Could not load file list: {e}")
+            except OSError as e:
+                logging.warning(f"Could not load file list: {e}")
+            except ValueError as e:
+                logging.warning(f"Could not load file list: {e}")
+                keep_damaged_file(Path(INPUT_LIST_FILE))
         return []
 
     @staticmethod

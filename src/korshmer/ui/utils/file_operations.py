@@ -1,10 +1,8 @@
-import contextlib
 import logging
 import os
 import re
 import sys
 import tempfile
-import threading
 from pathlib import Path
 
 from korshmer.utils.secure_random import token_hex
@@ -46,7 +44,7 @@ def sanitize_filename(filename):
     if not sanitized:
         return "unnamed"
     if sys.platform == "win32":
-        base_name = os.path.splitext(sanitized)[0].upper()
+        base_name = sanitized.split(".", 1)[0].rstrip(" ").upper()
         if base_name in RESERVED_WINDOWS_NAMES:
             sanitized = f"file_{sanitized}"
     return sanitized[:255].rstrip(" .")
@@ -97,67 +95,6 @@ def ensure_directory(path, fallback_to_temp=False):
             temp_path.mkdir(parents=True, exist_ok=True)
             return temp_path
         raise
-
-
-_stderr_lock = threading.Lock()
-_stderr_suppression_count = 0
-
-
-@contextlib.contextmanager
-def suppress_stderr():
-    global _stderr_suppression_count
-
-    should_suppress = False
-    with _stderr_lock:
-        _stderr_suppression_count += 1
-        should_suppress = _stderr_suppression_count == 1
-
-    if not should_suppress:
-        try:
-            yield
-        finally:
-            with _stderr_lock:
-                _stderr_suppression_count -= 1
-        return
-
-    old_stderr = None
-    devnull = None
-    try:
-        if sys.platform == "win32":
-            null_file = "NUL"
-        else:
-            null_file = "/dev/null"
-
-        try:
-            stderr_fd = sys.stderr.fileno()
-            old_stderr = os.dup(stderr_fd)
-            devnull = open(null_file, "w")
-            os.dup2(devnull.fileno(), stderr_fd)
-        except (AttributeError, OSError) as e:
-            logging.debug(f"Could not suppress stderr: {e}")
-
-        yield
-
-    finally:
-        with _stderr_lock:
-            _stderr_suppression_count -= 1
-
-        if old_stderr is not None:
-            try:
-                stderr_fd = sys.stderr.fileno()
-                os.dup2(old_stderr, stderr_fd)
-            except OSError:
-                pass
-            try:
-                os.close(old_stderr)
-            except OSError:
-                pass
-
-        if devnull is not None:
-            try:
-                devnull.close()
-            except OSError:
-                pass
 
 
 def cleanup_temp_files(data_dir, temp_dir):

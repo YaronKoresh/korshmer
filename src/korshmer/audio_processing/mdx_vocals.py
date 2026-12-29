@@ -4,11 +4,12 @@ import logging
 import os
 import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
 
+from korshmer import gpu_process
 from korshmer.audio_processing.validation import (
     validate_effect_integer,
     validate_effect_number,
@@ -35,9 +36,15 @@ DOWNLOAD_RETRY_DELAY_S = 2.0
 DOWNLOAD_BLOCK_BYTES = 1 << 20
 HASH_BLOCK_BYTES = 1 << 22
 INPUT_PEAK = 0.9
+VOCALS_TEXT = "Separating the vocals..."
+VOCALS_ON_CARD_TEXT = "Separating the vocals on the graphics card..."
 SILENT_BIN_COUNT = 3
 MDX_CHANNELS = 2
 GPU_PROVIDER = "CUDAExecutionProvider"
+DIRECTML = (
+    "DmlExecutionProvider",
+    {"performance_preference": "high_performance", "device_filter": "gpu"},
+)
 CPU_PROVIDER = "CPUExecutionProvider"
 MAX_OVERLAP = 0.9
 KARAOKE_MODEL_FILE = "UVR_MDXNET_KARA_2.onnx"
@@ -227,8 +234,11 @@ def ensure_mdx_model(
 def _default_providers():
     import onnxruntime as ort
 
-    if GPU_PROVIDER in ort.get_available_providers():
+    available = ort.get_available_providers()
+    if GPU_PROVIDER in available:
         return [GPU_PROVIDER, CPU_PROVIDER]
+    if DIRECTML[0] in available:
+        return [DIRECTML, CPU_PROVIDER]
     return [CPU_PROVIDER]
 
 
@@ -308,6 +318,8 @@ def _demix(mix, session, params, progress, should_stop):
     divider = np.zeros(total, dtype=np.float32)
     window = torch.hann_window(params.n_fft, periodic=True)
     input_name = session.get_inputs()[0].name
+    on_card = session.get_providers()[0] != CPU_PROVIDER
+    text = VOCALS_ON_CARD_TEXT if on_card else VOCALS_TEXT
     for index, start in enumerate(starts):
         if should_stop is not None and should_stop():
             raise InterruptedError("Stopped by user")
@@ -334,7 +346,7 @@ def _demix(mix, session, params, progress, should_stop):
             result[:, start:end] += wave[:, :span]
             divider[start:end] += 1.0
         if progress is not None:
-            progress((index + 1) / len(starts), "Separating the vocals...")
+            progress((index + 1) / len(starts), text)
     vocals = result / np.maximum(divider, np.finfo(np.float32).tiny)
     return vocals[:, trim : trim + length]
 
@@ -362,15 +374,46 @@ def separate_vocals(
     peak = float(np.max(np.abs(audio))) if audio.size else 0.0
     if peak <= 0.0:
         return np.zeros_like(audio)
-    session = _open_session(model_path, providers)
-    vocals = _demix(
-        audio * np.float32(INPUT_PEAK / peak),
-        session,
-        params,
-        progress,
-        should_stop,
-    )
+    if providers is None:
+        found = gpu_process.attempt(
+            "vocals",
+            ("onnx",),
+            audio,
+            {
+                "sample_rate": sample_rate,
+                "model_path": str(model_path),
+                "params": asdict(params),
+            },
+            progress,
+            should_stop,
+        )
+        if found is not gpu_process.MISSING:
+            return found
+    audio = audio * np.float32(INPUT_PEAK / peak)
+    try:
+        session = _open_session(model_path, providers)
+        vocals = _demix(audio, session, params, progress, should_stop)
+    except InterruptedError:
+        raise
+    except Exception as exc:
+        if providers == [CPU_PROVIDER] or _default_providers() == [
+            CPU_PROVIDER
+        ]:
+            raise
+        logger.warning(f"Vocal model runs on the CPU now: {exc}")
+        session = _open_session(model_path, [CPU_PROVIDER])
+        vocals = _demix(audio, session, params, progress, should_stop)
     return (vocals * np.float32(peak / INPUT_PEAK)).astype(np.float32)
+
+
+def vocals_job(audio, arguments, progress):
+    return separate_vocals(
+        audio,
+        arguments["sample_rate"],
+        arguments["model_path"],
+        MdxParams(**arguments["params"]),
+        progress,
+    )
 
 
 KARAOKE_PARAMS = MdxParams(n_fft=5120, hop_length=1024, dim_f=2048, dim_t=256)

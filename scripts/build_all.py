@@ -87,6 +87,11 @@ def copy_beside_executable(folder, root=ROOT):
     return copied
 
 
+def add_python_library(folder):
+    script = ROOT / "scripts" / "python_library.py"
+    return subprocess.run([sys.executable, script, folder]).returncode == 0
+
+
 def build_pyinstaller(target_name: str = "korshmer", onefile: bool = False):
     result = subprocess.run(
         pyinstaller_command(target_name, onefile=onefile),
@@ -96,7 +101,7 @@ def build_pyinstaller(target_name: str = "korshmer", onefile: bool = False):
         return False
     program = executable_path(target_name, onefile=onefile)
     copy_beside_executable(program.parent)
-    return True
+    return add_python_library(program.parent)
 
 
 def executable_path(

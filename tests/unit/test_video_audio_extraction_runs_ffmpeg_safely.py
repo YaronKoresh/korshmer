@@ -75,3 +75,16 @@ def test_a_missing_ffmpeg_is_reported_clearly(tmp_path, monkeypatch, caplog):
     assert any(
         "FFmpeg is not installed" in r.getMessage() for r in caplog.records
     )
+
+
+def test_a_failed_extraction_leaves_no_partial_audio_file(
+    tmp_path, monkeypatch
+):
+    def broken(cmd, **options):
+        cmd[-1].write_bytes(b"partial")
+        return SimpleNamespace(returncode=1, stderr="Invalid data found")
+
+    monkeypatch.setattr(subprocess, "run", broken)
+    manager = ImportManager(tmp_path)
+    assert manager.extract_audio_from_video(video_in(tmp_path)) is None
+    assert not any((manager.imports_dir / "extracted_audio").iterdir())

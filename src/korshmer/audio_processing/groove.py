@@ -4,6 +4,8 @@ import librosa
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
+from korshmer.processing import spectra
+
 FRAME_SECONDS = 0.0025
 KICK_LOW_HZ = 35.0
 KICK_HIGH_HZ = 140.0
@@ -54,7 +56,7 @@ def _frame_levels_db(x: np.ndarray, hop: int) -> np.ndarray:
 
 def _beat_grid(mono: np.ndarray, sr: float) -> np.ndarray:
     small = librosa.resample(mono, orig_sr=sr, target_sr=BEAT_RATE)
-    strength = librosa.onset.onset_strength(
+    strength = spectra.onset_strength(
         y=small,
         sr=BEAT_RATE,
         hop_length=BEAT_HOP,

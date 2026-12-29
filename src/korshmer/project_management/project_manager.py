@@ -1,4 +1,3 @@
-import glob
 import hashlib
 import json
 import logging
@@ -17,6 +16,7 @@ from korshmer.exceptions import ProjectError, ProjectVersionError
 from korshmer.project_management.file_io_log import logged_file_op
 from korshmer.project_management.project_backup import (
     build_snapshot_data,
+    copies_of,
     create_backup_file,
     snapshot_path_for,
 )
@@ -631,14 +631,13 @@ class ProjectManager:
             if not is_safe_name(project_name):
                 logging.error(f"Rejected unsafe project name: {project_name!r}")
                 return []
-            pattern = f"{glob.escape(project_name)}_backup_*.kproj"
-        else:
-            pattern = "*_backup_*.kproj"
 
         if folder is None or not folder.is_dir():
             return []
+        if project_name:
+            return copies_of(folder, project_name, "backup")
         return sorted(
-            folder.glob(pattern),
+            folder.glob("*_backup_*.kproj"),
             key=lambda x: x.stat().st_mtime,
             reverse=True,
         )
@@ -649,15 +648,14 @@ class ProjectManager:
             if not is_safe_name(project_name):
                 logging.error(f"Rejected unsafe project name: {project_name!r}")
                 return []
-            pattern = f"{glob.escape(project_name)}_snapshot_*.kproj"
-        else:
-            pattern = "*_snapshot_*.kproj"
 
         folder = self.snapshots_dir
         if folder is None or not folder.is_dir():
             return []
+        if project_name:
+            return copies_of(folder, project_name, "snapshot")
         return sorted(
-            folder.glob(pattern),
+            folder.glob("*_snapshot_*.kproj"),
             key=lambda x: x.stat().st_mtime,
             reverse=True,
         )

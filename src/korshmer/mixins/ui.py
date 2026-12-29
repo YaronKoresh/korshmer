@@ -302,9 +302,10 @@ class UiMixin(MainPagesMixin, GeneratorPageMixin, ToolsPageMixin):
         roll = self.arranger.piano_roll
         if hasattr(roll, "audio_dropped"):
             roll.audio_dropped.connect(
-                lambda p: publish(
+                lambda paths: publish(
                     Event.STATUS_UPDATE,
-                    text=f"Added clip to editor: {os.path.basename(p)}",
+                    text="Added to editor: "
+                    + ", ".join(map(os.path.basename, paths)),
                 )
             )
         if hasattr(self.arranger, "tracks_changed"):

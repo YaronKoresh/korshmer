@@ -430,7 +430,7 @@ def tame_harshness(channel, sr, strength=1.0):
 
 def _ar_coefficients(block, order):
     block = block * signal.windows.hann(len(block))
-    spectrum = np.fft.rfft(block, 2 * len(block))
+    spectrum = np.fft.rfft(block, 2 * max(len(block), order + 1))
     corr = np.fft.irfft(np.abs(spectrum) ** 2)[: order + 1]
     if corr[0] <= POWER_FLOOR:
         return None

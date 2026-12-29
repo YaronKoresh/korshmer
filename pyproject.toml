@@ -72,12 +72,6 @@ link = [
 ndi = [
     "cyndilib>=0.1.3"
 ]
-cuda = [
-    "cupy-cuda12x>=13.0.0"
-]
-opencl = [
-    "pyopencl>=2024.1"
-]
 build = [
     "nuitka==4.4.4",
     "pyinstaller>=6.0",

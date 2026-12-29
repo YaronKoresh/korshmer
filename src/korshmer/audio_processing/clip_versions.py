@@ -122,6 +122,7 @@ SCRATCH_CHIRP_OPEN = 0.3
 SCRATCH_TRANSFORMER_TAPS = 8
 SCRATCH_FLARE_CLICK = 0.04
 SCRATCH_SHORTEST = 4
+SCRATCH_STROKE_BEATS = 0.25
 SCRATCH_PAD = 64
 SCRATCH_ALIAS_SHARE = 0.45
 SCRATCH_ALIAS_ORDER = 8
@@ -966,8 +967,29 @@ def _render(record, start, offsets, fader, sample_rate, rng=None):
     return heard * gain[:, None].astype(np.float32)
 
 
-def scratch_piece(record, start, length, sample_rate, fill, reach=None):
-    offsets, fader = scratch_motion(fill, length, reach, None, sample_rate)
+def stroked_motion(
+    fill, length, strokes, reach=None, rng=None, sample_rate=44100
+):
+    strokes = max(1, min(int(strokes), length // SCRATCH_SHORTEST or 1))
+    offsets, faders = [], []
+    for part in _shares([1] * strokes, length):
+        share = None if reach is None else reach * part / max(1, length)
+        moved, fader = scratch_motion(fill, part, share, rng, sample_rate)
+        offsets.append(moved)
+        faders.append(fader)
+    return np.concatenate(offsets), np.concatenate(faders)
+
+
+def strokes_in(length, beat_length):
+    return max(1, round(length / max(1.0, SCRATCH_STROKE_BEATS * beat_length)))
+
+
+def scratch_piece(
+    record, start, length, sample_rate, fill, reach=None, strokes=1
+):
+    offsets, fader = stroked_motion(
+        fill, length, strokes, reach, None, sample_rate
+    )
     return _render(record, start, offsets, fader, sample_rate)
 
 
@@ -1005,7 +1027,14 @@ def scratch_take(source, routine, sample_rate, beat_length, rng=None):
         routine, _shares(spans, body), strict=True
     ):
         reach = min(most, SCRATCH_REACH_SHARE * length)
-        offsets, fader = scratch_motion(fill, length, reach, rng, sample_rate)
+        offsets, fader = stroked_motion(
+            fill,
+            length,
+            strokes_in(length, beat_length),
+            reach,
+            rng,
+            sample_rate,
+        )
         moves.append(anchor + offsets)
         faders.append(fader)
         if offsets.size:

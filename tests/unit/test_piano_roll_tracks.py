@@ -372,7 +372,7 @@ class TestDropRouting:
         midi_paths = []
         audio_paths = []
         roll.midi_dropped.connect(midi_paths.append)
-        roll.audio_dropped.connect(audio_paths.append)
+        roll.audio_dropped.connect(audio_paths.extend)
 
         event = FakeDropEvent(["/tmp/song.MID"])
         roll.dropEvent(event)

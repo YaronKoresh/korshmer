@@ -1,3 +1,4 @@
+import contextlib
 import json
 import logging
 import os
@@ -218,9 +219,14 @@ class StemSession:
         payload["music_cut"] = _clean_music_cut(self.music_cut)
         path = self.manifest_path()
         temp_path = path + ".tmp"
-        with open(temp_path, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, ensure_ascii=False)
-        os.replace(temp_path, path)
+        try:
+            with open(temp_path, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=2, ensure_ascii=False)
+            os.replace(temp_path, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(temp_path)
+            raise
         return path
 
     @classmethod

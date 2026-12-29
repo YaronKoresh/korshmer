@@ -1,4 +1,5 @@
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QComboBox,
@@ -42,6 +43,8 @@ from korshmer.utils.soundfont_ranges import (
 from korshmer.utils.text_input import limit_line_edit
 from korshmer.utils.track_layout import DRUMS_NAME, PROGRAM_NAMES
 
+CLIP_NAME_WIDTH = 160
+CLIP_NAME_LEAST_WIDTH = 60
 ROW_HEIGHT = 34
 DRUMS_PROGRAM = 128
 SMALL_BUTTON = 26
@@ -470,6 +473,27 @@ class TrackRow(SelectableRow):
         super().mouseDoubleClickEvent(event)
 
 
+class ShortenedLabel(QLabel):
+    def sizeHint(self):
+        size = super().sizeHint()
+        return QSize(min(size.width(), CLIP_NAME_WIDTH), size.height())
+
+    def minimumSizeHint(self):
+        return QSize(CLIP_NAME_LEAST_WIDTH, super().minimumSizeHint().height())
+
+    def shown_text(self):
+        return self.fontMetrics().elidedText(
+            self.text(), Qt.ElideRight, self.contentsRect().width()
+        )
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.drawText(
+            self.contentsRect(), self.alignment(), self.shown_text()
+        )
+
+
 class ClipRow(SelectableRow):
     def __init__(self, panel, clip):
         super().__init__(panel, (CLIP, clip.id))
@@ -484,8 +508,8 @@ class ClipRow(SelectableRow):
         self.swatch.setFixedSize(16, 16)
         self.swatch.setStyleSheet(clip_swatch_style(clip.color))
 
-        self.name_label = QLabel(clip.name)
-        self.name_label.setToolTip(f"{CLIP_HELP}\n{clip.path}")
+        self.name_label = ShortenedLabel(clip.name)
+        self.name_label.setToolTip(self._name_help(clip))
         self.name_label.setStyleSheet(f"color: {MAT_TEXT}; font-weight: bold;")
 
         self.btn_mute = make_small_toggle("M", MAT_ERROR, "Mute clip")
@@ -536,6 +560,10 @@ class ClipRow(SelectableRow):
         layout.addWidget(self.btn_remove)
         self._restyle()
 
+    @staticmethod
+    def _name_help(clip):
+        return f"{clip.name}\n{CLIP_HELP}\n{clip.path}"
+
     def _gain_changed(self, value):
         self.gain_slider.setToolTip(f"Clip gain {value}%")
         show_value(self.level_box, value)
@@ -545,7 +573,7 @@ class ClipRow(SelectableRow):
         self.swatch.setStyleSheet(clip_swatch_style(clip.color))
         if self.name_label.text() != clip.name:
             self.name_label.setText(clip.name)
-        self.name_label.setToolTip(f"{CLIP_HELP}\n{clip.path}")
+        self.name_label.setToolTip(self._name_help(clip))
         show_checked(self.btn_mute, clip.muted)
         show_checked(self.btn_solo, clip.solo)
         percent = int(round(clip.gain * 100))

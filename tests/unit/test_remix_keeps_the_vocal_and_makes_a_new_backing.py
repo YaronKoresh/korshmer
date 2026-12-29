@@ -15,7 +15,6 @@ from korshmer.audio_processing import (
 from korshmer.audio_processing.remix_structure import RemixChoice
 from korshmer.audio_processing.vocal_processing import VocalNote
 from korshmer.midi_generation import sung_lead
-from korshmer.ui.managers.context_menu import ContextMenuManager
 from korshmer.ui.widgets.arranger.timeline import ArrangerTimeline
 
 RATE = 22050
@@ -53,18 +52,10 @@ def _remix(timeline, clip, parts, monkeypatch, tmp_path, choice=None):
     monkeypatch.setattr(
         clip_stems, "separate_clip_file", lambda *a, **k: list(made)
     )
-    monkeypatch.setattr(
-        timeline, "_ask_remix_choice", lambda: choice or RemixChoice()
-    )
     said, ready = [], []
     timeline.clip_edit_status.connect(said.append)
     timeline.remix_ready.connect(lambda *sent: ready.append(sent))
-    item = timeline.piano_roll._clip_items[clip.id]
-    spot = timeline.piano_roll.mapFromScene(item.sceneBoundingRect().center())
-    menu = ContextMenuManager().create_piano_roll_menu(
-        None, timeline.clip_menu_actions(spot)
-    )
-    next(a for a in menu.actions() if a.text() == "Make a Remix").trigger()
+    timeline.make_remix(clip.id, choice or RemixChoice())
     timeline.wait_for_clip_edits()
     QApplication.processEvents()
     return said, ready
@@ -136,17 +127,6 @@ def test_a_vocal_clip_is_remixed_without_splitting_it_again(
 
     assert timeline.make_remix(clip.id, choice) is True
     assert ready == [(clip.id, choice, None)]
-
-
-def test_closing_the_remix_choice_changes_nothing(qapp, tmp_path, monkeypatch):
-    timeline = _timeline(qapp)
-    clip = timeline.add_audio_clip(_wav(tmp_path / "song.wav"), 0.0)
-    monkeypatch.setattr(timeline, "_ask_remix_choice", lambda: None)
-    ready = []
-    timeline.remix_ready.connect(lambda *sent: ready.append(sent))
-
-    assert timeline.make_remix(clip.id) is None
-    assert ready == [] and [c.id for c in timeline.model.clips] == [clip.id]
 
 
 def test_the_vocal_is_tuned_to_new_chords(

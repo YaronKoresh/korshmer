@@ -1,8 +1,10 @@
+from korshmer import acceleration
 from korshmer.numba_cache import use_private_cache
 
 __version__ = "2.0.0"
 
 use_private_cache()
+acceleration.activate()
 
 __all__ = [
     "audio",

@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import sys
 import threading
 import types
@@ -13,6 +14,7 @@ from korshmer.constants import (
     MAX_PLAYBACK_BUFFER_SIZE,
     MIN_PLAYBACK_BUFFER_SIZE,
 )
+from korshmer.utils.damaged_file import keep_damaged_file
 
 HOST_DEFAULT = "default"
 HOST_ASIO = "asio"
@@ -91,17 +93,27 @@ def _read_settings() -> dict:
             data = json.loads(AUDIO_HOST_FILE.read_text("utf-8"))
             if isinstance(data, dict):
                 return data
-    except (OSError, ValueError) as e:
+            raise ValueError("audio settings must be an object")
+    except OSError as e:
         _logger.warning(f"Could not read audio settings: {e}")
+    except ValueError as e:
+        _logger.warning(f"Could not read audio settings: {e}")
+        keep_damaged_file(AUDIO_HOST_FILE)
     return {}
 
 
 def _write_setting(key: str, value) -> None:
     settings = _read_settings()
     settings[key] = value
+    tmp = AUDIO_HOST_FILE.with_name(f".{AUDIO_HOST_FILE.name}.tmp")
     try:
         AUDIO_HOST_FILE.parent.mkdir(parents=True, exist_ok=True)
-        AUDIO_HOST_FILE.write_text(json.dumps(settings), "utf-8")
+        try:
+            tmp.write_text(json.dumps(settings), "utf-8")
+            os.replace(tmp, AUDIO_HOST_FILE)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     except OSError as e:
         _logger.warning(f"Could not save audio settings: {e}")
 

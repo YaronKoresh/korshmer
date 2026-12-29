@@ -5,6 +5,7 @@ import numpy as np
 from scipy.ndimage import median_filter
 
 from korshmer.audio_processing.validation import validate_sample_rate
+from korshmer.processing import spectra
 
 HOP_LENGTH = 512
 MIN_BEATS_FOR_FIT = 8
@@ -162,7 +163,7 @@ def tempo_profile(y, sr):
     main = estimate_tempo(y, sr)
     if main is None:
         return None
-    envelope = librosa.onset.onset_strength(
+    envelope = spectra.onset_strength(
         y=np.asarray(y, dtype=np.float32), sr=sr, hop_length=HOP_LENGTH
     )
     found = local_tempos(envelope, sr, main, PROFILE_WINDOW_S, PROFILE_STEP_S)
@@ -189,9 +190,7 @@ def estimate_tempo(y, sr):
     audio = np.asarray(y, dtype=np.float32)
     if audio.size == 0 or not np.all(np.isfinite(audio)):
         return None
-    envelope = librosa.onset.onset_strength(
-        y=audio, sr=sr, hop_length=HOP_LENGTH
-    )
+    envelope = spectra.onset_strength(y=audio, sr=sr, hop_length=HOP_LENGTH)
     candidate = float(
         librosa.feature.tempo(
             onset_envelope=envelope, sr=sr, hop_length=HOP_LENGTH

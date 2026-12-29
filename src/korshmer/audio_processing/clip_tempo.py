@@ -1,6 +1,8 @@
 import librosa
 import numpy as np
 
+from korshmer.processing import spectra
+
 PULSE_HOP = 256
 PULSE_STEPS_PER_BEAT = (1, 2, 4)
 CUT_EDGE_SECONDS = 0.05
@@ -23,7 +25,7 @@ AGREED_CERTAINTY = 3.2
 
 
 def onsets(mono, sample_rate):
-    strength = librosa.onset.onset_strength(
+    strength = spectra.onset_strength(
         y=mono, sr=sample_rate, hop_length=PULSE_HOP
     )
     hits = librosa.onset.onset_detect(

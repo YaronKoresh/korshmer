@@ -19,10 +19,14 @@ from korshmer.midi_generation.remix_harmony import (
 )
 from korshmer.mixins.files import audio_file_filter
 from korshmer.mixins.path_guard import reject_unsafe_path
+from korshmer.utils.filesystem import sanitize_filename
 from korshmer.utils.tempo import validate_bpm
 
 GENERATOR_TITLE = "MIDI Generator"
 REMIX_TITLE = "Make a Remix"
+MIX_CHOICE_TITLE = "Export Editor Mix (only what is selected)"
+MIX_CHOICE_SILENT = "What is selected is muted or empty, nothing to export."
+MIX_NAME_LENGTH = 200
 REMIX_END_NAME = "Remix end"
 REMIX_END_CONTROL = 110
 MUSIC_RENDERING = "Make Music: rendering the song to a file..."
@@ -37,6 +41,19 @@ def _layers_dir():
     from korshmer.project_management.song_folder import midi_folder
 
     return midi_folder(DATA_DIR)
+
+
+def mix_file_path(folder, names):
+    if len(names) == 1:
+        name = sanitize_filename(names[0])[:MIX_NAME_LENGTH].rstrip(" .")
+    else:
+        name = f"EditorMix_{time.strftime('%Y%m%d_%H%M%S')}"
+    path = os.path.join(folder, f"{name}.wav")
+    number = 2
+    while os.path.exists(path):
+        path = os.path.join(folder, f"{name} ({number}).wav")
+        number += 1
+    return path
 
 
 class EditorActionsMixin:
@@ -186,14 +203,25 @@ class EditorActionsMixin:
         self.editor_add_audio_clip_dialog()
 
     def editor_add_audio_clip_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(
+        paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "Add Audio Clip to Editor",
+            "Add Audio Clips to Editor",
             str(DATA_DIR),
             audio_file_filter("Audio"),
         )
-        if path and hasattr(self, "send_audio_to_editor"):
-            self.send_audio_to_editor(path)
+        if not paths or not hasattr(self, "send_audio_to_editor"):
+            return
+        added = []
+        for path in paths:
+            again = {"snapshot": False} if added else {}
+            if self.send_audio_to_editor(path, **again):
+                added.append(path)
+        left = [os.path.basename(p) for p in paths if p not in added]
+        text = f"Added {len(added)} of {len(paths)} clips to the editor"
+        if left:
+            text += f"; could not add {', '.join(left)}"
+        if len(paths) > 1:
+            publish(Event.STATUS_UPDATE, text=text)
 
     def pick_stems_folder_for_editor(self):
         folder = QFileDialog.getExistingDirectory(
@@ -478,14 +506,15 @@ class EditorActionsMixin:
         arranger = self._editor()
         if arranger is None:
             return
-        pm = self._editor_midi()
-        clips = arranger.get_audio_clips()
-        notes_count = (
-            sum(len(i.notes) for i in pm.instruments) if pm is not None else 0
-        )
+        pm, clips, names, chosen = arranger.mix_content()
+        notes_count = sum(len(i.notes) for i in pm.instruments)
         if notes_count == 0 and not clips:
             QMessageBox.information(
-                self, "Export Mix", "The editor is empty, nothing to export."
+                self,
+                "Export Mix",
+                MIX_CHOICE_SILENT
+                if chosen
+                else "The editor is empty, nothing to export.",
             )
             return
         if notes_count > 0 and not os.path.exists(SF3_PATH):
@@ -497,11 +526,10 @@ class EditorActionsMixin:
             )
 
         export_dir = self._song_exports_folder()
-        default_name = f"EditorMix_{time.strftime('%Y%m%d_%H%M%S')}.wav"
         save_path, _ = QFileDialog.getSaveFileName(
             self,
-            "Export Editor Mix",
-            os.path.join(export_dir, default_name),
+            MIX_CHOICE_TITLE if chosen else "Export Editor Mix",
+            mix_file_path(export_dir, names),
             "WAV Audio (*.wav)",
         )
         if not save_path:
@@ -564,13 +592,19 @@ class EditorActionsMixin:
         self.export_thread.start()
 
     def master_editor_music(self):
+        from korshmer.audio_processing.smart_mastering import FINISHED_RECORDS
         from korshmer.audio_processors import process_smart_mastering_file
 
         arranger = self._editor()
         if arranger is None:
             return None
+        records = getattr(arranger, "music_from_records", False)
         pm = self._editor_midi()
         clips = arranger.get_audio_clips()
+        finished = getattr(arranger, "finished_clip_id", None)
+        if isinstance(finished, int):
+            pm = None
+            clips = [c for c in arranger.get_all_clips() if c["id"] == finished]
         notes = sum(len(i.notes) for i in pm.instruments) if pm else 0
         if notes == 0 and not clips:
             return None
@@ -584,6 +618,7 @@ class EditorActionsMixin:
                 success_msg=MUSIC_READY,
                 is_audio=True,
                 progress_label="Mastering",
+                **(FINISHED_RECORDS if records is True else {}),
             )
 
         def on_fail(err):
