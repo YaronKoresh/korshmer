@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mashups add drums, bass, chords and scratches where the music is weak.
 - Mashups build to choruses in key, master gently; GPU finds beats.
 - Mashups build tension, keep voices clean and steady, and accept short recordings.
+- Make Music mashes clips with notes; several audio files import at once.
 
 ### Changed
 

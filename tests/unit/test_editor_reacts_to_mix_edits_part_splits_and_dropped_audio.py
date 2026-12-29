@@ -131,7 +131,7 @@ def test_dropping_a_compressed_or_sun_audio_file_is_taken_as_audio(
     path.write_bytes(b"audio")
     roll = InteractivePianoRoll()
     dropped = []
-    roll.audio_dropped.connect(dropped.append)
+    roll.audio_dropped.connect(dropped.extend)
 
     event = drop(roll, path)
 
@@ -146,7 +146,7 @@ def test_a_dropped_text_file_is_still_not_taken_as_audio(qapp, tmp_path):
     path.write_bytes(b"words")
     roll = InteractivePianoRoll()
     dropped = []
-    roll.audio_dropped.connect(dropped.append)
+    roll.audio_dropped.connect(dropped.extend)
 
     drop(roll, path)
 

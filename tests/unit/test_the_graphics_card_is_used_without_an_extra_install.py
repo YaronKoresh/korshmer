@@ -47,6 +47,11 @@ def _served(monkeypatch, broken=False):
 
     monkeypatch.setattr(setup.urllib.request, "urlopen", opened)
     monkeypatch.setattr(
+        setup.shutil,
+        "disk_usage",
+        lambda _path: types.SimpleNamespace(free=2**40),
+    )
+    monkeypatch.setattr(
         setup,
         "WHEELS",
         {"torch": lambda: [((2, n), f"https://x/{n}", digest) for n in (2, 1)]},

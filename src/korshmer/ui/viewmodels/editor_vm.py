@@ -289,6 +289,7 @@ class TrackModel:
         "bends",
         "bend_range",
         "pan",
+        "in_mashup",
     )
 
     def __init__(
@@ -305,6 +306,7 @@ class TrackModel:
         bends=(),
         bend_range=DEFAULT_BEND_RANGE,
         pan=PAN_CENTRE,
+        in_mashup=False,
     ):
         self.id = int(track_id)
         self.name = str(name)
@@ -318,6 +320,7 @@ class TrackModel:
         self.bends = _bend_points(bends)
         self.bend_range = clamp_bend_range(bend_range)
         self.pan = clamp_pan(pan)
+        self.in_mashup = bool(in_mashup)
 
     def instrument_label(self):
         return instrument_name(self.program, self.is_drum)
@@ -336,6 +339,7 @@ class TrackModel:
             self.bends,
             self.bend_range,
             self.pan,
+            self.in_mashup,
         )
 
     def to_dict(self):
@@ -352,6 +356,7 @@ class TrackModel:
             "muted": self.muted,
             "solo": self.solo,
             "visible": self.visible,
+            "in_mashup": self.in_mashup,
         }
 
     @classmethod
@@ -369,6 +374,7 @@ class TrackModel:
             data.get("bends") or (),
             data.get("bend_range", DEFAULT_BEND_RANGE),
             data.get("pan", PAN_CENTRE),
+            data.get("in_mashup") is True,
         )
 
 
@@ -462,6 +468,8 @@ class ClipModel:
         "length",
         "pan",
         "balanced",
+        "in_mashup",
+        "is_mashup",
     )
 
     def __init__(
@@ -501,6 +509,8 @@ class ClipModel:
         self.length = max(whole, float(length)) if length else whole
         self.pan = clamp_pan(pan)
         self.balanced = bool(balanced)
+        self.in_mashup = False
+        self.is_mashup = False
 
     @property
     def end(self):
@@ -551,6 +561,8 @@ class ClipModel:
         clone.waveform = self.waveform
         clone.source = self.source
         clone.tempo_base = self.tempo_base
+        clone.in_mashup = self.in_mashup
+        clone.is_mashup = self.is_mashup
         return clone
 
     def to_dict(self):
@@ -571,6 +583,8 @@ class ClipModel:
             "tempo_base": list(self.tempo_base) if self.tempo_base else None,
             "offset": self.offset,
             "length": self.length,
+            "in_mashup": self.in_mashup,
+            "is_mashup": self.is_mashup,
         }
 
     @classmethod
@@ -578,6 +592,8 @@ class ClipModel:
         clip = cls._from_dict(data)
         clip.source = _clip_source(data.get("source"))
         clip.tempo_base = _tempo_base(data.get("tempo_base"))
+        clip.in_mashup = data.get("in_mashup") is True
+        clip.is_mashup = data.get("is_mashup") is True
         return clip
 
     @classmethod
@@ -822,6 +838,7 @@ class EditorModel:
         track = self.tracks.get(track_id)
         if track is not None:
             track.muted = bool(muted)
+            track.in_mashup = False
 
     def set_track_solo(self, track_id, solo):
         track = self.tracks.get(track_id)
@@ -1148,6 +1165,7 @@ class EditorModel:
         clip = self.clip_by_id(clip_id)
         if clip is not None:
             clip.muted = bool(muted)
+            clip.in_mashup = False
 
     def set_clip_solo(self, clip_id, solo):
         clip = self.clip_by_id(clip_id)

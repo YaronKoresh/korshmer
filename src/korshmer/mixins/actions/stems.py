@@ -234,7 +234,7 @@ class StemsActionsMixin:
             )
         return loaded > 0
 
-    def send_audio_to_editor(self, path, start_sec=0.0):
+    def send_audio_to_editor(self, path, start_sec=0.0, **options):
         arranger = self._editor_or_none()
         if arranger is None or not path or not is_safe_path(path):
             return False
@@ -254,6 +254,7 @@ class StemsActionsMixin:
                 name=name,
                 kind=kind,
                 find_tempo=True,
+                **options,
             )
         except Exception as exc:
             logger.error(f"Could not add clip {path}: {exc}")

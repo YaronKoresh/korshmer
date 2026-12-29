@@ -203,14 +203,25 @@ class EditorActionsMixin:
         self.editor_add_audio_clip_dialog()
 
     def editor_add_audio_clip_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(
+        paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "Add Audio Clip to Editor",
+            "Add Audio Clips to Editor",
             str(DATA_DIR),
             audio_file_filter("Audio"),
         )
-        if path and hasattr(self, "send_audio_to_editor"):
-            self.send_audio_to_editor(path)
+        if not paths or not hasattr(self, "send_audio_to_editor"):
+            return
+        added = []
+        for path in paths:
+            again = {"snapshot": False} if added else {}
+            if self.send_audio_to_editor(path, **again):
+                added.append(path)
+        left = [os.path.basename(p) for p in paths if p not in added]
+        text = f"Added {len(added)} of {len(paths)} clips to the editor"
+        if left:
+            text += f"; could not add {', '.join(left)}"
+        if len(paths) > 1:
+            publish(Event.STATUS_UPDATE, text=text)
 
     def pick_stems_folder_for_editor(self):
         folder = QFileDialog.getExistingDirectory(
@@ -590,6 +601,10 @@ class EditorActionsMixin:
         records = getattr(arranger, "music_from_records", False)
         pm = self._editor_midi()
         clips = arranger.get_audio_clips()
+        finished = getattr(arranger, "finished_clip_id", None)
+        if isinstance(finished, int):
+            pm = None
+            clips = [c for c in arranger.get_all_clips() if c["id"] == finished]
         notes = sum(len(i.notes) for i in pm.instruments) if pm else 0
         if notes == 0 and not clips:
             return None
