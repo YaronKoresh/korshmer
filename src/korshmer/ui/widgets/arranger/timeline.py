@@ -139,6 +139,10 @@ MUSIC_NO_CLIP = "record yourself or add a song first"
 MUSIC_BUSY = "wait for the running clip work to finish first"
 MUSIC_NO_BACKING = "no music could be made for this clip"
 MUSIC_STOPPED = "stopped; the editor keeps what was made so far"
+MUSIC_IN_TURN = (
+    "the clips have no music of their own, so they play one after another "
+    "on the bars of the backing"
+)
 MUSIC_MASTERING = "the song is in the editor; now mastering it to a file"
 MASHUP_LISTEN_STAGE = "Listening to the tempo and key of each song"
 MASHUP_MATCH_STAGE = "Matching the songs and finding their bars"
@@ -154,6 +158,7 @@ MASHUP_PROBLEMS = {
     "tempo": "no two selected songs are close enough in tempo",
     "vocal": "no vocal was found in the selected songs",
     "music": "no backing music was found in the selected songs",
+    "short": "the selected songs are too short to hear their beat",
 }
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
@@ -1526,9 +1531,11 @@ class ArrangerTimeline(QWidget):
     def _music_stop(self):
         if self._music is None:
             return
+        why = self._music.get("why")
         self._music = None
         self.remix_ready.disconnect(self._music_heard_vocal)
-        self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {MUSIC_STOPPED}")
+        reason = f"{why}; {MUSIC_STOPPED}" if why else MUSIC_STOPPED
+        self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {reason}")
 
     def _music_heard_vocal(self, clip_id, _choice, _plan):
         if self._music is not None:
@@ -1541,8 +1548,53 @@ class ArrangerTimeline(QWidget):
         if not self.make_mashup(clip_id, self._music["songs"]):
             return False
         self._music["steps"].insert(
-            0, lambda: len(self.model.clips) > clips or False
+            0,
+            lambda: len(self.model.clips) > clips or self._music_in_turn(),
         )
+        return True
+
+    def _music_in_turn(self):
+        if self._music.get("why") != MASHUP_PROBLEMS["music"]:
+            return False
+        clips = sorted(
+            filter(None, map(self.model.clip_by_id, self._music["songs"])),
+            key=lambda clip: (clip.start, clip.id),
+        )
+        if not clips:
+            return False
+        bar_s, origin = self._remix_bars()
+
+        def bar_line(seconds, rounded):
+            bars = rounded(round((seconds - origin) / bar_s, 6))
+            return origin + max(0, bars) * bar_s
+
+        def place():
+            at = bar_line(clips[0].start, math.floor)
+            for clip in clips:
+                clip.start = at
+                at = bar_line(clip.end, math.ceil)
+
+        self.piano_roll._apply_edit(place)
+        self._on_model_changed()
+        longest = max(clips, key=lambda clip: (clip.duration, -clip.id))
+        self._music.update(clip=longest.id, why=None, in_turn=True)
+        fixes = [
+            lambda ident=clip.id: bool(self.fix_clip_automatically(ident))
+            for clip in clips
+        ]
+        steps = [*fixes, self._music_key, self._music_to_start]
+        if not self._music["notes"]:
+            steps = [self._music_remix, self._music_backing, *steps]
+        self._music["steps"] = [*steps, self._music_length, self._music_done]
+        self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {MUSIC_IN_TURN}")
+        return True
+
+    def _music_backing(self):
+        self.piano_roll.sync_model_from_scene()
+        self._music["notes"] = [note.id for note in self.model.notes]
+        if not self._music["notes"]:
+            self._music["why"] = MUSIC_NO_BACKING
+            return False
         return True
 
     def _music_remix(self):
@@ -1657,9 +1709,7 @@ class ArrangerTimeline(QWidget):
         self.piano_roll.sync_model_from_scene()
         made = len(self.model.notes) > len(self._music["notes"])
         if not self._music.get("vocal") or not made:
-            self.clip_edit_status.emit(
-                f"{MAKE_MUSIC_LABEL}: {MUSIC_NO_BACKING}"
-            )
+            self._music["why"] = MUSIC_NO_BACKING
             return False
         self.fix_clip_automatically(self._music["clip"])
         return True
@@ -1696,7 +1746,9 @@ class ArrangerTimeline(QWidget):
         return True
 
     def _music_done(self):
-        self.music_from_records = len(self._music["songs"]) > 1
+        self.music_from_records = len(
+            self._music["songs"]
+        ) > 1 and not self._music.get("in_turn")
         self._music = None
         self.remix_ready.disconnect(self._music_heard_vocal)
         self.clip_edit_status.emit(f"{MAKE_MUSIC_LABEL}: {MUSIC_MASTERING}")
@@ -1784,7 +1836,6 @@ class ArrangerTimeline(QWidget):
             clip_polish,
             clip_stems,
             mashup,
-            mashup_tension,
         )
         from korshmer.audio_processing.separation_engine import VOCALS_END
 
@@ -1845,9 +1896,6 @@ class ArrangerTimeline(QWidget):
                 takes,
                 bar_beats,
                 step=lambda done, count: step(MASHUP_MATCH_STAGE, done, count),
-                split=lambda audio: mashup_tension.split_by_model(
-                    audio, cancelled
-                ),
             )
             step(MASHUP_MIX_STAGE, 1, 1)
             if result.path is None:
@@ -1867,6 +1915,8 @@ class ArrangerTimeline(QWidget):
         path = result["mashup"]
         if path is None:
             why = MASHUP_PROBLEMS.get(result["why"], result["why"])
+            if self._music is not None:
+                self._music["why"] = why
             self.clip_edit_status.emit(f"{CLIP_MASHUP_LABEL}: {why}")
             self._drop_unused_clip_files()
             self._refresh_clip_edit_bar()

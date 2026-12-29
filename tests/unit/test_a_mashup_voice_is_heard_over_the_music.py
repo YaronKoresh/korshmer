@@ -18,30 +18,55 @@ def _db(audio, first, last):
     )
 
 
-def test_a_quiet_spoken_phrase_is_brought_up_to_the_singing():
+def _over(voice, music, first, last):
+    return _db(voice, first, last) - _db(music, first, last)
+
+
+def test_the_voice_stays_in_one_narrow_range_over_the_music():
     voice = np.concatenate(
-        [_sound(6, 0.2), np.zeros((RATE, 2)), _sound(4, 0.05)]
-    )
+        [_sound(6, 0.4), np.zeros((RATE, 2)), _sound(5, 0.1)]
+    ).astype(np.float32)
+    music = np.concatenate([_sound(6, 0.1, 300.0), _sound(6, 0.2, 300.0)])
 
-    out = mashup_voice.steadied(voice)
+    out = mashup_voice.balanced(voice, music)
 
-    assert _db(out, 1, 5) == pytest.approx(_db(voice, 1, 5), abs=0.5)
-    lift = _db(out, 8, 10) - _db(voice, 8, 10)
-    assert lift == pytest.approx(mashup_voice.MOST_LIFT_DB, abs=0.5)
-    assert not np.any(out[int(6.2 * RATE) : int(6.8 * RATE)])
+    low, high = mashup_voice.VOICE_OVER_DB
+    assert low > 0.0
+    for first, last in ((1, 5), (8.5, 11)):
+        assert low - 0.3 <= _over(out, music, first, last) <= high + 0.3
+    assert not np.any(out[int(6.1 * RATE) : int(6.9 * RATE)])
 
 
 def test_silence_stays_silence():
     silent = np.zeros((RATE, 2), dtype=np.float32)
     music = _sound(1, 0.2)
 
-    assert mashup_voice.steadied(silent) is silent
+    assert mashup_voice.held(silent) is silent
+    assert mashup_voice.balanced(silent, music) is silent
     assert mashup_voice.under_voice(music, silent) is music
+
+
+def test_what_leaks_between_the_words_goes_back_to_the_music():
+    vocal = _sound(6, 0.3)
+    vocal[2 * RATE : 4 * RATE] *= 0.002
+    music = _sound(6, 0.1, 200.0)
+    track = mashup.Track(
+        "a", mashup.Song(120.0), np.hstack([vocal, music]), True, True
+    )
+    whole = mashup.vocal_of(track) + mashup.music_of(track)
+
+    mashup_voice.rests_to_music(track)
+
+    after = mashup.vocal_of(track) + mashup.music_of(track)
+    assert np.allclose(after, whole, atol=1e-6)
+    left = mashup.vocal_of(track)
+    assert not np.any(left[int(2.5 * RATE) : int(3.5 * RATE)])
+    assert np.allclose(left[RATE : 3 * RATE // 2], vocal[RATE : 3 * RATE // 2])
 
 
 def test_loud_music_goes_down_until_the_voice_is_over_it():
     voice = _sound(8, 0.1)
-    music = _sound(8, 0.12, 1200.0)
+    music = _sound(8, 0.1, 1200.0)
 
     out = mashup_voice.under_voice(music, voice)
 

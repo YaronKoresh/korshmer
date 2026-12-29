@@ -10,6 +10,7 @@ from typing import Any
 import librosa
 import numpy as np
 import psutil
+import soundfile
 from numba import njit
 from scipy import signal
 from scipy.ndimage import (
@@ -453,6 +454,7 @@ class SmartMasteringConfig:
     keep_dynamics: float = 1.0
 
 
+FINISHED_MARK = "korshmer: made of finished records"
 FINISHED_RECORDS = {
     "target_lufs": -10.5,
     "correction_strength": 0.35,
@@ -473,6 +475,22 @@ FINISHED_RECORDS = {
     "groove_kick_db": 0.0,
     "groove_bass_duck_db": 0.0,
 }
+
+
+def mark_finished(path):
+    try:
+        with soundfile.SoundFile(path, "r+") as sound:
+            sound.comment = FINISHED_MARK
+    except (OSError, RuntimeError, AttributeError) as error:
+        logging.warning(f"Could not mark '{path}': {error}")
+
+
+def is_finished(path):
+    try:
+        with soundfile.SoundFile(path) as sound:
+            return sound.comment == FINISHED_MARK
+    except (OSError, RuntimeError, AttributeError):
+        return False
 
 
 @passthrough_empty_audio

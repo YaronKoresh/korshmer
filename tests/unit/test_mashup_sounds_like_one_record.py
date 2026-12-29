@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from korshmer.audio_processing import mashup
-from korshmer.audio_processing.mashup import Part, Song, Stems, Track
+from korshmer.audio_processing.mashup import Song, Stems, Track
 
 RATE = mashup.SAMPLE_RATE
 
@@ -145,26 +145,6 @@ def test_a_voice_that_hands_over_leaves_a_fading_echo():
     ]
     assert peaks[0] > peaks[1] > peaks[2] > 0
     assert peaks[0] < 0.4 * 0.5
-
-
-def test_a_build_up_leads_into_a_chorus_and_nowhere_else():
-    bar = RATE
-    music = _tone(220.0, 4.0, 0.3)
-    parts = [
-        Part("intro", 1, 0, 0),
-        Part("verse", 1, 0, 1, 0, 1),
-        Part("chorus", 1, 0, 2, 0, 2),
-        Part("chorus", 1, 0, 3, 0, 3),
-    ]
-
-    out = mashup.with_risers(music, parts, bar)
-
-    added = out - music
-    assert not np.any(added[:bar])
-    assert np.any(added[bar : 2 * bar])
-    assert not np.any(added[2 * bar :])
-    swell = added[bar : 2 * bar, 0]
-    assert np.abs(swell[-bar // 4 :]).mean() > np.abs(swell[: bar // 4]).mean()
 
 
 def test_a_singer_far_from_the_tempo_is_left_out_rather_than_rushed():
@@ -331,23 +311,53 @@ def test_small_errors_in_the_beats_do_not_bend_a_steady_song():
     assert np.max(np.abs(even - beats)) < 0.02
 
 
-def test_only_a_voice_that_changes_pitch_keeps_its_formants(monkeypatch):
+def test_a_moved_voice_keeps_its_tone_without_the_formant_filter(monkeypatch):
     import pedalboard
 
-    asked = []
+    from korshmer.audio_processing import dynamic_eq
 
-    def stretch(audio, _rate, **options):
+    asked = []
+    real = pedalboard.time_stretch
+
+    def stretch(audio, rate, **options):
         asked.append(options["preserve_formants"])
-        return audio
+        return real(audio, rate, **options)
 
     monkeypatch.setattr(pedalboard, "time_stretch", stretch)
-    audio = _noise(1.0, 3)
+    audio = dynamic_eq.toned_like(
+        _noise(4.0, 3), _tone(700.0, 4.0, 0.2) + 0.01 * _noise(4.0, 4), RATE
+    )
 
-    mashup._stretched(audio, 0.9, 2, voice=True)
-    mashup._stretched(audio, 0.9, 0, voice=True)
-    mashup._stretched(audio, 0.9, 2, voice=False)
+    moved = mashup._stretched(audio, 1.0, 2, voice=True)
+    plain = mashup._stretched(audio, 1.0, 2, voice=False)
 
-    assert asked == [True, False, False]
+    def tone(piece):
+        power = dynamic_eq.band_levels(piece, RATE).mean(axis=0)
+        levels = 10 * np.log10(power + 1e-12)
+        return (levels - levels.max())[2:]
+
+    assert asked == [False, False]
+    assert np.abs(tone(moved) - tone(audio)).max() < 2.5
+    far = np.abs(tone(plain) - tone(audio)).sum()
+    assert np.abs(tone(moved) - tone(audio)).sum() < far + 1.0
+
+
+def test_a_song_near_the_tempo_is_paced_without_a_time_stretch(monkeypatch):
+    import pedalboard
+
+    def stretch(*_how, **_more):
+        raise AssertionError("a small change of pace needs no stretch")
+
+    monkeypatch.setattr(pedalboard, "time_stretch", stretch)
+    beats = np.arange(17) * 0.505
+    audio = _tone(440.0, 9.0, 0.3)
+
+    out = mashup.warp_beats(audio, beats, 120.0, 0)
+
+    assert _level(out) == pytest.approx(_level(audio), abs=0.2)
+    size = len(out)
+    peak = np.argmax(np.abs(np.fft.rfft(out[:, 0]))) * RATE / size
+    assert peak == pytest.approx(440.0 * 1.01, abs=0.5)
 
 
 def test_the_level_holds_steady_while_one_song_hands_over_to_the_next():

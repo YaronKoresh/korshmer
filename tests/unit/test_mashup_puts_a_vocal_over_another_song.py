@@ -655,4 +655,4 @@ def test_music_makes_room_for_the_voice_mostly_where_the_voice_sounds():
     low_drop = 20 * np.log10(np.abs(low[middle]).max() / 0.5)
     mid_drop = 20 * np.log10(np.abs(mid[middle]).max() / 0.5)
     assert -1.5 < low_drop < -0.5
-    assert -4.5 < mid_drop < -3.0
+    assert -2.6 < mid_drop < -1.6

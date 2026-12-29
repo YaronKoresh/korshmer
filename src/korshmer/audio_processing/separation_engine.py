@@ -27,7 +27,6 @@ DEMUCS_MODEL = "htdemucs_6s"
 VOCAL_SPECIALIST_MODEL = "htdemucs_ft"
 VOCAL_SPECIALIST_INDEX = 3
 BASS_SPECIALIST_INDEX = 1
-SPECIALIST_LAYERS = {"drums": 0, "bass": BASS_SPECIALIST_INDEX}
 BASS_FILE = "bass.wav"
 BASS_START = 0.9
 SAMPLE_RATE = 44100
@@ -175,13 +174,6 @@ def _specialist_vocals(mix, shifts, overlap, should_stop):
 def _specialist_bass(mix, shifts, overlap, should_stop):
     return _specialist_stem(
         mix, BASS_SPECIALIST_INDEX, "bass", shifts, overlap, should_stop
-    )
-
-
-def specialist_layer(mix, layer, should_stop=None):
-    _shifts, overlap, _mdx_overlap = QUALITY_PRESETS["balanced"]
-    return _specialist_stem(
-        mix, SPECIALIST_LAYERS[layer], layer, 1, overlap, should_stop
     )
 
 

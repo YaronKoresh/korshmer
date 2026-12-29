@@ -85,20 +85,6 @@ def _db(audio, first, last):
     return 20 * np.log10(mashup._rms(piece) + 1e-12)
 
 
-def test_the_level_holds_when_the_voice_stops():
-    music = _tone(40, 0.1, 200.0)
-    voice = _tone(40, 0.2, 900.0)
-    voice[20 * RATE :] = 0.0
-    mix = music + voice
-
-    out = mashup_voice.evened(mix)
-
-    drop = _db(mix, 10, 15) - _db(mix, 28, 33)
-    left = _db(out, 10, 15) - _db(out, 28, 33)
-    assert drop > 6.0
-    assert left < drop / 2
-
-
 def test_the_bass_stays_while_a_quiet_voice_sings():
     music = _tone(20, 0.3, 60.0) + _tone(20, 0.2, 1200.0)
 
@@ -109,11 +95,5 @@ def test_the_bass_stays_while_a_quiet_voice_sings():
 
 
 def test_a_shout_does_not_push_the_whole_mashup_down():
-    voice = _tone(20, 0.1, 900.0)
-    voice[10 * RATE : 10 * RATE + 4000] *= 12.0
-
-    out = mashup_voice.steadied(voice)
-
-    assert np.max(np.abs(out)) < 0.5
     ready = mashup_voice.with_headroom(_tone(4, 5.0, 900.0), -1.0)
     assert np.max(np.abs(ready)) < 1.2

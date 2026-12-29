@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pretty_midi
 
-from korshmer.audio_processing import mashup, mashup_tension
+from korshmer.audio_processing import mashup
 from korshmer.processing import spectra
 
 logger = logging.getLogger(__name__)
@@ -424,7 +424,7 @@ def with_turns(music, vocal, spots, bar, beat):
     return out, made
 
 
-def fill(parts, stems, music, vocal, bar, planned=None):
+def fill(parts, stems, music, vocal, bar):
     thin = thin_bars(music, bar)
     faint = {
         index: faint_music(stems.tracks[index])
@@ -432,10 +432,6 @@ def fill(parts, stems, music, vocal, bar, planned=None):
     }
     lost = np.concatenate([[faint[part.music]] * part.bars for part in parts])
     thin = {layer: bars | lost for layer, bars in thin.items()}
-    if planned:
-        thin[DRUMS] = thin[DRUMS] & ~planned[mashup_tension.DRUMS]
-        thin[BASS] = thin[BASS] & ~planned[mashup_tension.BASS]
-        thin[CHORDS] = thin[CHORDS] & ~planned[mashup_tension.REST]
     blocks = blocks_to_fill(parts, thin)
     if not blocks:
         return Backing(music)

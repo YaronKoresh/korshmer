@@ -2,10 +2,10 @@ import numpy as np
 import pytest
 
 from korshmer.audio_processing import (
+    dynamic_eq,
     mashup,
     mashup_harmony,
     mashup_tension,
-    mashup_voice,
     smart_mastering,
 )
 from korshmer.audio_processing.mashup import Part, Section, Song, Track
@@ -44,28 +44,123 @@ def _notes(pitches, seconds=0.5):
     return np.repeat(mono[:, None], 2, axis=1).astype(np.float32)
 
 
-def test_the_music_drops_away_before_a_chorus_and_lands_whole():
-    parts = [
+def _tones(pitches_hz, length):
+    t = np.arange(length) / RATE
+    mono = sum(0.1 * np.sin(2 * np.pi * hz * t) for hz in pitches_hz)
+    return np.repeat(mono[:, None], 2, axis=1).astype(np.float32)
+
+
+def _loud(audio, hz, first, last):
+    piece = audio[first * BAR : last * BAR, 0]
+    t = np.arange(len(piece)) / RATE
+    part = np.abs(np.mean(piece * np.exp(-2j * np.pi * hz * t)))
+    return 20 * np.log10(part + 1e-9)
+
+
+def _cut(before, after, hz, first, last):
+    return _loud(before, hz, first, last) - _loud(after, hz, first, last)
+
+
+def _sung(kind, bars, at):
+    return Part(kind, bars, 0, at, 1, at)
+
+
+def _two_cycles():
+    return [
         Part("intro", 8, 0, 0),
-        Part("verse", 8, 0, 8, 1, 0),
-        Part("chorus", 8, 0, 16, 1, 8),
-        Part("bridge", 8, 0, 24, 1, 8),
-        Part("chorus", 8, 0, 32, 1, 8),
-        Part("outro", 8, 0, 40),
+        _sung("verse", 8, 8),
+        _sung("chorus", 8, 16),
+        Part("break", 4, 0, 24),
+        _sung("verse", 8, 28),
+        _sung("chorus", 8, 36),
+        Part("outro", 8, 0, 44),
     ]
 
-    shapes = mashup_tension.shapes_of(parts, 4)
 
-    drums = [shape.thin("drums", 4) for shape in shapes]
-    bass = [shape.thin("bass", 4) for shape in shapes]
-    level = [float(np.mean(shape.level_db)) for shape in shapes]
-    assert drums[0][:4].all() and not drums[0][4:].any()
-    assert drums[1][5:7].all() and bass[1][5:7].all()
-    assert drums[3][:7].all()
-    assert not any(drums[n].any() or bass[n].any() for n in (2, 4))
-    assert level[2] == level[4] == max(level)
-    assert level[1] <= -3 and level[3] <= -5
-    assert drums[5][4:].all()
+def test_each_cycle_climbs_from_calm_to_one_peak():
+    six = [_sung("chorus", 8, 8 * n) for n in range(6)]
+
+    assert mashup_tension.stages(six) == ["calm", "rise", "peak"] * 2
+    assert mashup_tension.stages(_two_cycles()) == [
+        None,
+        "calm",
+        "peak",
+        None,
+        "calm",
+        "peak",
+        None,
+    ]
+
+
+def test_every_peak_is_louder_and_brighter_than_the_calm_before_it():
+    parts = _two_cycles()
+    course = mashup_tension.plan_of(parts)
+    music = np.random.default_rng(3).normal(size=(52 * BAR, 2)) * 0.1
+    music = music.astype(np.float32)
+
+    out = mashup_tension.shaped(music, course, BAR)
+
+    def level(audio, first, last):
+        return mashup._power_db(audio[first * BAR : last * BAR])
+
+    def bright(first, last):
+        powers = dynamic_eq.band_levels(out[first * BAR : last * BAR], RATE)
+        bands = powers.mean(axis=0)
+        return 10 * np.log10(bands[-2:].sum() / bands.sum())
+
+    for calm, peak in ((8, 16), (28, 36)):
+        assert level(out, peak, peak + 8) > level(out, calm, calm + 4) + 6.0
+        assert bright(peak, peak + 8) > bright(calm, calm + 4) + 6.0
+
+
+def test_a_quiet_stretch_of_a_song_is_still_a_full_peak():
+    parts = _two_cycles()
+    course = mashup_tension.plan_of(parts)
+    music = np.random.default_rng(4).normal(size=(52 * BAR, 2)) * 0.1
+    music[16 * BAR : 24 * BAR] *= 0.5
+
+    out = mashup_tension.shaped(music.astype(np.float32), course, BAR)
+
+    first = mashup._power_db(out[17 * BAR : 23 * BAR])
+    second = mashup._power_db(out[37 * BAR : 43 * BAR])
+    assert first == pytest.approx(second, abs=1.0)
+
+
+def test_a_build_loses_its_bass_grows_stops_and_lands():
+    parts = _two_cycles()
+    course = mashup_tension.plan_of(parts)
+    music = _tones([60.0, 700.0], 52 * BAR)
+
+    calm = mashup_tension.shaped(music, course, BAR)
+    out = mashup_tension.with_builds(calm, course, BAR, BEAT)
+
+    assert course.builds == ((8, 8), (28, 8))
+    drop = 16 * BAR
+    assert not np.any(out[drop - BEAT : drop])
+    assert _loud(calm, 60.0, 15, 16) < _loud(calm, 60.0, 9, 10) - 8.0
+    added = np.abs(out - calm)
+    early = added[8 * BAR : 9 * BAR].mean()
+    late = added[14 * BAR : 15 * BAR].mean()
+    assert late > 2.5 * early
+    assert added[drop : drop + BEAT].mean() > 0.01
+    assert np.array_equal(out[20 * BAR : 28 * BAR], calm[20 * BAR : 28 * BAR])
+
+
+def test_a_roll_gets_faster_until_it_stops():
+    from scipy.signal import find_peaks
+
+    length = 8 * BAR
+    made = mashup._band(mashup_tension.rise(length, BEAT), 100.0, 260.0)
+    size = RATE // 100
+    levels = np.abs(made[: length // size * size, 0]).reshape(-1, size)
+    levels = levels.max(axis=1)
+
+    def hits(first, last):
+        part = levels[int(first * len(levels)) : int(last * len(levels))]
+        return len(find_peaks(part, height=part.max() / 3, distance=4)[0])
+
+    assert hits(0.55, 0.7) > 1.6 * hits(0.2, 0.35)
+    assert hits(0.77, 0.87) * 1.5 > 1.6 * hits(0.55, 0.7)
 
 
 def test_the_strongest_chorus_comes_back_after_a_calm_bridge():
@@ -77,59 +172,6 @@ def test_the_strongest_chorus_comes_back_after_a_calm_bridge():
     assert outro.kind == "outro"
     assert bridge.vocal == last.vocal and bridge.vocal_bar == last.vocal_bar
     assert sung.count(last.vocal_bar) >= 3
-
-
-def test_only_the_drums_leave_where_the_drums_rest():
-    piece = np.full((BAR * 8, 2), 0.3, dtype=np.float32)
-    parts = [Part("intro", 8, 0, 0), Part("verse", 8, 0, 8)]
-    shapes = mashup_tension.shapes_of(parts, 4)
-    heard = []
-
-    def split(audio):
-        heard.append(len(audio))
-        return {"drums": audio / 3, "bass": audio / 3}
-
-    intro, verse = mashup_tension.shaped(
-        [piece, piece], [0, 0], shapes, BEAT, split
-    )
-
-    middle = BEAT // 2
-    assert intro[middle, 0] == pytest.approx(0.1, abs=1e-3)
-    assert intro[3 * BAR, 0] == pytest.approx(0.2, abs=1e-3)
-    assert intro[5 * BAR, 0] == pytest.approx(0.3, abs=1e-3)
-    assert verse[6 * BAR, 0] == pytest.approx(0.3, abs=1e-3)
-    assert np.max(np.abs(np.diff(intro[:, 0]))) < 0.01
-    assert heard and heard[0] < 2 * len(piece)
-    assert piece[middle, 0] == pytest.approx(0.3)
-
-
-def test_the_music_holds_its_breath_just_before_a_chorus():
-    parts = [Part("verse", 4, 0, 0, 1, 0), Part("chorus", 4, 0, 4, 1, 4)]
-    music = np.full((8 * BAR, 2), 0.3, dtype=np.float32)
-
-    out = mashup_tension.with_gaps(music, parts, BAR, BEAT)
-
-    drop = 4 * BAR
-    assert not np.any(out[drop - BEAT // 2 : drop])
-    assert np.array_equal(out[drop:], music[drop:])
-    assert np.array_equal(out[: drop - BEAT], music[: drop - BEAT])
-
-
-def test_evening_the_loudness_keeps_the_planned_rise():
-    planned = np.repeat([-6.0, 0.0, -6.0, 0.0], 8)
-    noise = np.random.default_rng(1).normal(size=(32 * BAR, 2)) * 0.1
-    shaped = noise * 10 ** (np.repeat(planned, BAR) / 20)[:, None]
-    shaped = shaped.astype(np.float32)
-
-    kept = mashup_voice.evened(shaped, planned, BAR)
-    flat = mashup_voice.evened(shaped)
-
-    def rise(audio):
-        calm = mashup._power_db(audio[2 * BAR : 6 * BAR])
-        return mashup._power_db(audio[10 * BAR : 14 * BAR]) - calm
-
-    assert rise(kept) == pytest.approx(6.0, abs=0.7)
-    assert rise(flat) < rise(kept) - 1.5
 
 
 @pytest.mark.parametrize("off", [-4, -2, 1, 3, 5])
@@ -153,12 +195,12 @@ def test_a_voice_is_moved_only_as_far_as_it_still_sounds_natural():
     singer, player = _track("a"), _track("b")
     singer.notes = np.tile(np.eye(12)[0], (40, 1))
     player.chords = np.tile(np.eye(12)[6] * 3 - 0.25, (40, 1))
-    player.chords[:, 3] = 1.5
+    player.chords[:, 2] = 1.5
 
     found = mashup.music_for(singer, player, [("chorus", 16, 8)])
 
-    assert found.tunes == (3,)
-    moved = mashup_harmony.fit(singer, 16, player, 16, 8, 3 - 12)
+    assert found.tunes == (2,)
+    moved = mashup_harmony.fit(singer, 16, player, 16, 8, 2 - 12)
     assert moved == pytest.approx(1.5)
 
 
@@ -173,14 +215,14 @@ def test_a_verse_and_a_chorus_each_get_a_key_that_agrees():
     singer, player = _track("a"), _track("b")
     singer.notes, player.chords = np.zeros((40, 12)), np.zeros((40, 12))
     _agreeing(singer, player, 8, 8, 2)
-    _agreeing(singer, player, 16, 16, -3)
+    _agreeing(singer, player, 16, 16, -2)
 
     found = mashup.music_for(
         singer, player, [("verse", 8, 8), ("chorus", 16, 8)]
     )
 
     assert min(found.fits) >= mashup.GOOD_FIT
-    assert found.tunes == (2, -3)
+    assert found.tunes == (2, -2)
 
 
 def test_music_that_agrees_is_taken_from_any_part_of_the_song():
@@ -203,10 +245,18 @@ def test_music_that_never_agrees_steps_back_and_leaves_the_drums():
     clashing = mashup.clashing_parts([clash, agree], [singer, player])
 
     assert clashing == {0}
-    first, second = mashup_tension.shapes_of([clash, agree], 4, clashing)
-    assert not first.thin("drums", 4).any()
-    assert first.thin("bass", 4).all() and first.thin("rest", 4).all()
-    assert not second.changed
+    course = mashup_tension.plan_of([clash, agree], clashing)
+    assert course.clashes.tolist() == [True] * 8 + [False] * 8
+    chords = _tones([60.0, 700.0], 16 * BAR)
+    out = mashup_tension.shaped(chords, course, BAR)
+
+    def lost(first, last):
+        middle, bass = (
+            _cut(chords, out, hz, first, last) for hz in (700.0, 60.0)
+        )
+        return middle - bass
+
+    assert lost(0, 1) > lost(9, 15) + 8.0
 
 
 def test_a_silent_voice_has_no_key():
@@ -255,34 +305,3 @@ def test_a_song_that_was_already_mastered_keeps_its_tone_and_width():
     moved = bands(out) - bands(song.T)
     assert np.ptp(moved) < 6.0
     assert abs(width(out) - width(song.T)) < 3.0
-
-
-def test_drums_and_bass_come_from_the_separation_model(monkeypatch):
-    from korshmer.audio_processing import separation_engine
-
-    def layer(mix, _member, stem, *_how):
-        return mix * {"drums": 0.5, "bass": 0.25}[stem]
-
-    monkeypatch.setattr(separation_engine, "_specialist_stem", layer)
-    audio = np.full((BAR, 2), 0.4, dtype=np.float32)
-
-    found = mashup_tension.split_by_model(audio)
-
-    assert np.allclose(found["drums"], 0.2)
-    assert np.allclose(found["bass"], 0.1)
-
-
-def test_a_missing_separation_model_does_not_stop_a_mashup(monkeypatch):
-    from korshmer.audio_processing import separation_engine
-
-    def missing(*_how):
-        raise OSError("no connection")
-
-    monkeypatch.setattr(separation_engine, "_specialist_stem", missing)
-    audio = _notes([36, 60, 36, 60])
-
-    found = mashup_tension.split_by_model(audio)
-
-    assert set(found) == {"drums", "bass"}
-    assert all(part.shape == audio.shape for part in found.values())
-    assert mashup._rms(found["bass"]) > 0

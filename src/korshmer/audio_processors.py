@@ -64,11 +64,15 @@ def process_smart_mastering_file(
 ):
     af = _load_2d(path)
     from korshmer.audio_processing.smart_mastering import (
+        FINISHED_RECORDS,
         MASTERING_CANCELLED_MESSAGE,
         SmartMasteringConfig,
+        is_finished,
     )
     from korshmer.exceptions import MasteringCancelledError
 
+    if not master_kwargs and is_finished(path):
+        master_kwargs = FINISHED_RECORDS
     cfg = SmartMasteringConfig(**master_kwargs)
     processor = SmartMastering(cfg)
     af.y, sr = processor.process(
@@ -863,6 +867,10 @@ def render_editor_mix(
             stop_callback=stop_callback,
         )
 
+    from korshmer.audio_processing.smart_mastering import (
+        is_finished,
+        mark_finished,
+    )
     from korshmer.audio_processing.stem_session import mix_render_with_clips
 
     render_path = None
@@ -879,7 +887,10 @@ def render_editor_mix(
     if stop_callback and stop_callback():
         return None
     try:
-        return mix_render_with_clips(render_path, active_clips, save_path)
+        mixed = mix_render_with_clips(render_path, active_clips, save_path)
+        if any(is_finished(clip["path"]) for clip in active_clips):
+            mark_finished(mixed)
+        return mixed
     finally:
         if render_path and os.path.exists(render_path):
             try:
