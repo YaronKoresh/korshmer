@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-29
+
 ### Added
 
 - Mashups use all sung sections and keep the voice over the music.
@@ -36,6 +38,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The exported editor mix makes room for vocal clips, and Pitch Shift keeps the formants of a voice.
 - The mashup_lab help explains the --bar-beats option.
 - Make Music is only the button above the editor.
+
+### Removed
+
+- The `cuda` and `opencl` install extras; graphics card support now sets itself up.
 
 ### Fixed
 
