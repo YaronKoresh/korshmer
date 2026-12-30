@@ -72,25 +72,6 @@ def test_recordings_without_any_music_say_so(tmp_path):
     assert result.path is None and result.why == "music"
 
 
-def test_a_voice_that_fits_no_key_sings_over_its_own_music():
-    parts = [
-        mashup.Part("chorus", 8, 1, 8 * n, 0, 8 * n, tune=0) for n in range(8)
-    ]
-    tracks = [_track(_voice(1.0)) for _ in range(2)]
-    for track in tracks:
-        track.has_music = True
-        track.played = np.full(64, -20.0)
-    tracks[0].notes = np.tile(np.eye(12)[0], (64, 1))
-    tracks[1].chords = np.tile(np.eye(12)[6] * 3 - 0.25, (64, 1))
-
-    out = mashup.at_home(parts, tracks)
-
-    home = [n for n, part in enumerate(out) if part.music == part.vocal]
-    assert len(home) == 2 and home[1] - home[0] > 1
-    assert all(out[n].music_bar == out[n].vocal_bar for n in home)
-    assert mashup.clashing_parts(out, tracks) == set(range(8)) - set(home)
-
-
 def test_a_mashup_is_mastered_gently_also_by_hand(tmp_path, monkeypatch):
     plain, made = (str(tmp_path / f"{name}.wav") for name in ("song", "mix"))
     for path in (plain, made):

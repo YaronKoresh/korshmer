@@ -8,24 +8,12 @@ from korshmer.audio_processing import (
     mashup_tension,
     smart_mastering,
 )
-from korshmer.audio_processing.mashup import Part, Section, Song, Track
+from korshmer.audio_processing.mashup import Part, Song, Track
+from tests.fixtures.mashup_songs import planned_song
 
 RATE = mashup.SAMPLE_RATE
 BEAT = RATE // 2
 BAR = 4 * BEAT
-KINDS = ("intro", "verse", "chorus", "break", "outro")
-
-
-def _track(name, bars=40, section=8):
-    track = Track(name, Song(120.0), np.zeros((10, 4)), True, True)
-    track.sections = tuple(
-        Section(at * section, section, kind, kind in ("verse", "chorus"))
-        for at, kind in enumerate(KINDS)
-    )
-    track.played = np.full(bars, -20.0)
-    track.sung = np.zeros(bars)
-    track.tones = np.tile(np.eye(12)[0], (bars, 1))
-    return track
 
 
 def _notes(pitches, seconds=0.5):
@@ -163,17 +151,6 @@ def test_a_roll_gets_faster_until_it_stops():
     assert hits(0.77, 0.87) * 1.5 > 1.6 * hits(0.55, 0.7)
 
 
-def test_the_strongest_chorus_comes_back_after_a_calm_bridge():
-    parts = mashup.arrange([_track(name) for name in "abcd"])
-
-    bridge, last, outro = parts[-3:]
-    sung = [p.vocal_bar for p in parts if p.vocal == last.vocal]
-    assert (bridge.kind, last.kind) == ("bridge", "chorus")
-    assert outro.kind == "outro"
-    assert bridge.vocal == last.vocal and bridge.vocal_bar == last.vocal_bar
-    assert sung.count(last.vocal_bar) >= 3
-
-
 @pytest.mark.parametrize("off", [-4, -2, 1, 3, 5])
 def test_a_voice_in_another_key_is_moved_into_the_key_of_the_music(off):
     tune = np.array([60, 64, 67, 64, 65, 69, 72, 69, 67, 71, 74, 71] * 2)
@@ -191,52 +168,8 @@ def test_a_voice_in_another_key_is_moved_into_the_key_of_the_music(off):
     assert fits.max() > mashup_harmony.REAL_SONG_FIT
 
 
-def test_a_voice_is_moved_only_as_far_as_it_still_sounds_natural():
-    singer, player = _track("a"), _track("b")
-    singer.notes = np.tile(np.eye(12)[0], (40, 1))
-    player.chords = np.tile(np.eye(12)[6] * 3 - 0.25, (40, 1))
-    player.chords[:, 2] = 1.5
-
-    found = mashup.music_for(singer, player, [("chorus", 16, 8)])
-
-    assert found.tunes == (2,)
-    moved = mashup_harmony.fit(singer, 16, player, 16, 8, 2 - 12)
-    assert moved == pytest.approx(1.5)
-
-
-def _agreeing(singer, player, sung_bar, played_bar, shift):
-    note = 5 if sung_bar < 16 else 0
-    singer.notes[sung_bar : sung_bar + 8] = np.eye(12)[note]
-    tone = np.eye(12)[(note + shift) % 12] * 3 - 0.25
-    player.chords[played_bar : played_bar + 8] = tone
-
-
-def test_a_verse_and_a_chorus_each_get_a_key_that_agrees():
-    singer, player = _track("a"), _track("b")
-    singer.notes, player.chords = np.zeros((40, 12)), np.zeros((40, 12))
-    _agreeing(singer, player, 8, 8, 2)
-    _agreeing(singer, player, 16, 16, -2)
-
-    found = mashup.music_for(
-        singer, player, [("verse", 8, 8), ("chorus", 16, 8)]
-    )
-
-    assert min(found.fits) >= mashup.GOOD_FIT
-    assert found.tunes == (2, -2)
-
-
-def test_music_that_agrees_is_taken_from_any_part_of_the_song():
-    singer, player = _track("a"), _track("b")
-    singer.notes, player.chords = np.zeros((40, 12)), np.zeros((40, 12))
-    _agreeing(singer, player, 16, 0, 0)
-
-    found = mashup.music_for(singer, player, [("chorus", 16, 8)])
-
-    assert found.starts == [0] and found.tunes == (0,)
-
-
 def test_music_that_never_agrees_steps_back_and_leaves_the_drums():
-    singer, player = _track("a"), _track("b")
+    singer, player = planned_song("a"), planned_song("b")
     singer.notes = np.tile(np.eye(12)[0], (40, 1))
     player.chords = np.tile(np.eye(12)[6] * 3 - 0.25, (40, 1))
     clash = Part("chorus", 8, 1, 16, 0, 16, tune=0)

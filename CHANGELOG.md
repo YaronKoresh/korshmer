@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Mashups keep one tone and level, and move gently between voices.
+- Mashups are written as one new song: whole lines, matching energy.
 
 ## [3.0.0] - 2026-12-29
 

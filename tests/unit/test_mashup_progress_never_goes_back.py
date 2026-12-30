@@ -25,7 +25,9 @@ def test_mashup_progress_never_goes_back(monkeypatch):
         raise _Done
 
     monkeypatch.setattr(mashup, "plan", plan)
-    monkeypatch.setattr(mashup, "arrange", lambda chosen: [_Part()] * 20)
+    monkeypatch.setattr(
+        mashup, "arrange", lambda chosen, bar_beats: [_Part()] * 20
+    )
     monkeypatch.setattr(mashup, "Stems", Stems)
     monkeypatch.setattr(mashup, "render", render)
     seen = []

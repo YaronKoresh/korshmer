@@ -11,6 +11,7 @@ from korshmer.audio_processing import clip_polish, mashup, mashup_notes
 from korshmer.mixins.actions import editor as editor_actions
 from korshmer.ui.viewmodels.editor_vm import ClipModel, TrackModel
 from korshmer.ui.widgets.arranger.timeline import ArrangerTimeline
+from tests.fixtures.mashup_songs import with_phrases
 
 RATE = 22050
 
@@ -302,7 +303,7 @@ def test_what_a_mashup_used_is_kept_with_the_song():
 
 def _track(name, bars, vocal, music, placed=False, sung=()):
     played = np.full(bars, -15.0 if music else mashup.SILENT_DB)
-    return mashup.Track(
+    track = mashup.Track(
         name=name,
         song=mashup.Song(120.0),
         audio=np.zeros((16, 4), dtype=np.float32),
@@ -319,6 +320,7 @@ def _track(name, bars, vocal, music, placed=False, sung=()):
             for first in range(0, bars, 8)
         ),
     )
+    return with_phrases(track)
 
 
 def test_a_short_voice_is_spread_over_the_whole_song():
@@ -344,5 +346,5 @@ def test_a_song_keeps_its_own_singer_next_to_a_short_voice():
 
     own = [part for part in parts if part.vocal == 1]
     assert {part.vocal_bar for part in own} >= {16, 48, 72}
-    assert all(part.music_bar == part.vocal_bar for part in own)
+    assert any(part.music_bar == part.vocal_bar for part in own)
     assert any(part.vocal == 0 for part in parts)

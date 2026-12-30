@@ -57,6 +57,8 @@ class Plan:
 
 
 def stages(parts):
+    if any(part.stage for part in parts):
+        return [part.stage for part in parts]
     out = [None] * len(parts)
     sung = [
         number
@@ -105,16 +107,28 @@ def _eased(energy):
     return np.asarray(out)
 
 
+def _trades(before, part):
+    return (
+        part.stage is not None
+        and before.stage == part.stage
+        and before.vocal is not None
+        and mashup._follows(before, part, "music")
+    )
+
+
 def _voice_entries(parts, builds):
     landed = {first + bars for first, bars in builds}
     found = []
     at = 0
     before = None
+    before_part = None
     for part in parts:
-        enters = part.vocal is not None and part.vocal != before
+        trades = before_part is not None and _trades(before_part, part)
+        enters = part.vocal is not None and part.vocal != before and not trades
         if enters and at >= TURN_BARS and at not in landed:
             found.append(at)
         before = part.vocal
+        before_part = part
         at += part.bars
     return tuple(found)
 
