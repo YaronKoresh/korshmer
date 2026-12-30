@@ -7,6 +7,7 @@ from scipy.ndimage import median_filter
 from scipy.special import expit
 
 from korshmer.processing import spectra
+from korshmer.processing.beats import track
 
 from .validation import validate_effect_integer, validate_effect_number
 
@@ -455,15 +456,11 @@ def _pulse_strength(envelope):
 
 
 def _beat_period(envelope):
-    import librosa
-
     if len(envelope) < BEAT_MIN_WINDOW_S * FRAMES_PER_SECOND:
         return None
     if _pulse_strength(envelope) < BEAT_MIN_PULSE:
         return None
-    _, frames = librosa.beat.beat_track(
-        onset_envelope=envelope, sr=SAMPLE_RATE, hop_length=HOP_LENGTH
-    )
+    _, frames = track(envelope, sr=SAMPLE_RATE, hop_length=HOP_LENGTH)
     beats = np.asarray(frames, dtype=float) / FRAMES_PER_SECOND
     if len(beats) < BEAT_MIN_COUNT:
         return None

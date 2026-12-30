@@ -49,11 +49,11 @@ ROOM_TAPS = (
     (0.041, 0.09, 1),
 )
 ROOM_TONE_HZ = 6000.0
-ROOM_MIX = {DRUMS: 0.2, BASS: 0.0, PADS: 0.22, BAND: 0.24, LEAD: 0.18}
+ROOM_MIX = {DRUMS: 0.45, BASS: 0.0, PADS: 0.22, BAND: 0.24, LEAD: 0.18}
 DOUBLE_DELAYS = (0.011, 0.017)
 DOUBLE_MIX = {PADS: 0.3, BAND: 0.42}
 HALL = {
-    DRUMS: (1.0, 0.12),
+    DRUMS: (1.0, 0.2),
     PADS: (2.6, 0.3),
     BAND: (1.2, 0.12),
     LEAD: (1.8, 0.18),
@@ -71,7 +71,11 @@ PRESENCE = (3000.0, 2.0, 0.9)
 BASS_DRIVE = (3.0, 0.5)
 DRUM_DRIVE = (2.2, 0.35)
 PUNCH = (-30.0, 6.0, 0.004, 0.7)
-DUCK_DB = {BASS: 4.0, PADS: 3.0}
+DUCK_DB = {BASS: 6.0, PADS: 3.0}
+MOST_BUS_MOVE_DB = 6.0
+BUS_ROOM_DB = 1.0
+HEARD_BLOCK_S = 0.4
+HEARD_RANGE_DB = 22.0
 DUCK_RELEASE = 0.18
 GLUE = (-18.0, 2.2, 0.06)
 TAPE_DRIVE = (1.8, 0.5)
@@ -386,9 +390,82 @@ def polish_bus(bus, audio, sr, bpm=120.0, kicks=(), centred=True):
     return duck(audio, sr, kicks, DUCK_DB.get(bus, 0.0)).astype(np.float32)
 
 
-def polish_mix(audio, sr):
+def is_full_band(buses):
+    kinds = set(buses)
+    return {DRUMS, BASS} <= kinds and len(kinds) > 2
+
+
+def _heard_level_db(audio, sr):
+    from korshmer.audio_processing.metering import k_weighting
+
+    size = int(HEARD_BLOCK_S * sr)
+    count = len(audio) // size
+    if not count:
+        return None
+    heard = np.asarray(audio[: count * size], dtype=np.float64)
+    for b, a in k_weighting(sr):
+        heard = signal.lfilter(b, a, heard, axis=0)
+    heard = np.square(heard)
+    power = heard.sum(axis=1).reshape(count, size).mean(axis=1)
+    top = float(np.percentile(power, 97))
+    if top <= 1e-10:
+        return None
+    loud = power[power > top * 10 ** (-HEARD_RANGE_DB / 10)]
+    return 10 * np.log10(float(loud.mean()))
+
+
+def _summed(parts):
+    out = np.zeros((max(len(part) for part in parts), 2), np.float32)
+    for part in parts:
+        out[: len(part)] += part
+    return out
+
+
+def levelled_buses(buses, parts, sr):
+    from korshmer.audio_processing import mix_profiles
+
+    if not is_full_band(buses):
+        return parts
+    groups = {DRUMS: [], BASS: [], BAND: []}
+    for bus, part in zip(buses, parts, strict=True):
+        groups[bus if bus in (DRUMS, BASS) else BAND].append(part)
+    whole = _summed(parts)
+    shape = mix_profiles.shape_of(whole, sr)
+    levels = {
+        group: _heard_level_db(_summed(found), sr)
+        for group, found in groups.items()
+    }
+    if shape is None or None in levels.values():
+        return parts
+    goals = dict(
+        zip(
+            (DRUMS, BASS, BAND),
+            mix_profiles.stem_levels(shape),
+            strict=True,
+        )
+    )
+    middle = float(np.mean([goals[g] - levels[g] for g in goals]))
+    gains = {}
+    for group, goal in goals.items():
+        far = goal - levels[group] - middle
+        move = np.sign(far) * max(abs(far) - BUS_ROOM_DB, 0.0)
+        gains[group] = 10 ** (
+            np.clip(move, -MOST_BUS_MOVE_DB, MOST_BUS_MOVE_DB) / 20
+        )
+    return [
+        part * np.float32(gains[bus if bus in (DRUMS, BASS) else BAND])
+        for bus, part in zip(buses, parts, strict=True)
+    ]
+
+
+def polish_mix(audio, sr, buses=()):
+    from korshmer.audio_processing import mix_profiles
+
     audio = _stereo(audio)
     if not len(audio):
         return audio
+    if is_full_band(buses):
+        audio = mix_profiles.toned(audio, sr, mix_profiles.MUSIC)
+        audio = mix_profiles.widened(audio, sr)
     audio = compress(audio, sr, *GLUE)
     return tape(audio, sr).astype(np.float32)

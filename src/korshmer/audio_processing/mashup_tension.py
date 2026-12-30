@@ -17,7 +17,9 @@ BUILD_LOW_CUT_HZ = 320.0
 BUILD_CUT_CURVE = 2.5
 DEEP_HZ = 20.0
 THIN_HZ = 160.0
-LEVEL_DB = 8.0
+LEVEL_DB = 10.0
+BUILD_UNDER_DB = 7.0
+BUILD_DIP_DB = 3.0
 MOST_FALL = 0.1
 TURN_BARS = 2
 TURN_DB = -10.0
@@ -26,8 +28,8 @@ CLASH_DB = -12.0
 CALM, RISE, PEAK = "calm", "rise", "peak"
 ENERGY = {
     "intro": (0.05, 0.35),
-    CALM: (0.35, 0.5),
-    RISE: (0.55, 0.8),
+    CALM: (0.25, 0.4),
+    RISE: (0.45, 0.7),
     PEAK: (1.0, 1.0),
     "release": (0.9, 0.5),
     "break": (0.35, 0.45),
@@ -35,9 +37,9 @@ ENERGY = {
     "outro": (0.9, 0.05),
 }
 ROLL_STEPS = ((0.5, 1.0), (0.75, 0.5), (0.9, 0.25), (1.01, 0.125))
-ROLL_DB = (-22.0, -7.0)
-NOISE_DB = (-42.0, -15.0)
-TONE_DB = (-46.0, -21.0)
+ROLL_DB = (-22.0, -10.0)
+NOISE_DB = (-42.0, -18.0)
+TONE_DB = (-46.0, -24.0)
 TONE_HZ = (220.0, 880.0)
 SNARE_S = 0.12
 IMPACT_S = 2.4
@@ -204,6 +206,10 @@ def _curves(plan, total, bar):
     high = CLOSED_HZ * (OPEN_HZ / CLOSED_HZ) ** opened
     high[energy >= 0.95] = 4 * OPEN_HZ
     level = -LEVEL_DB * (1.0 - np.clip(energy, 0.0, 1.0)) ** 1.5
+    for first, count in plan.builds:
+        here = (bars >= first) & (bars < first + count)
+        share = (bars[here] - first) / count
+        level[here] = np.minimum(level[here], -BUILD_UNDER_DB * share)
     return low, high, level
 
 
@@ -349,6 +355,8 @@ def with_builds(music, plan, bar, beat):
     edge = int(EDGE_S * mashup.SAMPLE_RATE)
     for number, (first, bars) in enumerate(plan.builds):
         start, end = first * bar, (first + bars) * bar
+        dip = np.linspace(0.0, -BUILD_DIP_DB, end - start, dtype=np.float32)
+        out[start:end] *= (10 ** (dip / 20))[:, None]
         out[end - gap - edge : end - gap] *= mashup._ramp(edge, False)[:, None]
         out[end - gap : end] = 0.0
         out[start:end] += level * rise(end - start, beat, number)

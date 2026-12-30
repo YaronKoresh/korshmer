@@ -1786,9 +1786,22 @@ def _vocal_line(parts, stems, bar, beat, total, made=None):
     return out
 
 
+def _music_tone(music):
+    from korshmer.audio_processing import dynamic_eq, mix_profiles
+
+    held = mix_profiles.held(
+        music,
+        SAMPLE_RATE,
+        mix_profiles.MUSIC,
+        dynamic_eq.RANGE_DB,
+        dynamic_eq.MOST_UP_DB,
+        mix_profiles.MOST_TONE_DB,
+    )
+    return mix_profiles.widened(held, SAMPLE_RATE)
+
+
 def render(parts, stems):
     from korshmer.audio_processing import (
-        dynamic_eq,
         mashup_band,
         mashup_breaks,
         mashup_flow,
@@ -1808,9 +1821,7 @@ def render(parts, stems):
         scratches=backing.scratches + made["scratch"],
         glitches=backing.glitches + made["glitch"],
     )
-    music = dynamic_eq.held_in_range(
-        backing.audio, SAMPLE_RATE, dynamic_eq.MUSIC_SHAPE_DB
-    )
+    music = _music_tone(backing.audio)
     vocal = mashup_voice.held(vocal)
     course = mashup_tension.plan_of(parts, clashing_parts(parts, stems.tracks))
     music = mashup_flow.carried(ducked(music, vocal), course, bar)

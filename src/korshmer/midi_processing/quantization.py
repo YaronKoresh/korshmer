@@ -12,6 +12,7 @@ from korshmer.audio_processing.validation import (
     validate_time_signature,
 )
 from korshmer.processing import spectra
+from korshmer.processing.beats import track
 from korshmer.utils.tempo import validate_bpm
 
 from .note_validation import validate_midi_note
@@ -418,7 +419,7 @@ class GrooveExtractor:
             if not np.isfinite(audio).all():
                 raise ValueError("Audio contains NaN or infinite values")
         onset_env = spectra.onset_strength(y=audio, sr=sr)
-        tempo, beats = librosa.beat.beat_track(onset_envelope=onset_env, sr=sr)
+        tempo, beats = track(onset_env, sr=sr)
 
         beat_times = librosa.frames_to_time(beats, sr=sr)
         tempo = float(np.atleast_1d(tempo)[0])

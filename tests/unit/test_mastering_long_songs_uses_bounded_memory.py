@@ -67,7 +67,8 @@ def mastered():
     song = _song()
     tracemalloc.start()
     config = SmartMasteringConfig(
-        limiter=LimiterParams(ceil_db=ORIGINAL_CEILING_DB)
+        limiter=LimiterParams(ceil_db=ORIGINAL_CEILING_DB),
+        genre_tone_db=0.0,
     )
     result, rate = SmartMastering(config).process(song, RATE)
     _current, peak = tracemalloc.get_traced_memory()

@@ -6,6 +6,7 @@ from scipy.ndimage import median_filter
 
 from korshmer.audio_processing.validation import validate_sample_rate
 from korshmer.processing import spectra
+from korshmer.processing.beats import track
 
 HOP_LENGTH = 512
 MIN_BEATS_FOR_FIT = 8
@@ -47,14 +48,14 @@ class TempoProfile:
 
 
 def _beat_line_tempo(envelope, sr, candidate):
-    _, beats = librosa.beat.beat_track(
-        onset_envelope=envelope,
+    _, frames = track(
+        envelope,
         sr=sr,
         hop_length=HOP_LENGTH,
         start_bpm=candidate,
         tightness=100,
-        units="time",
     )
+    beats = librosa.frames_to_time(frames, sr=sr, hop_length=HOP_LENGTH)
     if len(beats) < MIN_BEATS_FOR_FIT:
         return None
     slope = np.polyfit(np.arange(len(beats)), beats, 1)[0]

@@ -113,6 +113,7 @@ CONTOUR_GATE_LU = 20.0
 CONTOUR_SILENCE_LUFS = -70.0
 MAX_RIDE_DB = 6.0
 KEEP_RANGE_SHARE = 0.75
+USUAL_SLOPE_DB = 3.3
 MAX_GOAL_DROP_LU = 4.0
 RANGE_STEPS = 3
 RANGE_TOLERANCE_LU = 0.2
@@ -388,7 +389,7 @@ class LimiterParams:
 @dataclass
 class SmartMasteringConfig:
     sample_rate: int | None = None
-    slope_db: float = 3.3
+    slope_db: float = USUAL_SLOPE_DB
     slope_hz: float = 1000.0
     smoothing_fraction: float = DEFAULT_SMOOTHING_OCTAVES
     multiband: MultibandParams = field(default_factory=MultibandParams)
@@ -450,17 +451,20 @@ class SmartMasteringConfig:
     groove_pump_db: float = 2.5
     groove_kick_db: float = 5.0
     groove_bass_duck_db: float = 2.0
+    groove_bass_on_kicks: bool = False
     loudest_lufs: float = -6.0
     keep_dynamics: float = 1.0
+    contrast: float = 1.0
+    genre_tone_db: float = 6.0
 
 
 FINISHED_MARK = "korshmer: made of finished records"
 FINISHED_RECORDS = {
-    "target_lufs": -10.5,
-    "correction_strength": 0.35,
-    "max_correction_db": 3.0,
-    "max_treble_boost_db": 1.0,
-    "final_match_db": 1.0,
+    "target_lufs": -8.5,
+    "correction_strength": 0.5,
+    "max_correction_db": 4.0,
+    "max_treble_boost_db": 2.0,
+    "final_match_db": 2.0,
     "bass_db": 0.5,
     "warmth_db": 0.5,
     "presence_db": 0.5,
@@ -472,8 +476,11 @@ FINISHED_RECORDS = {
     "stereo_width": 1.0,
     "max_side_ratio": None,
     "groove_pump_db": 0.0,
-    "groove_kick_db": 0.0,
-    "groove_bass_duck_db": 0.0,
+    "contrast": 2.0,
+    "genre_tone_db": 3.0,
+    "groove_kick_db": 2.0,
+    "groove_bass_duck_db": 3.0,
+    "groove_bass_on_kicks": True,
 }
 
 
@@ -1514,9 +1521,13 @@ class SmartMastering:
             pump_db=cfg.groove_pump_db,
             kick_db=cfg.groove_kick_db,
             bass_duck_db=cfg.groove_bass_duck_db,
+            bass_on_kicks=cfg.groove_bass_on_kicks,
         )
         self.loudest_lufs = cfg.loudest_lufs
         self.keep_dynamics = cfg.keep_dynamics
+        self.contrast = cfg.contrast
+        own_slope = self.slope_db != USUAL_SLOPE_DB
+        self.genre_tone_db = 0.0 if own_slope else cfg.genre_tone_db
         self._limiter_drive = LIMITER_START_DRIVE_DB
         self._goal_lufs = self.target_lufs
         self._source_range: float | None = None
@@ -1645,6 +1656,12 @@ class SmartMastering:
                 off > 0.0, room * (1.0 - MUD_ROOM_CUT * muddy), room
             )
             aim = wanted + off / (1.0 + (off / room) ** 4)
+        if self.genre_tone_db > 0.0:
+            from korshmer.audio_processing import mix_profiles
+
+            aim = aim + mix_profiles.curve_moves(
+                aim, f_axis, self.genre_tone_db
+            )
         aim[~band] = input_db[~band]
         result: np.ndarray = aim
         return result
@@ -2542,7 +2559,9 @@ class SmartMastering:
         def level(db):
             return 10.0 * np.log10(np.mean(10.0 ** (db[active] / 10.0)))
 
+        quieter = np.minimum(wanted_db - level(wanted_db), 0.0)
         ride = (wanted_db - level(wanted_db)) - (heard_db - level(heard_db))
+        ride = ride + (self.contrast - 1.0) * quieter
         ride = np.where(active, ride, 0.0)
         ride = self.keep_dynamics * np.clip(ride, -MAX_RIDE_DB, MAX_RIDE_DB)
         ride = gaussian_filter1d(

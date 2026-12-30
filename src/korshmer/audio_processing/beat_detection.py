@@ -2,6 +2,7 @@ import librosa
 import numpy as np
 
 from korshmer.processing import spectra
+from korshmer.processing.beats import track
 from korshmer.utils.perf_metrics import measure
 from korshmer.utils.tempo import MAX_BPM, MIN_BPM, scalar_tempo
 
@@ -49,13 +50,11 @@ class BeatDetector:
             else:
                 final_tempo = tempo1
 
-            tempo, beats = librosa.beat.beat_track(
-                onset_envelope=_pulses(audio, sr), sr=sr, start_bpm=final_tempo
+            tempo, beats = track(
+                _pulses(audio, sr), sr=sr, start_bpm=final_tempo
             )
         else:
-            tempo, beats = librosa.beat.beat_track(
-                onset_envelope=_pulses(audio, sr), sr=sr
-            )
+            tempo, beats = track(_pulses(audio, sr), sr=sr)
 
         beat_times = librosa.frames_to_time(beats, sr=sr)
 
@@ -64,9 +63,7 @@ class BeatDetector:
     def _librosa_beat_track(
         self, audio: np.ndarray, sr: float
     ) -> tuple[float, np.ndarray]:
-        tempo, beats = librosa.beat.beat_track(
-            onset_envelope=_pulses(audio, sr), sr=sr
-        )
+        tempo, beats = track(_pulses(audio, sr), sr=sr)
         return scalar_tempo(tempo), beats
 
     def _onset_strength_tempo(self, audio: np.ndarray, sr: float) -> float:

@@ -54,6 +54,7 @@ KNOWN_STEM_MODELS = (
 )
 MIX_CHANNELS = 2
 VOCAL_CLIP_KIND = "vocals"
+LONE_VOICE_DB = 6.0
 BALANCED_KINDS = ("vocals", "audio", "music")
 BALANCE_CACHE_SIZE = 64
 PAN_SIDE_GAIN = float(np.sqrt(2.0))
@@ -788,6 +789,25 @@ def _summed(layers, total_length):
     return out
 
 
+def _seated(clips, voices, mix, sample_rate):
+    from korshmer.audio_processing import mashup_voice
+
+    if len(clips) != len(voices):
+        return voices
+    seated = []
+    for clip, (offset, data) in zip(clips, voices, strict=True):
+        gain = _clip_gain(clip)
+        if clip.get("balanced") is True and gain > 0.0:
+            data = gain * mashup_voice.balanced(
+                data / np.float32(gain),
+                mix[offset : offset + data.shape[0]],
+                sample_rate,
+                LONE_VOICE_DB,
+            )
+        seated.append((offset, data.astype(np.float32)))
+    return seated
+
+
 def mix_render_with_clips(
     render_path, clips, out_path, sample_rate=44100, headroom_db=-1.0
 ):
@@ -816,6 +836,13 @@ def mix_render_with_clips(
         if layers:
             from korshmer.audio_processing import voice_room
 
+            if any(clip.get("balanced") is True for clip in sung):
+                from korshmer.audio_processing import mashup_voice
+
+                mix = mashup_voice.with_voice_energy(mix, voice, sample_rate)
+            voice = _summed(
+                _seated(sung, voices, mix, sample_rate), total_length
+            )
             mix = voice_room.make_room(
                 mix,
                 voice,
