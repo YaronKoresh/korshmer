@@ -5,7 +5,6 @@ from korshmer.audio_processing import (
     mashup,
     mashup_harmony,
     mashup_phrases,
-    mashup_score,
 )
 from korshmer.audio_processing.mashup import Answer, Part, Song, Stems, Track
 from tests.fixtures.mashup_songs import feel_of, planned_song
@@ -137,29 +136,6 @@ def test_singers_answer_each_other_and_come_back_later():
         if not number or voices[number - 1] != voice
     ]
     assert len(runs) >= 2 * len(set(runs))
-
-
-def test_two_singers_trade_lines_over_music_that_plays_on():
-    tracks = [planned_song(name) for name in "ab"]
-    mashup_phrases.rate_energy(tracks)
-    pieces = [
-        piece
-        for number, track in enumerate(tracks)
-        for piece in mashup_phrases.pieces_of(track, number)
-    ]
-    desk = mashup_score.Desk(tracks, [0, 1], pieces, 4, 2)
-    desk.heard = {number: np.zeros(40) for number in (0, 1)}
-
-    trade, _owners = mashup_score.best_trade(desk, None, True, 64)
-    parts = mashup_score._written(desk, trade, "rise", _owners)
-
-    first, second = parts[0].vocal, parts[1].vocal
-    assert first != second
-    assert [part.vocal for part in parts] == [first, second] * 2
-    assert parts[2].vocal_bar == parts[0].vocal_bar + parts[0].bars
-    for before, after in zip(parts, parts[1:], strict=False):
-        assert after.music == before.music
-        assert after.music_bar == before.music_bar + before.bars
 
 
 def test_the_strongest_chorus_returns_at_the_end_after_a_calm_part():

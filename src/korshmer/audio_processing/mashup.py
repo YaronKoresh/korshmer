@@ -1542,8 +1542,35 @@ def _follows(before, part, kind):
     )
 
 
+def _played_on(parts, bar_beats=BAR_BEATS):
+    out = []
+    for part in parts:
+        before = out[-1] if out else None
+        if (
+            _follows(before, part, "music")
+            and _follows(before, part, "vocal")
+            and (before.kind, before.tune, before.lift)
+            == (part.kind, part.tune, part.lift)
+        ):
+            moved = tuple(
+                replace(answer, at=answer.at + before.bars * bar_beats)
+                for answer in part.answers
+            )
+            out[-1] = replace(
+                before,
+                bars=before.bars + part.bars,
+                leave=part.leave,
+                answers=before.answers + moved,
+            )
+        else:
+            out.append(part)
+    return out
+
+
 def _music_bed(parts, stems, bar, beat, total, made=None):
     from korshmer.audio_processing import mashup_breaks
+
+    parts = _played_on(parts, stems.bar_beats)
 
     made = made or mashup_breaks.counts()
     out = np.zeros((total, 2), dtype=np.float32)
@@ -1676,6 +1703,7 @@ def _answer_gain(piece, levels, gains):
 def _vocal_line(parts, stems, bar, beat, total, made=None):
     from korshmer.audio_processing import mashup_breaks, mashup_grid
 
+    parts = _played_on(parts, stems.bar_beats)
     made = made or mashup_breaks.counts()
     out = np.zeros((total, 2), dtype=np.float32)
     edge = int(VOCAL_FADE_S * SAMPLE_RATE)
