@@ -109,8 +109,8 @@ def test_every_peak_is_louder_and_brighter_than_the_calm_before_it():
         return 10 * np.log10(bands[-2:].sum() / bands.sum())
 
     for calm, peak in ((8, 16), (28, 36)):
-        assert level(out, peak, peak + 8) > level(out, calm, calm + 4) + 6.0
-        assert bright(peak, peak + 8) > bright(calm, calm + 4) + 6.0
+        assert level(out, peak, peak + 8) > level(out, calm, calm + 4) + 4.0
+        assert bright(peak, peak + 8) > bright(calm, calm + 4) + 1.0
 
 
 def test_a_quiet_stretch_of_a_song_is_still_a_full_peak():

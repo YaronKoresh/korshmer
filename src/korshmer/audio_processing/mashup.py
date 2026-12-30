@@ -149,6 +149,7 @@ MUSIC_LUFS = -16.0
 VOCAL_OVER_MUSIC_LU = 1.0
 DUCK_DB = 1.0
 VOICE_DUCK_DB = 2.0
+TURN_DUCK_DB = 14.0
 VOICE_BAND_HZ = (300.0, 4000.0)
 BAND_ORDER = 2
 LOW_SWAP = (0.25, 0.75)
@@ -2244,6 +2245,7 @@ def render(parts, stems):
         dynamic_eq,
         mashup_band,
         mashup_breaks,
+        mashup_flow,
         mashup_tension,
         mashup_voice,
     )
@@ -2265,10 +2267,19 @@ def render(parts, stems):
     )
     vocal = mashup_voice.held(vocal)
     course = mashup_tension.plan_of(parts, clashing_parts(parts, stems.tracks))
-    music = mashup_tension.shaped(ducked(music, vocal), course, bar)
+    music = mashup_flow.carried(ducked(music, vocal), course, bar)
+    music = mashup_tension.shaped(music, course, bar)
     music = mashup_voice.under_voice(music, vocal)
+    sung = mashup_voice.balanced(vocal, music)
+    music = mashup_flow.filled(music, sung)
+    steady = mashup_flow.ride(music + sung, course, bar)[:, None]
+    music, vocal = music * steady, sung * steady
+    turns = mashup_tension.soft_turns(music, course, bar)
+    turns += mashup_flow.voice_turns(vocal, parts, bar, beat)
+    turns = voice_ducked(turns, vocal, TURN_DUCK_DB, TURN_DUCK_DB)
     music = mashup_tension.with_builds(music, course, bar, beat)
     vocal = mashup_voice.balanced(vocal, music)
+    music = music + turns
     out = music + vocal
     opening = min(bar, total)
     out[:opening] *= _ramp(opening, True)[:, None]
