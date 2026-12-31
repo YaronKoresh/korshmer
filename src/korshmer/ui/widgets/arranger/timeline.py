@@ -32,6 +32,7 @@ from korshmer.audio_processing.effect_chain import (
     apply_effect_chain,
     validate_effect_chain_depth,
 )
+from korshmer.audio_processing.mashup_problems import MASHUP_PROBLEMS
 from korshmer.constants import DATA_DIR, GRID_RESOLUTIONS, HELP_TEXTS
 from korshmer.exceptions import AudioFormatError, InvalidFileError
 from korshmer.midi.performance_recorder import (
@@ -165,12 +166,6 @@ MASHUP_SELECT_MORE = (
 MASHUP_FILE_MISSING = (
     "the song file was moved or deleted; add the clip again from its new place:"
 )
-MASHUP_PROBLEMS = {
-    "tempo": "no two selected songs are close enough in tempo",
-    "vocal": "no vocal was found in the selected songs",
-    "music": "no backing music was found in the selected songs",
-    "short": "the selected songs are too short to hear their beat",
-}
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
