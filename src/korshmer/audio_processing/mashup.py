@@ -70,8 +70,6 @@ BREAK_BARS = 4
 RELEASE_BARS = 4
 ARC_LIFT_DB = 2.0
 MOST_BARS = 384
-USED_MUSIC_COST = 0.1
-PLAY_ON_WORTH = 0.15
 PHRASE_BARS = (8, 16)
 SUNG_SHARE = 0.4
 LEVEL_FRAME = 1024
@@ -86,15 +84,14 @@ NOVELTY_FLOOR = 0.15
 NOVELTY_SHARE = 0.5
 BASS_HZ = 180.0
 NEAR_FRAMES = 3
-CHORD_TURNS = ((7, (2, 4)), (3, (1, 2)))
 KICK_HZ = (30.0, 120.0)
-SNARE_SHARE = 0.5
 TURN_RATE = 22050
 SNARE_HZ = (1500.0, 7000.0)
 FINE_HOP = 128
 FINE_FFT = 1024
 FINE_REACH_S = 0.05
 CROSSFADE_BEATS = 4
+LONG_CROSSFADE_BEATS = 8
 CROSSFADE_BRIGHT_HZ = 5000.0
 CROSSFADE_BRIGHT_SHARE = 0.6
 PART_LIFT_DB = {
@@ -199,6 +196,7 @@ class Track:
     notes: np.ndarray = field(default_factory=lambda: np.zeros((0, 12)))
     chords: np.ndarray = field(default_factory=lambda: np.zeros((0, 12)))
     placed: bool = False
+    broken: tuple = ()
     phrases: tuple = ()
     voice_feel: np.ndarray = field(default_factory=lambda: np.zeros((0, 4)))
     music_feel: np.ndarray = field(default_factory=lambda: np.zeros((0, 4)))
@@ -229,6 +227,7 @@ class Part:
     leave: float | None = None
     stage: str | None = None
     answers: tuple = ()
+    key: int = 0
 
 
 @dataclass(frozen=True)
@@ -413,7 +412,9 @@ def find_beats(audio, hint_bpm):
         turn = math.log2(pace / other)
         if abs(turn - round(turn)) < 0.1:
             times, sure = again, score
-    return on_one_grid(times, hits)
+    from korshmer.audio_processing import mashup_bars
+
+    return mashup_bars.with_turns(on_one_grid(times, hits), hits)
 
 
 def _beat_waves(hits, pulses):
@@ -616,29 +617,6 @@ def _low_onsets(mono):
     low = spec[freqs < BASS_HZ]
     rise = np.maximum(0.0, np.diff(low, axis=1, prepend=low[:, :1]))
     return rise.sum(axis=0)
-
-
-def find_downbeat(audio, beats, bar_beats=BAR_BEATS):
-    if len(beats) < bar_beats * 2:
-        return 0
-    spectrum = spectra.magnitudes(_mono(audio), 2048, ONSET_HOP)
-    frames = librosa.time_to_frames(beats, sr=SAMPLE_RATE, hop_length=ONSET_HOP)
-    frames = np.clip(frames, 0, spectrum.shape[1] - 1)
-    marks = _marked(_strikes(spectrum, frames, KICK_HZ))
-    marks -= SNARE_SHARE * _marked(_strikes(spectrum, frames, SNARE_HZ))
-    mono = librosa.resample(
-        _mono(audio), orig_sr=SAMPLE_RATE, target_sr=TURN_RATE
-    )
-    for octaves, reaches in CHORD_TURNS:
-        chords = _beat_chords(mono, beats, octaves)
-        for reach in reaches:
-            marks += _marked(_chord_turns(chords, reach))
-    score = [float(np.mean(marks[p::bar_beats])) for p in range(bar_beats)]
-    return int(np.argmax(score))
-
-
-def _marked(values):
-    return (values - values.mean()) / (values.std() + 1e-9)
 
 
 def _strikes(spectrum, frames, band_hz):
@@ -867,20 +845,27 @@ def listen(track):
 
 
 def analyse(track, target_bpm, bar_beats=BAR_BEATS):
-    from korshmer.audio_processing import mashup_harmony, mashup_phrases
+    from korshmer.audio_processing import (
+        mashup_bars,
+        mashup_harmony,
+        mashup_phrases,
+    )
 
     grid = _grid_audio(track)
     fold = tempo_fold(track.bpm, target_bpm)
     hits = _low_onsets(_mono(grid)) if fold == 0.5 else None
-    track.beats = folded(track.beats, fold, hits)
-    track.bpm = 60.0 / float(np.median(np.diff(track.beats)))
+    track.beats = mashup_bars.in_runs(
+        lambda beats: folded(beats, fold, hits), track.beats
+    )
     if not track.placed:
-        track.downbeat = find_downbeat(
+        track.beats, track.downbeat = mashup_bars.barred(
             music_of(track) if track.has_music else grid,
             track.beats,
             bar_beats,
         )
+    track.bpm = 60.0 / float(np.median(np.diff(track.beats)))
     starts = bar_starts(track, bar_beats)
+    track.broken = mashup_bars.broken_bars(starts)
     bars = max(0, len(starts) - 1)
     track.sung = (
         bar_sung(vocal_of(track), starts) if track.has_vocal else np.zeros(bars)
@@ -890,6 +875,7 @@ def analyse(track, target_bpm, bar_beats=BAR_BEATS):
         if track.has_music
         else np.full(bars, SILENT_DB)
     )
+    track.played[list(track.broken)] = SILENT_DB
     track.tones = bar_tones(grid, starts)
     if track.has_vocal:
         track.notes = mashup_harmony.sung_notes(vocal_of(track), starts)
@@ -1194,12 +1180,13 @@ class Stems:
         return mashup_grid.slots_for(self.heard(player, 2)[2])
 
     def steady(self, index):
-        from korshmer.audio_processing import mashup_grid
+        from korshmer.audio_processing import mashup_bars, mashup_grid
 
         if index not in self.even:
             track = self.tracks[index]
             self.even[index] = mashup_grid.in_phase(
-                even_beats(track.beats), _grid_audio(track)
+                mashup_bars.in_runs(even_beats, track.beats),
+                _grid_audio(track),
             )
         return self.even[index]
 
@@ -1512,13 +1499,6 @@ def voice_shift(part, tracks):
     return tracks[part.vocal].shift if part.tune is None else part.tune
 
 
-def _release_after(part, tracks):
-    after = part.music_bar + part.bars
-    if music_holds(tracks[part.music], after, RELEASE_BARS):
-        return [Part("release", RELEASE_BARS, part.music, after)]
-    return []
-
-
 def scratches_of(parts):
     return [
         number
@@ -1533,6 +1513,7 @@ def _follows(before, part, kind):
     if kind == "music":
         return (
             before.music == part.music
+            and before.key == part.key
             and before.music_bar + before.bars == part.music_bar
         )
     return (
@@ -1540,6 +1521,13 @@ def _follows(before, part, kind):
         and before.vocal == part.vocal
         and before.vocal_bar + before.bars == part.vocal_bar
     )
+
+
+def _blend_beats(before, part):
+    if before is None or part is None or _follows(before, part, "music"):
+        return 0
+    rests = before.kind == "release" and part.kind == "break"
+    return LONG_CROSSFADE_BEATS if rests else CROSSFADE_BEATS
 
 
 def _played_on(parts, bar_beats=BAR_BEATS):
@@ -1574,7 +1562,6 @@ def _music_bed(parts, stems, bar, beat, total, made=None):
 
     made = made or mashup_breaks.counts()
     out = np.zeros((total, 2), dtype=np.float32)
-    fade = int(CROSSFADE_BEATS * beat)
     scratch = int(SCRATCH_BEATS * beat)
     at = 0
     pieces, levels, cues = [], [], []
@@ -1582,21 +1569,28 @@ def _music_bed(parts, stems, bar, beat, total, made=None):
         length = part.bars * bar
         before = parts[number - 1] if number else None
         after = parts[number + 1] if number + 1 < len(parts) else None
-        lo = (
-            fade
-            if before is not None and not _follows(before, part, "music")
-            else 0
+        lo = _blend_beats(before, part) * beat
+        hi = _blend_beats(part, after) * beat
+        lo, hi = int(lo), int(hi)
+        moved = stems.tracks[part.music].shift + part.key
+        piece = stems.get(
+            part.music,
+            2,
+            part.music_bar,
+            lo,
+            lo + length + hi,
+            shift=moved,
         )
-        hi = (
-            fade
-            if after is not None and not _follows(part, after, "music")
-            else 0
-        )
-        piece = stems.get(part.music, 2, part.music_bar, lo, lo + length + hi)
         leak = stems.leak(part.music)
         if leak > LEAK_FREE:
             own = stems.get(
-                part.music, 0, part.music_bar, lo, len(piece), counted=False
+                part.music,
+                0,
+                part.music_bar,
+                lo,
+                len(piece),
+                counted=False,
+                shift=moved,
             )
             piece = voice_ducked(
                 piece,
@@ -1957,7 +1951,7 @@ def _voice_fit(part, tracks):
         player,
         part.music_bar,
         part.bars,
-        part.tune - player.shift,
+        part.tune - player.shift - part.key,
     )
 
 

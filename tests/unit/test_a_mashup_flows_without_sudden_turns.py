@@ -205,7 +205,22 @@ def test_every_new_voice_is_announced_by_the_music():
     for at in plan.turns:
         early = added[(at - 2) * BAR : (at - 1) * BAR].mean()
         late = added[(at - 1) * BAR : at * BAR].mean()
-        assert late > 1.5 * early > 0.0
+        if at in plan.eased:
+            assert early > 1.5 * late > 0.0
+        else:
+            assert late > 1.5 * early > 0.0
+
+
+def test_nothing_grows_before_a_calm_verse():
+    calm = Part("verse", 8, 1, 8, 1, 8, stage="calm")
+    rise = Part("verse", 8, 1, 16, 1, 16, stage="rise")
+    peak = Part("chorus", 8, 1, 24, 1, 24, stage="peak")
+    parts = [Part("intro", 8, 0, 0), calm, rise, peak]
+
+    plan = tension.plan_of(parts)
+
+    assert plan.eased == (8,)
+    assert [first + bars for first, bars in plan.builds] == [24]
 
 
 def test_the_music_fills_the_place_of_a_resting_voice():

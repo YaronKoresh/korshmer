@@ -203,6 +203,8 @@ def _split(track, vocal, bar_beats, longest, full=True):
             stop = at + size
             if edges[stop] is None or size > longest:
                 continue
+            if any(at <= bar - shift < stop for bar in track.broken):
+                continue
             filled = whole[min(stop, count)] - whole[at]
             ending = (
                 whole[min(stop, count)] - whole[min(stop - UNIT_BARS, count)]

@@ -4,6 +4,7 @@ import pytest
 from korshmer.audio_processing import (
     mashup,
     mashup_phrases,
+    mashup_scenes,
     mashup_score,
     mashup_stanzas,
 )
@@ -56,7 +57,9 @@ def test_a_verse_ends_where_the_song_climbs_to_its_chorus():
 
 def test_a_singer_is_never_replaced_in_the_middle_of_a_verse():
     tracks = _tracks()
-    whole = {(s.vocal, s.first, s.first + s.bars) for s in _stanzas(_tracks())}
+    stanzas = _stanzas(_tracks())
+    starts = {(s.vocal, s.first) for s in stanzas}
+    ends = {(s.vocal, s.first + s.bars) for s in stanzas}
 
     runs = _runs(mashup.arrange(tracks))
 
@@ -65,29 +68,31 @@ def test_a_singer_is_never_replaced_in_the_middle_of_a_verse():
         for run in runs
     }
     assert len(runs) > 4
-    assert sung <= whole
+    assert {(vocal, first) for vocal, first, _last in sung} <= starts
+    assert {(vocal, last) for vocal, _first, last in sung} <= ends
     assert {vocal for vocal, _first, _last in sung} == {0, 1, 2}
 
 
 def test_a_verse_that_leads_to_a_chorus_lands_on_a_chorus():
     tracks = _tracks()
     leads = {
-        (s.vocal, s.first): s.ahead for s in _stanzas(_tracks()) if s.leads
+        (s.vocal, s.first + s.bars): s.ahead
+        for s in _stanzas(_tracks())
+        if s.leads
     }
 
-    runs = _runs(mashup.arrange(tracks))
+    parts = [p for p in mashup.arrange(tracks) if p.vocal is not None]
 
     checked = 0
-    for run, following in zip(runs, runs[1:], strict=False):
-        ahead = leads.get((run[0].vocal, run[0].vocal_bar))
-        if ahead is None:
+    for part, lands in zip(parts, parts[1:], strict=False):
+        ahead = leads.get((part.vocal, part.vocal_bar + part.bars))
+        if ahead is None or part.kind == "bridge":
             continue
-        lands = following[0]
         energy = mashup_stanzas._level(
             tracks[lands.vocal], lands.vocal_bar, lands.vocal_bar + 8
         )
         assert lands.stage == "peak"
-        assert energy >= ahead - mashup_score.PROMISE_ROOM
+        assert energy >= ahead - mashup_scenes.PROMISE_ROOM
         checked += 1
     assert checked >= 2
 

@@ -1,4 +1,3 @@
-import itertools
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -10,70 +9,36 @@ from korshmer.audio_processing import (
     mashup_stanzas,
     mashup_tension,
 )
-from korshmer.audio_processing.mashup import Answer, Part
+from korshmer.audio_processing.mashup import Answer
 
 CALM, RISE, PEAK = (
     mashup_tension.CALM,
     mashup_tension.RISE,
     mashup_tension.PEAK,
 )
-TARGET = {CALM: 0.2, RISE: 0.55, PEAK: 0.9}
-VERSE = "verse"
-FORMS = ((VERSE, PEAK), (VERSE, VERSE, PEAK), (VERSE, PEAK, PEAK))
-VERSE_ENERGY = 0.35
-RISE_BARS = 8
+MOST_KEY_MOVE = 2
+MOST_BED_SHIFT = 3
 TUNES = range(-mashup.MOST_VOICE_SHIFT, mashup.MOST_VOICE_SHIFT + 1)
+MOVES = range(TUNES[0] - MOST_KEY_MOVE, TUNES[-1] + MOST_KEY_MOVE + 1)
 FIT_WORTH = 1.2
 CLASH_COST = 14.0
-MATCH_COST = 2.2
 LOUD_OVER_CALM_COST = 1.4
-TARGET_COST = 0.9
-SAME_SINGER_COST = 0.5
-OWN_MUSIC_COST = 0.9
-OWN_PLACE_WORTH = 1.0
-USED_MUSIC_COST = 0.35
-USED_PIECE_COST = 0.7
-UNHEARD_WORTH = 1.0
-UNHEARD_BARS = 32
-LESS_THAN_PROMISED_COST = 3.0
 PROMISE_ROOM = 0.15
 WEAK_PEAK = 0.3
 LONG_HOOK_COST = 0.03
-NEW_PLACE_COST = 0.15
-PLAY_ON_WORTH = 0.45
-NEW_MUSIC_WORTH = 0.5
-OVERLAP_COST = 0.3
 MOST_OVERLAP_BEATS = mashup_stanzas.MOST_OVERLAP_BEATS
 TUNE_COST = 0.1
-FAR_KEY_COST = 0.25
 MOST_MUSIC_SHIFT = 2
 MUSIC_SHIFT_COST = 0.03
 SHORT_VOICE_USES = 3
 LEAST_CYCLES = 2
-SAME_FORM_COST = 0.25
 LEAST_ANSWER_FIT = 0.6
 HOOK_BARS = 8
 ANSWER_REST_BEATS = 3.0
 ANSWER_BEATS = (1.0, 7.0)
 ANSWER_GAP_BEATS = 0.5
-ANSWER_EVERY_BARS = 8
+ANSWER_EVERY_BARS = 16
 TEASER_BAR = 4
-
-
-@dataclass
-class Choice:
-    worth: float
-    piece: mashup_stanzas.Stanza
-    player: int
-    start: int
-    tune: int | None
-
-
-@dataclass
-class Fit:
-    worth: np.ndarray
-    lowest: np.ndarray
-    tunes: np.ndarray
 
 
 @dataclass
@@ -82,13 +47,10 @@ class Desk:
     players: list
     pieces: list
     bar_beats: int
-    singers: int
     fits: dict = field(default_factory=dict)
     starts: dict = field(default_factory=dict)
     known: dict = field(default_factory=dict)
-    uses: dict = field(default_factory=dict)
     heard: dict = field(default_factory=dict)
-    songs: set = field(default_factory=set)
 
     def bars_fit(self, singer, player):
         key = (singer, player)
@@ -102,16 +64,10 @@ class Desk:
             self.starts[key] = _places(self.tracks[player], bars)
         return self.starts[key]
 
-    def fit(self, piece, player, starts, tune=None):
-        key = (piece, player, len(starts), int(starts[0]), tune)
+    def fit(self, turn, player, starts):
+        key = (turn, player, len(starts), int(starts[0]))
         if key not in self.known:
-            self.known[key] = fit_of(self, piece, player, starts, tune)
-        return self.known[key]
-
-    def match(self, piece, player, starts):
-        key = ("match", piece, player, len(starts), int(starts[0]))
-        if key not in self.known:
-            self.known[key] = _match_of(self, piece, player, starts)
+            self.known[key] = turn_fits(self, turn, player, starts)
         return self.known[key]
 
 
@@ -120,7 +76,7 @@ def _bar_fits(singer, player):
         return None
     notes = singer.notes
     out = []
-    for tune in TUNES:
+    for tune in MOVES:
         turned = np.roll(player.chords, player.shift - tune, axis=1)
         out.append(notes @ turned.T)
     return np.asarray(out)
@@ -153,7 +109,7 @@ def _blocks(values, first, bars):
     return np.asarray(out)
 
 
-def _mismatch(desk, piece, player, starts):
+def mismatch(desk, piece, player, starts):
     music = desk.tracks[player].music_energy
     size = mashup_phrases.UNIT_BARS
     energy = desk.tracks[piece.vocal].voice_energy
@@ -165,14 +121,6 @@ def _mismatch(desk, piece, player, starts):
     if not costs:
         return np.zeros(len(starts))
     return np.mean(costs, axis=0)
-
-
-def _match_of(desk, piece, player, starts):
-    at, total = 0, 0.0
-    for turn in mashup_stanzas.turns_of(piece):
-        total = total + turn.bars * _mismatch(desk, turn, player, starts + at)
-        at += turn.bars
-    return total / at
 
 
 def _plain_fit(singer, turn, music, starts):
@@ -187,47 +135,22 @@ def _plain_fit(singer, turn, music, starts):
     )
 
 
-def _turn_fits(desk, turn, player, starts):
+def turn_fits(desk, turn, player, starts):
     singer = desk.tracks[turn.vocal]
     table = desk.bars_fit(turn.vocal, player)
     bars = np.arange(turn.first, turn.first + turn.bars)
     inside = np.flatnonzero((bars >= 0) & (bars < len(singer.sung)))
     if table is None or not len(inside):
         plain = _plain_fit(singer, turn, desk.tracks[player], starts)
-        return np.tile(plain, (len(TUNES), 1)), False
+        return np.tile(plain, (len(MOVES), 1))
     rows = bars[inside]
     total = float(singer.notes[rows].sum())
     if total <= 0:
-        return np.full((len(TUNES), len(starts)), mashup.GOOD_FIT), False
+        return np.full((len(MOVES), len(starts)), mashup.GOOD_FIT)
     columns = starts[:, None] + inside[None, :]
     columns = np.minimum(columns, table.shape[2] - 1)
     found = table[:, rows[None, :], columns].sum(axis=2) / total
-    return mashup.GOOD_FIT + found - mashup_harmony.REAL_SONG_FIT, True
-
-
-def fit_of(desk, piece, player, starts, tune=None):
-    turns = mashup_stanzas.steps_of(piece)
-    at = 0
-    worth, lowest, known = 0.0, np.inf, False
-    for turn in turns:
-        fits, heard = _turn_fits(desk, turn, player, starts + at)
-        worth = worth + turn.bars * _fit_worth(fits)
-        lowest = np.minimum(lowest, fits)
-        known = known or heard
-        at += turn.bars
-    worth = worth / at
-    if not known:
-        own = desk.tracks[piece.vocal].shift if tune is None else tune
-        sung = desk.bars_fit(piece.vocal, player) is not None
-        tunes = np.full(len(starts), own if sung or tune is not None else None)
-        return Fit(worth[0], lowest[0], tunes)
-    costs = TUNE_COST * np.abs(np.asarray(TUNES, dtype=np.float64))
-    if tune is None:
-        best = np.argmax(worth - costs[:, None], axis=0)
-    else:
-        best = np.full(len(starts), TUNES.index(tune))
-    each = np.arange(len(starts))
-    return Fit(worth[best, each], lowest[best, each], np.asarray(TUNES)[best])
+    return mashup.GOOD_FIT + found - mashup_harmony.REAL_SONG_FIT
 
 
 def tune_players(tracks, players):
@@ -257,398 +180,36 @@ def tune_players(tracks, players):
     tracks[home].shift = 0
 
 
-def _overlap(before, piece):
-    if before is None or before.leave is None:
-        return 0.0
-    if _goes_on(before, piece):
-        return 0.0
-    return max(0.0, before.leave - piece.enter)
-
-
-def _goes_on(before, piece):
-    return (
-        before.vocal == piece.vocal
-        and before.vocal_bar + before.bars == piece.first
-    )
-
-
-def _piece_worth(desk, piece, target, before, ahead, singer):
-    if _overlap(before, piece) > MOST_OVERLAP_BEATS:
-        return None
-    worth = -TARGET_COST * abs(piece.energy - target)
-    worth -= USED_PIECE_COST * desk.uses.get(piece, 0)
-    worth -= OVERLAP_COST * _overlap(before, piece)
-    worth -= LESS_THAN_PROMISED_COST * max(0.0, ahead - piece.level)
-    if piece.vocal not in desk.songs:
-        worth += UNHEARD_WORTH
-    if singer == piece.vocal and desk.singers > 1:
-        worth -= SAME_SINGER_COST
-    return worth
-
-
-def _music_worth(desk, piece, player, starts, target, last, fresh):
-    track = desk.tracks[player]
-    energy = _windowed(track.music_energy, starts, piece.bars)
-    worth = -MATCH_COST * desk.match(piece, player, starts)
-    worth -= TARGET_COST * np.abs(energy - target)
-    used = desk.heard[player]
-    worth -= USED_MUSIC_COST * _windowed(used, starts, piece.bars)
-    if player == piece.vocal:
-        if len(desk.players) > 1:
-            worth -= OWN_MUSIC_COST
-        else:
-            worth += OWN_PLACE_WORTH * (starts == piece.first)
-    if last is not None:
-        same = player == last.music
-        if fresh:
-            worth += NEW_MUSIC_WORTH * (not same)
-        else:
-            worth += PLAY_ON_WORTH * (
-                same & (starts == last.music_bar + last.bars)
-            )
-            worth -= FAR_KEY_COST * (not same)
-    return worth
-
-
-def _fit_worth(fits):
+def fit_worth(fits):
     short = np.maximum(0.0, mashup.GOOD_FIT - fits)
     return FIT_WORTH * np.minimum(fits, mashup.GOOD_FIT) - CLASH_COST * short
-
-
-def _best_place(desk, piece, target, last, fresh, tune=None):
-    best = None
-    for player in desk.players:
-        starts = desk.places(player, piece.bars)
-        if not len(starts):
-            continue
-        fit = desk.fit(piece, player, starts, tune)
-        found = fit.worth + _music_worth(
-            desk, piece, player, starts, target, last, fresh
-        )
-        at = int(np.argmax(found))
-        if best is None or found[at] > best.worth:
-            best = Choice(
-                float(found[at]),
-                piece,
-                player,
-                int(starts[at]),
-                None if fit.tunes[at] is None else int(fit.tunes[at]),
-            )
-    return best
-
-
-def _in_chunks(desk, piece, target, last, fresh, tune):
-    out = []
-    for turn in mashup_stanzas.steps_of(piece):
-        chunk = replace(piece, turns=(turn,))
-        found = _best_place(
-            desk,
-            chunk,
-            target,
-            _placed(out[-1]) if out else last,
-            fresh and not out,
-            tune,
-        )
-        if found is None:
-            return []
-        out.append(found)
-    return out
-
-
-def _placed(choice):
-    return Part(
-        VERSE,
-        choice.piece.bars,
-        choice.player,
-        choice.start,
-        choice.piece.vocal,
-        choice.piece.first,
-    )
-
-
-def _worth_of(choices):
-    moves = sum(
-        not mashup._follows(_placed(a), _placed(b), "music")
-        for a, b in zip(choices[:-1], choices[1:], strict=True)
-    )
-    sizes = [choice.piece.bars for choice in choices]
-    found = np.average([choice.worth for choice in choices], weights=sizes)
-    return float(found) - NEW_PLACE_COST * moves
-
-
-def places_for(desk, piece, target, last, fresh):
-    whole = _best_place(desk, piece, target, last, fresh)
-    options = [] if whole is None else [[whole]]
-    if len(mashup_stanzas.steps_of(piece)) > 1:
-        options += [
-            found
-            for tune in TUNES
-            for found in [_in_chunks(desk, piece, target, last, fresh, tune)]
-            if found
-        ]
-    return max(options, key=_worth_of, default=[])
-
-
-def best_choice(desk, stage, last, fresh, bars_left, pieces, ahead=0.0):
-    target = TARGET.get(stage, VERSE_ENERGY)
-    sings = last is not None and last.vocal is not None
-    before = last if sings and last.stage != PEAK else None
-    best = None
-    for piece in pieces:
-        if piece.bars > bars_left:
-            continue
-        worth = _piece_worth(
-            desk, piece, target, before, ahead, last.vocal if sings else None
-        )
-        if worth is None:
-            continue
-        found = places_for(desk, piece, target, last, fresh)
-        if not found:
-            continue
-        worth += _worth_of(found)
-        if best is None or worth > best[0]:
-            best = (worth, piece, found)
-    return best
 
 
 def _mean(values, otherwise):
     return float(np.mean(values)) if len(values) else otherwise
 
 
-def _stages_in(bars, stage, lands):
-    if stage != VERSE:
-        return [(bars, stage)]
-    if not lands:
-        return [(bars, CALM)]
-    calm = max(0, bars - RISE_BARS)
-    return [(calm, CALM), (bars - calm, RISE)] if calm else [(bars, RISE)]
-
-
-def _spans(choices):
-    for choice in choices:
-        at = choice.start
-        for turn in mashup_stanzas.spans_of(choice.piece):
-            yield choice, turn, at
-            at += turn.bars
-
-
-def _written(desk, choices, stage, owner=None, lands=False):
-    bars = sum(choice.piece.bars for choice in choices)
-    marks = _stages_in(bars, stage, lands)
-    parts = []
-    done = 0
-    for choice, turn, at in _spans(choices):
-        inside = 0
-        while inside < turn.bars:
-            edges = itertools.accumulate(size for size, _name in marks)
-            left, name = next(
-                (edge - done, name)
-                for edge, (_size, name) in zip(edges, marks, strict=True)
-                if edge > done
-            )
-            size = min(left, turn.bars - inside)
-            parts.append(
-                Part(
-                    "chorus" if name == PEAK else "verse",
-                    size,
-                    choice.player,
-                    at + inside,
-                    turn.vocal,
-                    turn.first + inside,
-                    tune=choice.tune,
-                    enter=turn.enter,
-                    leave=turn.leave,
-                    stage=name,
-                )
-            )
-            inside += size
-            done += size
-        desk.heard[choice.player][at : at + turn.bars] += 1
-    if owner is not None:
-        desk.uses[owner] = desk.uses.get(owner, 0) + 1
-        desk.songs.add(owner.vocal)
-    return parts
-
-
-def _between(tracks, before, following, apart=False):
-    if before is None:
-        return []
-    made = []
-    if before.stage == PEAK:
-        made += [
-            replace(part, stage=None)
-            for part in mashup._release_after(before, tracks)
-        ]
-    lead = following.music_bar - mashup.BREAK_BARS
-    new = following.music != before.music
-    if (new or apart or before.stage == PEAK) and mashup.music_holds(
-        tracks[following.music], lead, mashup.BREAK_BARS
-    ):
-        made.append(Part("break", mashup.BREAK_BARS, following.music, lead))
-    if not made and (apart or before.stage == PEAK):
-        bars = min(mashup.BREAK_BARS, before.bars)
-        again = before.music_bar + before.bars - bars
-        made.append(Part("break", bars, before.music, again))
-    return made
-
-
-def _bars(parts):
-    return sum(part.bars for part in parts)
-
-
-def _left(desk):
-    out = []
-    for piece in desk.pieces:
-        track = desk.tracks[piece.vocal]
-        short = mashup.is_short_voice(track)
-        if desk.uses.get(piece, 0) < (SHORT_VOICE_USES if short else 1):
-            out.append(piece)
-    return out
-
-
-def _music_left(desk):
-    return any(
-        np.mean(desk.heard[player] == 0) > 0.5
-        for player in desk.players
-        if len(desk.heard[player])
-    )
-
-
 def hook_of(desk):
+    def fit(piece):
+        turns = [
+            [
+                float(desk.fit(turn, player, starts).max())
+                for player in desk.players
+                for starts in [desk.places(player, turn.bars)]
+                if len(starts)
+            ]
+            for turn in piece.turns
+        ]
+        return min(max(fits, default=-1.0) for fits in turns)
+
     def worth(piece):
-        fits = [
-            float(desk.fit(piece, player, starts).lowest.max())
-            for player in desk.players
-            for starts in [desk.places(player, piece.bars)]
-            if len(starts)
-        ]
-        found = min(max(fits, default=-1.0), mashup.GOOD_FIT)
         long = LONG_HOOK_COST * max(0, piece.bars - HOOK_BARS)
-        return found + piece.level - long, -piece.first
+        return min(fit(piece), mashup.GOOD_FIT) + piece.level - long
 
-    return max(_peaks(desk) or desk.pieces, key=worth)
-
-
-def _peaks(desk):
-    return [piece for piece in desk.pieces if piece.peak]
-
-
-def _unheard_first(desk, pieces, bars_left):
-    unheard = {p.vocal for p in desk.pieces} - desk.songs
-    if len(unheard) * UNHEARD_BARS < bars_left:
-        return pieces
-    return [p for p in pieces if p.vocal in unheard] or pieces
-
-
-def _pools(desk, wanted, lands, ahead, bars_left):
-    waiting = _left(desk)
-    if wanted == PEAK:
-        peaks = _peaks(desk) or desk.pieces
-        strong = [p for p in peaks if p.level >= ahead - PROMISE_ROOM] or peaks
-        fresh = [piece for piece in strong if piece in waiting]
-        return [_unheard_first(desk, fresh, bars_left), strong, peaks]
-    verses = [piece for piece in desk.pieces if not piece.peak]
-    verses = [p for p in verses if lands or not p.leads] or (
-        verses if lands else []
+    peaks = [piece for piece in desk.pieces if piece.peak]
+    return max(
+        peaks or desk.pieces, key=lambda piece: (worth(piece), -piece.first)
     )
-    fresh = [piece for piece in verses if piece in waiting]
-    pools = [_unheard_first(desk, fresh, bars_left)]
-    if lands:
-        pools += [verses, desk.pieces]
-    return pools
-
-
-def _next(desk, wanted, last, fresh, bars_left, lands, ahead):
-    pools = _pools(desk, wanted, lands, ahead, bars_left)
-    for before in (last, None) if last is not None else (None,):
-        for pool in pools:
-            found = best_choice(
-                desk, wanted, before, fresh, bars_left, pool, ahead
-            )
-            if found is not None:
-                return found, before is None
-    return None, False
-
-
-def _cycle(desk, form, parts, room):
-    made, worths = [], []
-    ahead = 0.0
-    for place, wanted in enumerate(form):
-        last = made[-1] if made else parts[-1] if parts else None
-        left = room - _bars(parts) - _bars(made)
-        lands = form[place + 1 : place + 2] == (PEAK,)
-        found, apart = _next(
-            desk, wanted, last, not place or wanted == PEAK, left, lands, ahead
-        )
-        if found is None:
-            return [], -np.inf
-        worth, owner, choices = found
-        worths.append(worth)
-        written = _written(desk, choices, wanted, owner, lands)
-        if last is not None and (not place or last.stage == PEAK or apart):
-            made += _between(desk.tracks, last, written[0], apart)
-        made += written
-        ahead = owner.ahead if owner.leads else owner.last
-    return made, float(np.mean(worths)) if worths else -np.inf
-
-
-def _tried(desk):
-    return replace(
-        desk,
-        uses=dict(desk.uses),
-        songs=set(desk.songs),
-        heard={player: used.copy() for player, used in desk.heard.items()},
-    )
-
-
-def _song(desk, room):
-    parts = []
-    before = None
-    short_only = all(
-        mashup.is_short_voice(desk.tracks[piece.vocal]) for piece in desk.pieces
-    )
-    for number in itertools.count():
-        unsaid = _left(desk) or (short_only and _music_left(desk))
-        if number >= LEAST_CYCLES and not unsaid:
-            return parts
-        best = None
-        for form in FORMS:
-            trial = _tried(desk)
-            made, worth = _cycle(trial, form, parts, room)
-            worth -= SAME_FORM_COST * (form == before)
-            if not made or _bars(parts) + _bars(made) > room:
-                continue
-            if best is None or worth > best[0]:
-                best = (worth, form, made, trial)
-        if best is None:
-            return parts
-        _worth, before, made, trial = best
-        desk.uses, desk.songs, desk.heard = trial.uses, trial.songs, trial.heard
-        parts += made
-
-
-def _ending(desk, parts, hook):
-    last = parts[-1]
-    peak = best_choice(desk, PEAK, last, True, hook.bars, [hook])
-    if peak is None:
-        peak = best_choice(desk, PEAK, None, True, hook.bars, [hook])
-    if peak is None:
-        return []
-    final = _written(desk, peak[-1], PEAK, hook)
-    calm = []
-    found = best_choice(desk, CALM, None, False, hook.bars, [hook])
-    if found is not None:
-        calm = [
-            replace(part, kind="bridge", stage=None)
-            for part in _written(desk, found[-1], CALM)
-        ]
-        if hook.leave - hook.enter > MOST_OVERLAP_BEATS:
-            calm += _between(desk.tracks, calm[-1], final[0], True)
-    lead = [
-        replace(part, stage=None)
-        for part in mashup._release_after(last, desk.tracks)
-    ]
-    return [*lead, *calm, *final]
 
 
 def _phrases_near(desk, singer, energy, longest):
@@ -691,6 +252,20 @@ def _place_in(gap, first, size, beats):
     return None
 
 
+def _tunes_in(fits, key):
+    first = MOVES.index(TUNES[0] - key)
+    return fits[first : first + len(TUNES)]
+
+
+def _tune_of(desk, singer, player, fits):
+    if desk.bars_fit(singer, player) is None:
+        return None
+    if np.ptp(fits) == 0:
+        return desk.tracks[singer].shift
+    costs = TUNE_COST * np.abs(np.asarray(TUNES, dtype=np.float64))
+    return TUNES[int(np.argmax(fits - costs))]
+
+
 def _answer(desk, part, singer, gap, energy, said):
     beats = desk.bar_beats
     room = gap[1] - gap[0] - 2 * ANSWER_GAP_BEATS
@@ -703,11 +278,12 @@ def _answer(desk, part, singer, gap, energy, said):
             continue
         bar = int(max(0, first // beats))
         piece = mashup_phrases.Piece(singer, bar, 1, 0.0, 0.0)
-        fit = fit_of(desk, piece, part.music, np.asarray([where]))
-        if fit.lowest[0] < LEAST_ANSWER_FIT:
+        fits = turn_fits(desk, piece, part.music, np.asarray([where]))
+        fits = _tunes_in(fits[:, 0], part.key)
+        if fits.max() < LEAST_ANSWER_FIT:
             continue
         said.add((singer, first))
-        tune = None if fit.tunes[0] is None else int(fit.tunes[0])
+        tune = _tune_of(desk, singer, part.music, fits)
         return Answer(singer, first, last - first, at, tune)
     return None
 
@@ -758,66 +334,48 @@ def _without_weak_peaks(pieces):
     ]
 
 
+def _with_an_arc(parts):
+    lands = [
+        part.stage == PEAK and (before is None or before.stage != PEAK)
+        for before, part in zip([None, *parts[:-1]], parts, strict=True)
+    ]
+    done = np.cumsum(lands) - lands
+    most = max(1, sum(lands) - 1)
+    return [
+        replace(
+            part,
+            lift=-mashup.ARC_LIFT_DB * (1.0 - min(1.0, float(turn) / most)),
+        )
+        for part, turn in zip(parts, done, strict=True)
+    ]
+
+
 def compose(tracks, bar_beats=mashup.BAR_BEATS):
+    from korshmer.audio_processing import mashup_scenes
+
     players = [
         number
         for number, track in enumerate(tracks)
         if track.has_music and not track.vocal_only and np.any(track.played)
     ]
     mashup_phrases.rate_energy(tracks)
-    longest = max(
-        (
-            size
-            for size in mashup_phrases.SIZES
-            if any(len(_places(tracks[p], size)) for p in players)
-        ),
-        default=0,
-    )
     pieces = []
     for number, track in enumerate(tracks):
         pieces += mashup_stanzas.stanzas_of(
-            track,
-            mashup_phrases.pieces_of(track, number, bar_beats, longest),
+            track, mashup_phrases.pieces_of(track, number, bar_beats)
         )
     pieces = mashup_stanzas.with_both_kinds(_without_weak_peaks(pieces))
     if not players or not pieces:
         return []
     tune_players(tracks, players)
-    desk = Desk(
-        tracks, players, pieces, bar_beats, len({p.vocal for p in pieces})
-    )
+    desk = Desk(tracks, players, pieces, bar_beats)
     desk.heard = {p: np.zeros(len(tracks[p].played)) for p in players}
     hook = hook_of(desk)
-    room = mashup.MOST_BARS - mashup.INTRO_BARS - mashup.OUTRO_BARS
-    spare = 2 * hook.bars + mashup.RELEASE_BARS + mashup.BREAK_BARS
-    body = _song(desk, room - spare)
-    if not body:
+    parts = mashup_scenes.song_of(desk, mashup.MOST_BARS, hook)
+    if not parts:
         return []
-    body += _ending(desk, body, hook)
-    peaks = [n for n, part in enumerate(body) if part.stage == PEAK]
-    done = np.searchsorted(peaks, np.arange(len(body)))
-    most = max(1, len(peaks) - 1)
-    body = [
-        replace(
-            part,
-            lift=-mashup.ARC_LIFT_DB * (1.0 - min(1.0, float(turn) / most)),
-        )
-        for part, turn in zip(body, done, strict=True)
-    ]
-    body = with_answers(desk, body)
-    head, tail = body[0], body[-1]
-    intro = head.music_bar - mashup.INTRO_BARS
-    if not mashup.music_holds(tracks[head.music], intro, mashup.INTRO_BARS):
-        intro = head.music_bar
-    outro = tail.music_bar + tail.bars
-    if not mashup.music_holds(tracks[tail.music], outro, mashup.OUTRO_BARS):
-        outro = tail.music_bar
-    opening = Part(
-        "intro", mashup.INTRO_BARS, head.music, intro, lift=head.lift
-    )
-    teaser = _teaser(desk, opening, hook)
+    parts = with_answers(desk, _with_an_arc(parts))
+    teaser = _teaser(desk, parts[0], hook)
     if teaser is not None:
-        opening = replace(opening, answers=(teaser,))
-    return mashup_tension.flowing(
-        [opening, *body, Part("outro", mashup.OUTRO_BARS, tail.music, outro)]
-    )
+        parts[0] = replace(parts[0], answers=(teaser,))
+    return mashup_tension.flowing(parts)

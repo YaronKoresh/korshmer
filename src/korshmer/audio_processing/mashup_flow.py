@@ -166,7 +166,11 @@ def turns_of(parts):
     before = None
     for part in parts:
         if part.vocal != before:
-            found.append((at, before is not None, part.vocal is not None))
+            grows = part.vocal is not None and part.stage not in (
+                mashup_tension.CALM,
+                mashup_tension.RISE,
+            )
+            found.append((at, before is not None, grows))
         before = part.vocal
         at += part.bars
     return found

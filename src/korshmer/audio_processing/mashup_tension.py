@@ -56,6 +56,7 @@ class Plan:
     spans: tuple
     turns: tuple = ()
     falls: tuple = ()
+    eased: tuple = ()
 
 
 def stages(parts):
@@ -135,6 +136,16 @@ def _voice_entries(parts, builds):
     return tuple(found)
 
 
+def _eased_entries(parts, found, turns):
+    first = 0
+    out = []
+    for part, stage in zip(parts, found, strict=True):
+        if first in turns and stage in (CALM, RISE):
+            out.append(first)
+        first += part.bars
+    return tuple(out)
+
+
 def plan_of(parts, clashing=()):
     found = stages(parts)
     energy, builds, clashes, spans = [], [], [], []
@@ -162,13 +173,15 @@ def plan_of(parts, clashing=()):
         for number, (first, _bars) in enumerate(spans)
         if number and found[number - 1] == PEAK and found[number] != PEAK
     )
+    turns = _voice_entries(parts, builds)
     return Plan(
         _eased(energy),
         tuple(builds),
         np.asarray(clashes, dtype=bool),
         tuple(spans),
-        _voice_entries(parts, builds),
+        turns,
         falls,
+        _eased_entries(parts, found, turns),
     )
 
 
@@ -278,9 +291,9 @@ def _amount(levels_db, share):
     return 10 ** (np.interp(share, (0.0, 1.0), levels_db) / 20)
 
 
-def rise(length, beat, seed=0):
+def rise(length, beat, seed=0, gap_beats=GAP_BEATS):
     rate = mashup.SAMPLE_RATE
-    quiet = max(1, length - int(GAP_BEATS * beat))
+    quiet = max(1, length - int(gap_beats * beat))
     share = np.arange(length) / quiet
     curve = np.minimum(share, 1.0)
     noise = _noise(length, seed, 1500.0, 14000.0)
@@ -318,15 +331,30 @@ def lead_in(length, seed=0):
     return out.astype(np.float32)
 
 
-def impact(seed=0):
+def falling(length, seed=0):
+    share = np.arange(length) / length
+    out = _noise(length, seed, 600.0, 9000.0)
+    out *= _amount(NOISE_DB[::-1], share)[:, None]
+    low, high = TONE_HZ
+    pitch = high * (low / high) ** share
+    tone = np.sin(2 * np.pi * np.cumsum(pitch) / mashup.SAMPLE_RATE)
+    out += (tone * _amount(TONE_DB[::-1], share))[:, None]
+    edge = min(length, int(EDGE_S * mashup.SAMPLE_RATE))
+    out[:edge] *= np.linspace(0, 1, edge)[:, None]
+    return out.astype(np.float32)
+
+
+def impact(seed=0, size=1.0):
     rate = mashup.SAMPLE_RATE
-    length = int(IMPACT_S * rate)
+    length = int(size * IMPACT_S * rate)
     time = np.arange(length) / rate
     crash = _noise(length, seed, 3000.0, 15000.0)
-    crash *= (np.exp(-time / 0.5) * 10 ** (CRASH_DB / 20) / 2)[:, None]
+    crash *= (np.exp(-time / (0.5 * size)) * 10 ** (CRASH_DB / 20) / 2)[:, None]
     high, low = BOOM_HZ
     pitch = low + (high - low) * np.exp(-time / 0.12)
-    boom = np.sin(2 * np.pi * np.cumsum(pitch) / rate) * np.exp(-time / 0.35)
+    boom = np.sin(2 * np.pi * np.cumsum(pitch) / rate) * np.exp(
+        -time / (0.35 * size)
+    )
     out = crash + (boom * 10 ** (BOOM_DB / 20))[:, None]
     edge = rate // 500
     out[:edge] *= np.linspace(0, 1, edge)[:, None]
@@ -349,18 +377,30 @@ def _peak_level(music, plan, bar):
 def with_builds(music, plan, bar, beat):
     if not plan.builds:
         return music
+    from korshmer.audio_processing import mashup_builds
+
     out = music.copy()
     level = _peak_level(music, plan, bar)
-    gap = int(GAP_BEATS * beat)
     edge = int(EDGE_S * mashup.SAMPLE_RATE)
     for number, (first, bars) in enumerate(plan.builds):
         start, end = first * bar, (first + bars) * bar
         dip = np.linspace(0.0, -BUILD_DIP_DB, end - start, dtype=np.float32)
         out[start:end] *= (10 ** (dip / 20))[:, None]
-        out[end - gap - edge : end - gap] *= mashup._ramp(edge, False)[:, None]
-        out[end - gap : end] = 0.0
-        out[start:end] += level * rise(end - start, beat, number)
-        hit = level * impact(number)
+        gap = mashup_builds.gap_of(number, beat)
+        stop = end - gap
+        bed, added = mashup_builds.shaped(
+            mashup_builds.kind_of(number),
+            out[start:stop],
+            music[end : end + BUILD_BARS * bar],
+            bar,
+            beat,
+            level,
+            number,
+        )
+        out[start:stop] = bed + added
+        out[stop - edge : stop] *= mashup._ramp(edge, False)[:, None]
+        out[stop:end] = 0.0
+        hit = level * mashup_builds.landing(number)
         room = min(len(hit), len(out) - end)
         out[end : end + room] += hit[:room]
     return out
@@ -369,12 +409,17 @@ def with_builds(music, plan, bar, beat):
 def soft_turns(music, plan, bar):
     out = np.zeros_like(music)
     soft = _peak_level(music, plan, bar) * 10 ** (TURN_DB / 20)
-    for number, first in enumerate(plan.turns):
+    for number, first in enumerate(sorted({*plan.eased, *plan.falls})):
+        start = first if first in plan.falls else first - TURN_BARS
+        here = slice(start * bar, min(len(out), (start + TURN_BARS) * bar))
+        out[here] += 2 * soft * falling(here.stop - here.start, number)
+    grows = [first for first in plan.turns if first not in plan.eased]
+    for number, first in enumerate(grows):
         at = first * bar
         out[at - TURN_BARS * bar : at] += (
             2 * soft * lead_in(TURN_BARS * bar, number)
         )
-    for number, first in enumerate(sorted({*plan.turns, *plan.falls})):
+    for number, first in enumerate(grows):
         at = first * bar
         hit = soft * impact(number)
         room = min(len(hit), len(out) - at)

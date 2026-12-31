@@ -1,6 +1,6 @@
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pretty_midi
@@ -38,7 +38,8 @@ BASS_LOWEST = 28
 CHORD_LOWEST = 55
 VOICE_RESTS_DB = 20.0
 FILL_BEATS = 1.0
-TURNS = ("scratch", "stutter", "roll")
+TURNS = ("scratch", "stutter", "scratch", "roll", "gate", "scratch", "flip")
+SONG_FILL_FROM = 8
 
 
 @dataclass(frozen=True)
@@ -172,9 +173,9 @@ def _root_of(triad):
 
 
 def chords_of(parts, tracks, home, own_music):
-    inside = _key_triads(home)
     chords = []
     for part in parts:
+        inside = _key_triads((home + part.key) % 12)
         for step in range(part.bars):
             sources = [(part.music, part.music_bar + step)]
             if part.vocal is not None:
@@ -193,7 +194,7 @@ def chords_of(parts, tracks, home, own_music):
                 moved = (
                     mashup.voice_shift(part, tracks)
                     if index == part.vocal and bar != part.music_bar + step
-                    else track.shift
+                    else track.shift + part.key
                 )
                 tone = np.roll(track.tones[bar], moved)
                 chosen = max(
@@ -369,6 +370,27 @@ def turn_spots(blocks, parts):
     return spots
 
 
+def phrase_spots(parts, vocal, bar, beat):
+    lands = set()
+    at = 0
+    before = None
+    for number, part in enumerate(parts):
+        moved = number in mashup.scratches_of(parts)
+        if moved or (part.stage == "peak" and before != "peak"):
+            lands.add(at)
+        before = part.stage
+        at += part.bars
+    loud = mashup.part_level_db(vocal)
+    length = int(FILL_BEATS * beat)
+    spots = []
+    for line in range(SONG_FILL_FROM, at, FILL_BARS):
+        here = vocal[line * bar - length : line * bar]
+        rests = mashup._power_db(here) < loud - VOICE_RESTS_DB
+        if line not in lands and (rests or line % PHRASE_BARS == 0):
+            spots.append(line)
+    return spots
+
+
 def _voice_to_scratch(vocal, at, length, bar):
     from_here = max(length, at - FILL_BARS * bar)
     starts = range(from_here, at - 2 * length + 1, length)
@@ -397,11 +419,13 @@ def with_turns(music, vocal, spots, bar, beat):
         kind = TURNS[number % len(TURNS)]
         rests = mashup._power_db(vocal[here]) < loud - VOICE_RESTS_DB
         record = _voice_to_scratch(vocal, at, length, bar)
+        if record is None and at >= 3 * length:
+            record = music[at - 3 * length : at - length]
         if kind == "scratch" and rests and record is not None:
             out[here] += mashup.scratch_cue(record, length, level, number)
             made["scratch"] += 1
             continue
-        kind = "roll" if kind == "roll" else "stutter"
+        kind = "stutter" if kind == "scratch" else kind
         effect = getattr(clip_versions, f"_{kind}")
         piece = effect(
             music,
@@ -425,6 +449,20 @@ def with_turns(music, vocal, spots, bar, beat):
 
 
 def fill(parts, stems, music, vocal, bar):
+    backing = _with_layers(parts, stems, music, bar)
+    spots = sorted(
+        {
+            *turn_spots(backing.blocks, parts),
+            *phrase_spots(parts, vocal, bar, stems.beat),
+        }
+    )
+    out, made = with_turns(backing.audio, vocal, spots, bar, stems.beat)
+    return replace(
+        backing, audio=out, scratches=made["scratch"], glitches=made["glitch"]
+    )
+
+
+def _with_layers(parts, stems, music, bar):
     thin = thin_bars(music, bar)
     faint = {
         index: faint_music(stems.tracks[index])
@@ -443,7 +481,5 @@ def fill(parts, stems, music, vocal, bar):
     if played is None:
         logger.warning("Weak mashup parts stay as they are: no sound to add")
         return Backing(music)
-    spots = turn_spots(blocks, parts)
     filled = mixed_in(music, played, blocks, bar, stems.beat)
-    out, made = with_turns(filled, vocal, spots, bar, stems.beat)
-    return Backing(out, notes, tuple(blocks), made["scratch"], made["glitch"])
+    return Backing(filled, notes, tuple(blocks))

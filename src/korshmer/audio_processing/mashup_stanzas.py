@@ -46,19 +46,6 @@ class Stanza:
         return self.turns[-1].leave
 
 
-def turns_of(piece):
-    return piece.turns if isinstance(piece, Stanza) else (piece,)
-
-
-def steps_of(piece):
-    out = []
-    for turn in turns_of(piece):
-        for at in range(0, turn.bars, NEAR_BARS):
-            bars = min(NEAR_BARS, turn.bars - at)
-            out.append(replace(turn, first=turn.first + at, bars=bars))
-    return tuple(out)
-
-
 def _heard(values, first, last):
     inside = values[max(0, first) : max(0, last)]
     inside = inside[inside > 0]
@@ -101,9 +88,10 @@ def _goes_down(voice, music):
     return both <= DOWN or voice <= VOICE_DOWN
 
 
-def _apart(before, following):
+def _apart(track, before, following):
     gap = following.first - _end(before)
-    if gap > MOST_GAP_BARS:
+    broken = any(_end(before) <= bar < following.first for bar in track.broken)
+    if gap > MOST_GAP_BARS or broken:
         return True
     return gap > 0 and before.leave - following.enter > MOST_OVERLAP_BEATS
 
@@ -145,7 +133,7 @@ def stanzas_of(track, pieces):
             following is not None
             and not up
             and not _goes_down(*change)
-            and not _apart(piece, following)
+            and not _apart(track, piece, following)
         ):
             continue
         ahead = _end(piece)
@@ -196,15 +184,3 @@ def with_both_kinds(stanzas):
         replace(stanza, peak=stanza.level >= middle, leads=False)
         for stanza in stanzas
     ]
-
-
-def spans_of(stanza):
-    out = []
-    for turn in stanza.turns:
-        if out and _end(out[-1]) == turn.first:
-            out[-1] = replace(
-                out[-1], bars=out[-1].bars + turn.bars, leave=turn.leave
-            )
-        else:
-            out.append(replace(turn, middle=None))
-    return out

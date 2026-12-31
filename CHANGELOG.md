@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Mixes and masters follow tone, balance and contrast targets for their genre.
 - Beats near the end of a song are found with every librosa version.
 - Mashup singers finish their verse, and a rising verse lands on a chorus.
+- Mashup music stays longer, and singer and music change after a chorus.
+- Voice and music in a mashup share the first beat of the bar.
+- Mashups build tension in eight ways, with more scratches and glitches.
 
 ## [3.0.0] - 2026-12-29
 
