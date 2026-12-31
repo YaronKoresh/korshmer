@@ -40,3 +40,16 @@ def test_version_is_printed_without_log_lines(monkeypatch, capsys):
     out = capsys.readouterr()
     assert out.out.strip() == f"KORSHMER {__version__}"
     assert out.err == ""
+
+
+def test_an_option_that_does_not_exist_is_named(monkeypatch, capsys):
+    _studio_must_not_open(monkeypatch)
+    with pytest.raises(SystemExit) as stop:
+        studio.main(["--versoin"])
+    assert stop.value.code == 2
+    assert "unknown option: --versoin" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("words", [[], ["song.kproj"], ["-psn_0_1"]])
+def test_words_that_a_system_adds_do_not_stop_the_studio(words):
+    assert studio.read_command_line(words) is None

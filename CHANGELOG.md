@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Remixes play full music from first bar to last, under every word.
 - The mashup command explains in words why no mashup was made.
 - A wrong SoundFont path no longer silences every MIDI track.
+- An option that does not exist is named instead of ignored.
 
 ## [3.0.0] - 2026-12-29
 
