@@ -12,11 +12,21 @@ BASE_DIR = BASE_DIR.resolve()
 FLUID_DIR = BASE_DIR / "fluidsynth"
 
 
-_SF3_OVERRIDE = os.environ.get("KORSHMER_SOUNDFONT")
-if _SF3_OVERRIDE:
-    SF3_PATH = Path(_SF3_OVERRIDE).expanduser()
-else:
-    SF3_PATH = FLUID_DIR / "soundfont.sf3"
+SOUNDFONT_ENV = "KORSHMER_SOUNDFONT"
+BUNDLED_SF3_PATH = FLUID_DIR / "soundfont.sf3"
+
+
+def soundfont_path(environ):
+    wanted = (environ.get(SOUNDFONT_ENV) or "").strip()
+    if not wanted:
+        return BUNDLED_SF3_PATH, None
+    path = Path(wanted).expanduser()
+    if path.is_file():
+        return path, None
+    return BUNDLED_SF3_PATH, wanted
+
+
+SF3_PATH, MISSING_SOUNDFONT = soundfont_path(os.environ)
 
 DATA_DIR = BASE_DIR / "saved_data"
 TEMP_DIR = BASE_DIR / "temp"

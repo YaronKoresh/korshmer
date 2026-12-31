@@ -32,6 +32,7 @@ from korshmer.audio_processing.effect_chain import (
     apply_effect_chain,
     validate_effect_chain_depth,
 )
+from korshmer.audio_processing.mashup_problems import MASHUP_PROBLEMS
 from korshmer.constants import DATA_DIR, GRID_RESOLUTIONS, HELP_TEXTS
 from korshmer.exceptions import AudioFormatError, InvalidFileError
 from korshmer.midi.performance_recorder import (
@@ -123,7 +124,9 @@ REMIX_TAKE = "remix"
 REMIX_TUNE_STAGE = "Tuning the vocal to new chords"
 REMIX_STRUCTURE_STAGE = "Planning the new structure"
 REMIX_TUNE_NAME = "tuned to new chords"
-REMIX_VOCAL_LIFT_DB = 4.0
+REMIX_FIX_STEPS = ("noise", "tune", "quality")
+REMIX_GRID_STAGE = "Placing the vocal and the music on the beat"
+REMIX_BED_STAGE = "Keeping the music under the remix"
 REMIX_SHORTEST_PIECE_S = 0.05
 CLIP_MASHUP_LABEL = "Make a Mashup"
 MAKE_MUSIC_LABEL = "Make Music"
@@ -163,12 +166,6 @@ MASHUP_SELECT_MORE = (
 MASHUP_FILE_MISSING = (
     "the song file was moved or deleted; add the clip again from its new place:"
 )
-MASHUP_PROBLEMS = {
-    "tempo": "no two selected songs are close enough in tempo",
-    "vocal": "no vocal was found in the selected songs",
-    "music": "no backing music was found in the selected songs",
-    "short": "the selected songs are too short to hear their beat",
-}
 CLIP_MOVE_TOLERANCE_S = 1e-3
 CLIP_FOLLOW_LABEL = "Following the tempo"
 TEMPO_FOLLOW_DELAY_MS = 600
@@ -192,9 +189,9 @@ LEVEL_WINDOW_SECONDS = 0.05
 PLACEHOLDER_MARGIN = 24
 
 
-def _lift_remix_vocal(vocal):
+def _level_remix_vocal(vocal):
     vocal.balanced = True
-    vocal.gain = 10.0 ** (REMIX_VOCAL_LIFT_DB / 20.0)
+    vocal.gain = 1.0
 
 
 class LiveWaveformStrip(QWidget):
@@ -509,15 +506,27 @@ class ClipEditWorker(BackgroundThread):
         self.edit_ready.emit(self.clip_id, self.label, result)
 
 
-def _sing_in_split(result, path):
-    from korshmer.audio_processing.clip_stems import VOCALS
-
+def _put_in_split(result, wanted, path):
     if "split" not in result:
         return
     result["split"] = [
-        (kind, path, {"path": path}) if kind == VOCALS else (kind, old, fixed)
+        (kind, path, {**fixed, "path": path})
+        if kind == wanted
+        else (kind, old, fixed)
         for kind, old, fixed in result["split"]
     ]
+
+
+def _voiced_edges(vocal, audio):
+    from korshmer.audio_processing import remix_structure as structure
+
+    spans = structure.placed_spans(
+        structure.file_spans(vocal),
+        audio.start,
+        audio.offset,
+        audio.duration if audio.duration is not None else float("inf"),
+    )
+    return (spans[0][0], spans[-1][1]) if spans else None
 
 
 def _remix_harmony(backing, vocal, audio, choice, seed=None):
@@ -546,6 +555,7 @@ def _remix_harmony(backing, vocal, audio, choice, seed=None):
             backing["tracks"],
             backing["grid_offset"],
             seed,
+            _voiced_edges(vocal, audio),
         )
     except Exception as e:
         logging.warning(f"Could not plan the remix harmony: {e}")
@@ -1510,6 +1520,13 @@ class ArrangerTimeline(QWidget):
         return None
 
     def _music_material(self):
+        from korshmer.audio_processing.remix_bed import BED
+
+        clips, tracks = self._all_music_material()
+        songs = [i for i in clips if self.model.clip_by_id(i).kind != BED]
+        return songs, tracks
+
+    def _all_music_material(self):
         chosen = self._chosen_material()
         if chosen is not None:
             return chosen
@@ -1582,6 +1599,7 @@ class ArrangerTimeline(QWidget):
         return [
             self._music_remix,
             self._music_fix,
+            self._music_level,
             self._music_to_start,
             self._music_tempo,
         ]
@@ -1643,10 +1661,18 @@ class ArrangerTimeline(QWidget):
             return True
         self._music["clip"] = made[-1]
         self._music["mashup"] = made[-1]
+        self._mute_beds()
         if self._music["notes"] and not self._music.get("notes_mixed"):
             self._music["steps"][:0] = [self._music_key]
             self._music["steps"].insert(-1, self._music_length)
         return True
+
+    def _mute_beds(self):
+        from korshmer.midi_generation.heard_music import beds_of
+
+        for bed in beds_of(self.model.clips):
+            bed.muted = True
+        self.piano_roll.sync_with_model()
 
     def _music_beside_notes(self):
         self._music["why"] = None
@@ -1842,7 +1868,29 @@ class ArrangerTimeline(QWidget):
         if not self._music.get("vocal") or not made:
             self._music["why"] = MUSIC_NO_BACKING
             return False
-        self.fix_clip_automatically(self._music["clip"])
+        if self._music.get("on_grid"):
+            self._start_clip_edit(
+                self._music["clip"], CLIP_ALL_LABEL, REMIX_FIX_STEPS
+            )
+        else:
+            self.fix_clip_automatically(self._music["clip"])
+        return True
+
+    def _music_level(self):
+        from korshmer.audio_processing.clip_stems import VOCALS
+        from korshmer.audio_processing.remix_bed import BED
+
+        self.piano_roll.sync_model_from_scene()
+        bpm = float(self.model.tempo)
+        for clip in self.model.clips:
+            if clip.muted or clip.kind not in (VOCALS, BED):
+                continue
+            if clip.kind == VOCALS:
+                _level_remix_vocal(clip)
+            if clip.source is None and self._follows_one_tempo():
+                clip.tempo_base = (clip.path, bpm)
+        self.piano_roll.sync_with_model()
+        self._on_model_changed()
         return True
 
     def _music_to_start(self):
@@ -1909,7 +1957,7 @@ class ArrangerTimeline(QWidget):
         changes_vocal = choice.new_tune or choice.structure
         if clip.kind == VOCALS and not changes_vocal:
             self.model.snapshot()
-            _lift_remix_vocal(clip)
+            _level_remix_vocal(clip)
             self.remix_ready.emit(clip.id, choice, None)
             return True
         return self._start_clip_edit(
@@ -2186,9 +2234,12 @@ class ArrangerTimeline(QWidget):
         from korshmer.audio_processing import (
             clip_polish,
             clip_stems,
+            remix_bed,
+            remix_grid,
             remix_structure as structure,
             remix_vocal,
         )
+        from korshmer.midi_generation import heard_music
 
         audio = clip_polish.ClipAudio(
             clip.path, clip.start, clip.offset, clip.duration
@@ -2196,6 +2247,20 @@ class ArrangerTimeline(QWidget):
         already_vocal = clip.kind == clip_stems.VOCALS
         bar_s, origin = self._remix_bars()
         backing = self._remix_backing(choice) if choice.new_tune else None
+        steady = self._follows_one_tempo()
+        bpm = float(self.model.tempo)
+        bar_beats = self.piano_roll.beats_per_bar
+
+        def on_grid(stems):
+            if not steady:
+                return None
+            try:
+                return remix_grid.on_song_grid(
+                    stems, audio, bpm, bar_beats, origin
+                )
+            except Exception as e:
+                logging.warning(f"Could not place the remix on the beat: {e}")
+                return None
 
         def separate(cancelled, progress):
             if already_vocal:
@@ -2224,11 +2289,33 @@ class ArrangerTimeline(QWidget):
                 result["split"] = [
                     (kind, path, {"path": path}) for kind, path in parts
                 ]
+            place = audio
+            if clip_stems.MUSIC in found:
+                report(REMIX_GRID_STAGE, 0, 1)
+                placed = on_grid(
+                    (found[clip_stems.VOCALS], found[clip_stems.MUSIC])
+                )
+                if cancelled():
+                    raise clip_polish.ClipFixCancelled(REMIX_GRID_STAGE)
+                if placed is not None:
+                    found = {
+                        clip_stems.VOCALS: placed.vocal,
+                        clip_stems.MUSIC: placed.music,
+                    }
+                    made += found.values()
+                    result["split"] = [
+                        (kind, path, {"path": path, "placed": placed.start})
+                        for kind, path in found.items()
+                    ]
+                    result["on_grid"] = True
+                    place = clip_polish.ClipAudio(
+                        placed.vocal, placed.start, 0.0, placed.length
+                    )
             vocal = found[clip_stems.VOCALS]
             sung = vocal
             if choice.new_tune:
                 report(REMIX_TUNE_STAGE, 0, 1)
-                harmony = _remix_harmony(backing, vocal, audio, choice, seed)
+                harmony = _remix_harmony(backing, vocal, place, choice, seed)
                 if harmony is not None:
                     result["choice"] = replace(choice, harmony=harmony)
                 path, tune = remix_vocal.tune_lead_file(
@@ -2240,19 +2327,36 @@ class ArrangerTimeline(QWidget):
                     made.append(path)
                     result["tune"] = (path, tune)
                     vocal = path
-                    _sing_in_split(result, vocal)
+                    _put_in_split(result, clip_stems.VOCALS, vocal)
+            elif clip_stems.MUSIC in found:
+                report(REMIX_BED_STAGE, 0, 1)
+                bed = remix_bed.bed_file(found[clip_stems.MUSIC], cancelled)
+                if cancelled():
+                    raise clip_polish.ClipFixCancelled(REMIX_BED_STAGE)
+                if bed is not None:
+                    made.append(bed)
+                    result["bed"] = bed
+                    _put_in_split(result, clip_stems.MUSIC, bed)
+                    heard = heard_music.chords_in(
+                        found[clip_stems.MUSIC],
+                        heard_music.first_bar(
+                            place.start - place.offset, bar_s, origin
+                        ),
+                        bar_s,
+                    )
+                    result["choice"] = replace(choice, heard=heard)
             if choice.structure:
                 report(REMIX_STRUCTURE_STAGE, 0, 1)
                 spans = structure.placed_spans(
                     structure.file_spans(sung),
-                    audio.start,
-                    audio.offset,
-                    audio.duration
-                    if audio.duration is not None
+                    place.start,
+                    place.offset,
+                    place.duration
+                    if place.duration is not None
                     else float("inf"),
                 )
                 profile = structure.file_profile(
-                    sung, audio.start, audio.offset
+                    sung, place.start, place.offset
                 )
                 result["plan"] = structure.plan_structure(
                     spans, bar_s, origin, profile=profile
@@ -2263,6 +2367,7 @@ class ArrangerTimeline(QWidget):
 
     def _apply_remix(self, clip, result):
         from korshmer.audio_processing.clip_stems import VOCALS
+        from korshmer.audio_processing.remix_bed import BED, BED_NAME
 
         if not result["remix"]:
             self.clip_edit_status.emit(
@@ -2278,10 +2383,19 @@ class ArrangerTimeline(QWidget):
             clip.kind = VOCALS
             parts = [clip]
         for part in parts:
-            if part.kind != VOCALS:
+            if part.kind == VOCALS:
+                continue
+            if "bed" in result:
+                part.kind = BED
+                part.name = f"{clip.name} ({BED_NAME})"
+                part.gain = 1.0
+                part.balanced = False
+            else:
                 part.muted = True
         vocal = next(part for part in parts if part.kind == VOCALS)
-        _lift_remix_vocal(vocal)
+        _level_remix_vocal(vocal)
+        if self._music is not None:
+            self._music["on_grid"] = result.get("on_grid", False)
         if "tune" in result:
             path, _tune = result["tune"]
             if vocal.path != path:
@@ -2796,9 +2910,12 @@ class ArrangerTimeline(QWidget):
                     part.start = self._moved_by_beats(part.start, beats)
                     added.append(part)
                 continue
-            part = self._split_part(clip, fixed, clip.start, name, kind)
-            part.offset = clip.offset
-            part.duration = clip.duration
+            placed = fixed.get("placed")
+            start = clip.start if placed is None else placed
+            part = self._split_part(clip, fixed, start, name, kind)
+            if placed is None:
+                part.offset = clip.offset
+                part.duration = clip.duration
             if "trim" in fixed:
                 part.trim(*fixed["trim"])
             part.start = self._moved_by_beats(part.start, beats)

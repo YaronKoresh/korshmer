@@ -10,6 +10,36 @@ from korshmer.audio_processing.validation import (
     validate_pan_position,
 )
 
+UNDER_VOICE_DB = (0.0, -1.0)
+BASS_LIFT_HZ = 70.0
+AIR_LIFT_HZ = 10000.0
+LIFT_Q = 0.7
+ACTIVE_FRAME = 4096
+ACTIVE_RANGE_DB = 30.0
+
+
+def _active_db(audio):
+    mono = audio.mean(axis=0) if audio.ndim == 2 else audio
+    count = len(mono) // ACTIVE_FRAME
+    frames = mono[: count * ACTIVE_FRAME] if count else mono
+    power = np.square(frames, dtype=np.float64).reshape(max(1, count), -1)
+    power = power.mean(axis=1) if power.size else np.zeros(1)
+    top = float(power.max())
+    if top <= 1e-12:
+        return None
+    heard = power[power > top * 10 ** (-ACTIVE_RANGE_DB / 10)]
+    return 10 * float(np.log10(heard.mean()))
+
+
+def _lifted(audio, sample_rate, hz, gain_db):
+    from korshmer.audio_processing.render_polish import peaking
+
+    if not gain_db or hz >= sample_rate / 2:
+        return audio
+    if audio.ndim == 1:
+        return peaking(audio[:, None], sample_rate, hz, gain_db, LIFT_Q)[:, 0]
+    return peaking(audio.T, sample_rate, hz, gain_db, LIFT_Q).T
+
 
 class SmartMixingAssistant:
     def __init__(self):
@@ -408,24 +438,65 @@ class SmartMixingAssistant:
         return normalized
 
 
+def _genre_preset(profile, rest, compression, bass_boost, high_shelf, reverb):
+    levels = {
+        "vocals": 0.0,
+        "drums": profile.drums_db - profile.voice_db,
+        "bass": profile.bass_db - profile.voice_db,
+        rest: profile.rest_db - profile.voice_db,
+    }
+    return {
+        "levels": {
+            name: round(min(level, UNDER_VOICE_DB[name != "vocals"]), 1)
+            for name, level in levels.items()
+        },
+        "compression": compression,
+        "eq": {"bass_boost": bass_boost, "high_shelf": high_shelf},
+        "reverb": reverb,
+    }
+
+
+def _squeeze(vocals, drums, bass):
+    return {"vocals": vocals, "drums": drums, "bass": bass}
+
+
+def _genre_presets():
+    from korshmer.audio_processing.mix_profiles import PROFILES
+
+    known = {profile.name: profile for profile in PROFILES}
+    rock = _squeeze("medium", "heavy", "medium")
+    club = _squeeze("medium", "heavy", "heavy")
+    soft = _squeeze("heavy", "medium", "light")
+    return {
+        "rock": _genre_preset(
+            known["electronic rock"], "guitars", rock, 2.0, 1.0, "medium_hall"
+        ),
+        "rap rock": _genre_preset(
+            known["rap rock"], "guitars", rock, 2.0, 1.5, "small_room"
+        ),
+        "acoustic": _genre_preset(
+            known["acoustic"], "guitars", soft, 1.0, 0.5, "medium_hall"
+        ),
+        "electronic": _genre_preset(
+            known["aggressive electronic"],
+            "synths",
+            club,
+            3.0,
+            2.0,
+            "small_room",
+        ),
+        "dance": _genre_preset(
+            known["dance"], "synths", club, 3.0, 2.0, "small_room"
+        ),
+        "phonk": _genre_preset(
+            known["phonk"], "synths", club, 3.0, 1.0, "small_room"
+        ),
+    }
+
+
 class GenreMixingPresets:
     def __init__(self):
         self.presets = {
-            "rock": {
-                "levels": {
-                    "vocals": 0.0,
-                    "drums": -3.0,
-                    "bass": -6.0,
-                    "guitars": -4.0,
-                },
-                "compression": {
-                    "vocals": "medium",
-                    "drums": "heavy",
-                    "bass": "medium",
-                },
-                "eq": {"bass_boost": 2.0, "high_shelf": 1.0},
-                "reverb": "medium_hall",
-            },
             "pop": {
                 "levels": {
                     "vocals": 0.0,
@@ -433,11 +504,7 @@ class GenreMixingPresets:
                     "bass": -5.0,
                     "synths": -6.0,
                 },
-                "compression": {
-                    "vocals": "heavy",
-                    "drums": "medium",
-                    "bass": "light",
-                },
+                "compression": _squeeze("heavy", "medium", "light"),
                 "eq": {"bass_boost": 1.0, "high_shelf": 2.0},
                 "reverb": "small_room",
             },
@@ -448,29 +515,11 @@ class GenreMixingPresets:
                     "bass": -6.0,
                     "piano": -5.0,
                 },
-                "compression": {
-                    "vocals": "light",
-                    "drums": "light",
-                    "bass": "light",
-                },
+                "compression": _squeeze("light", "light", "light"),
                 "eq": {"bass_boost": 0.0, "high_shelf": 0.5},
                 "reverb": "large_hall",
             },
-            "electronic": {
-                "levels": {
-                    "vocals": -2.0,
-                    "drums": 0.0,
-                    "bass": -3.0,
-                    "synths": -4.0,
-                },
-                "compression": {
-                    "vocals": "medium",
-                    "drums": "heavy",
-                    "bass": "heavy",
-                },
-                "eq": {"bass_boost": 3.0, "high_shelf": 2.0},
-                "reverb": "small_room",
-            },
+            **_genre_presets(),
         }
 
     def get_preset(self, genre: str) -> dict:
@@ -484,14 +533,30 @@ class GenreMixingPresets:
         mixer: SmartMixingAssistant,
     ) -> list[np.ndarray]:
         preset = self.get_preset(genre)
-
-        balanced = mixer.balance_levels(stems, preset["levels"])
-
-        compressed = []
-        for audio, sr in zip(balanced, [s[1] for s in stems], strict=False):
-            compressed_audio = mixer.auto_compress(audio, sr, "general")
-            compressed.append((compressed_audio, sr))
-
-        final_mix = compressed
-
-        return [audio for audio, _ in final_mix]
+        names = list(preset["levels"])
+        eq = preset["eq"]
+        shaped = []
+        for place, (audio, sr) in enumerate(stems):
+            name = names[place] if place < len(names) else "other"
+            audio = mixer.auto_compress(np.asarray(audio), sr, name)
+            if name == "bass":
+                audio = _lifted(audio, sr, BASS_LIFT_HZ, eq["bass_boost"])
+            elif name in ("vocals", "drums"):
+                audio = _lifted(audio, sr, AIR_LIFT_HZ, eq["high_shelf"])
+            shaped.append((name, audio))
+        levels = [_active_db(audio) for _name, audio in shaped]
+        known = [level for level in levels if level is not None]
+        if not known:
+            return [audio for _name, audio in shaped]
+        lowest = min(preset["levels"].values())
+        middle = float(np.mean(known))
+        goals = [preset["levels"].get(name, lowest) for name, _a in shaped]
+        shift = middle - float(np.mean(goals))
+        return [
+            audio
+            if level is None
+            else audio * 10 ** ((goal + shift - level) / 20)
+            for (_name, audio), level, goal in zip(
+                shaped, levels, goals, strict=True
+            )
+        ]

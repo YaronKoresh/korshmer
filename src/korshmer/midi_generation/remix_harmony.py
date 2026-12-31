@@ -8,6 +8,7 @@ import pretty_midi
 from korshmer.constants import NOTE_NAMES, SCALES
 from korshmer.key_finding import find_key, midi_notes
 from korshmer.midi_generation import song_match
+from korshmer.midi_generation.heard_music import follows_music
 from korshmer.midi_generation.sung_lead import (
     MIN_SUNG_NOTE_S,
     SUNG_LEAD_NAME,
@@ -16,7 +17,7 @@ from korshmer.midi_generation.sung_lead import (
 
 logger = logging.getLogger(__name__)
 
-REMIX_ROLES = ("drums", "bass", "chords", "pad")
+REMIX_ROLES = ("drums", "bass", "chords", "pad", "arp", "pluck")
 REMIX_LEAD_ROLE = "counter"
 LAYER_MODE = "Layer over editor"
 DEFAULT_KEY = ("C", "Major")
@@ -62,7 +63,9 @@ def detected_key(pm):
     return DEFAULT_KEY
 
 
-def remix_options(choice, plan, root, scale, bpm, tracks, grid_offset):
+def remix_options(
+    choice, plan, root, scale, bpm, tracks, grid_offset, voiced=None
+):
     from korshmer.midi_generation import ComposeOptions
 
     roles = REMIX_ROLES + (REMIX_LEAD_ROLE,) if choice.lead else REMIX_ROLES
@@ -76,6 +79,8 @@ def remix_options(choice, plan, root, scale, bpm, tracks, grid_offset):
         existing_tracks=tracks,
         grid_offset=grid_offset,
         skip_empty_edges=plan is None,
+        full=True,
+        voiced=voiced,
     )
 
 
@@ -103,13 +108,13 @@ def is_spoken(existing):
 
 def spoken_backing(options, existing):
     from korshmer.midi_generation import compose
-    from korshmer.midi_generation.composer import _grid_offset
+    from korshmer.midi_generation.composer import _grid_offset, _played_bars
 
     bar = 240.0 / options.bpm
     offset = _grid_offset(options, existing, options.bpm)
     placed = song_match.shift_song(existing, offset)
     if options.skip_empty_edges:
-        first, last = song_match.occupied_bars(placed, options.bpm)
+        first, last = _played_bars(options, placed, offset)
     else:
         first, last = 0, song_match.bar_count(placed, options.bpm)
     extra = tuple(r for r in options.roles if r not in SPOKEN_ROLES)
@@ -144,7 +149,12 @@ def compose_backing(options, existing):
     from korshmer.midi_generation import compose
 
     if is_spoken(existing):
-        return spoken_backing(options, existing)
+        if not follows_music(existing):
+            return spoken_backing(options, existing)
+        options = replace(
+            options,
+            roles=tuple(dict.fromkeys((*options.roles, REMIX_LEAD_ROLE))),
+        )
     return compose(options, existing=existing)
 
 
@@ -246,13 +256,23 @@ def fresh_progression(existing, bpm, root, intervals, offset, rng):
     return tuple(out)
 
 
-def plan_harmony(existing, choice, bpm, tracks, grid_offset=None, seed=None):
+def plan_harmony(
+    existing,
+    choice,
+    bpm,
+    tracks,
+    grid_offset=None,
+    seed=None,
+    voiced=None,
+):
     if existing is None or not song_match.has_vocal_lead(existing):
         return None
     root, scale = detected_key(existing)
     from korshmer.midi_generation.composer import _grid_offset, harmony_scale
 
-    options = remix_options(choice, None, root, scale, bpm, tracks, grid_offset)
+    options = remix_options(
+        choice, None, root, scale, bpm, tracks, grid_offset, voiced
+    )
     progression = fresh_progression(
         existing,
         bpm,

@@ -547,19 +547,23 @@ def _render_with_guitar_amps(
         )
     kicks = render_polish.kick_times(instruments)
     parts = [
-        render_polish.polish_bus(bus, part, sr, bpm, kicks, centred)
+        (bus, render_polish.polish_bus(bus, part, sr, bpm, kicks, centred))
         for bus, centred, part in parts
         if part is not None and len(part)
     ]
+    buses = [bus for bus, _part in parts]
+    parts = [part for _bus, part in parts]
     if not parts:
         return None
+    if level:
+        parts = render_polish.levelled_buses(buses, parts, sr)
     length = max(len(p) for p in parts)
     mix = np.zeros((length, 2), np.float32)
     for part in parts:
         mix[: len(part)] += part
     if not level:
         return mix
-    return level_render(render_polish.polish_mix(mix, sr))
+    return level_render(render_polish.polish_mix(mix, sr, buses))
 
 
 def _prepared_events(fs, sfid, instruments_batch, bpm, available_kits):

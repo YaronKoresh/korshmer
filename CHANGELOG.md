@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Volume stays steady, songs blend gradually, and mashups end in seven ways.
+- Mashups keep one tone and level, and move gently between voices.
+- Mashups are written as one new song: whole lines, matching energy.
+- Mixes and masters follow tone, balance and contrast targets for their genre.
+- Beats near the end of a song are found with every librosa version.
+- Mashup singers finish their verse, and a rising verse lands on a chorus.
+- Mashup music stays longer, and singer and music change after a chorus.
+- Voice and music in a mashup share the first beat of the bar.
+- Mashups build tension in eight ways, with more scratches and glitches.
+- Remixes play full music from first bar to last, under every word.
+- The mashup command explains in words why no mashup was made.
+- A wrong SoundFont path no longer silences every MIDI track.
+- An option that does not exist is named instead of ignored.
+
 ## [3.0.0] - 2026-12-29
 
 ### Added

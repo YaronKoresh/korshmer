@@ -13,7 +13,6 @@ MUSIC_HOP = 1024
 MUSIC_LOWEST_HZ = 65.4
 MUSIC_OCTAVES = 5
 SHIFTS = tuple(range(-5, 7))
-SHIFT_COST = 0.05
 REAL_SONG_FIT = 0.35
 CLASH_FIT = 0.3
 FEWEST_NOTES_S = 1.0
@@ -125,7 +124,3 @@ def fits(singer, sung_bar, player, played_bar, bars):
 def fit(singer, sung_bar, player, played_bar, bars, shift):
     found = fits(singer, sung_bar, player, played_bar, bars)
     return float(found[(shift - SHIFTS[0]) % 12])
-
-
-def shift_cost(shift):
-    return SHIFT_COST * abs(shift)

@@ -5,6 +5,7 @@ import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
 from korshmer.processing import spectra
+from korshmer.processing.beats import track
 
 FRAME_SECONDS = 0.0025
 KICK_LOW_HZ = 35.0
@@ -44,6 +45,7 @@ class GrooveSettings:
     kick_db: float = 5.0
     bass_duck_db: float = 2.0
     split_hz: float = 150.0
+    bass_on_kicks: bool = False
 
 
 def _frame_levels_db(x: np.ndarray, hop: int) -> np.ndarray:
@@ -66,9 +68,7 @@ def _beat_grid(mono: np.ndarray, sr: float) -> np.ndarray:
     if strength.shape[0] < 4 or strength.mean() <= 0.0:
         return np.zeros(0)
     try:
-        tempo, frames = librosa.beat.beat_track(
-            onset_envelope=strength, sr=BEAT_RATE, hop_length=BEAT_HOP
-        )
+        tempo, frames = track(strength, sr=BEAT_RATE, hop_length=BEAT_HOP)
     except ValueError:
         return np.zeros(0)
     beats_per_minute = float(np.atleast_1d(tempo)[0])
@@ -181,16 +181,17 @@ def groove_gains_db(
                 beat,
             ),
         )
-        bass[part] = np.maximum(
-            bass[part],
-            _duck_db(
-                since,
-                settings.bass_duck_db,
-                BASS_HOLD_SECONDS,
-                BASS_ATTACK_SECONDS,
-                beat,
-            ),
-        )
+        if hit_here or not settings.bass_on_kicks:
+            bass[part] = np.maximum(
+                bass[part],
+                _duck_db(
+                    since,
+                    settings.bass_duck_db,
+                    BASS_HOLD_SECONDS,
+                    BASS_ATTACK_SECONDS,
+                    beat,
+                ),
+            )
         if hit_here:
             hit[part] = np.maximum(hit[part], _hit_db(since, settings.kick_db))
     return -pump, -bass, hit

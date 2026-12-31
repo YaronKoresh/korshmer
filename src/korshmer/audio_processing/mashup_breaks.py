@@ -15,7 +15,7 @@ FADE_S = 0.35
 SUDDEN_S = 0.12
 SUDDEN_FROM_DB = 10.0
 CUT_S = 0.02
-EFFECT_EVERY = 3
+EFFECT_EVERY = 2
 MOST_EFFECT_BEATS = 2.0
 SLICE_BEATS = 0.25
 SLICE_DROP_DB = 2.5
@@ -129,7 +129,7 @@ def _faded_out(out, first, last, seconds):
         out[last - size : last] *= mashup._ramp(size, False)[:, None]
 
 
-def clean_stops(piece, beat, made):
+def clean_stops(piece, beat, made, answered=()):
     levels = _levels(piece)
     broken = broken_spots(levels)
     kept = levels.copy()
@@ -156,6 +156,9 @@ def clean_stops(piece, beat, made):
             phrases[number + 1][0] * FRAME - lead
             if number + 1 < len(phrases)
             else len(piece)
+        )
+        following = min(
+            [following, *(spot for spot in answered if spot >= end)]
         )
         repair = any(end <= spot * FRAME <= following for spot, _last in broken)
         abrupt = _is_sudden(levels, first, last)

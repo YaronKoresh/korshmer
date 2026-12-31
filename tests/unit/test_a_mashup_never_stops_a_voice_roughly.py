@@ -35,7 +35,7 @@ def test_a_sudden_stop_gets_a_scratch_or_a_glitch_and_the_others_fade():
     out = breaks.clean_stops(voice.copy(), BEAT, made)
 
     assert (made["scratch"], made["glitch"]) == (1, 1)
-    for stop, cue in ((1.5, True), (4.5, False), (7.5, False), (10.5, True)):
+    for stop, cue in ((1.5, True), (4.5, False), (7.5, True), (10.5, False)):
         assert (_level(out, stop + 0.1, stop + 0.6) > -40) is cue
         if not cue:
             fall = [_level(out, stop - x, stop - x + 0.05) for x in (0.35, 0.1)]

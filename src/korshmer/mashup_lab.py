@@ -4,6 +4,7 @@ import os
 import sys
 
 from korshmer.audio_processing import clip_stems, mashup
+from korshmer.audio_processing.mashup_problems import MASHUP_PROBLEMS
 
 
 def _separate(path, folder):
@@ -115,7 +116,8 @@ def main(argv=None):
             file=sys.stderr,
         )
     if result.path is None:
-        print(f"no mashup: {result.why}", file=sys.stderr)
+        problem = MASHUP_PROBLEMS[result.why]
+        print(f"no mashup: {problem}", file=sys.stderr)
         return 1
     print(json.dumps(result.report, indent=2, ensure_ascii=False))
     print(result.path)

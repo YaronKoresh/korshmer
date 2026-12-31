@@ -183,6 +183,10 @@ SONG_GAIN_DEADBAND = 0.15
 SONG_QUIET_GAIN = 1.0
 LAYER_ENERGY_FLOOR = 0.35
 PHRASE_BARS = 4
+FULL_ROLES = frozenset({"drums", "bass", "chords", "pad"})
+FULL_COLOURS = ("arp", "pluck", "counter")
+FULL_CALM_SECTIONS = ("Intro", "Break", "Outro")
+FULL_ENERGY = 0.6
 PHRASE_TURNS = (0, 1, 0, 2)
 LAYER_RHYTHM_SECTIONS = ("Break",)
 LAYER_BASS_RHYTHMS = ("syncopated", "sparse", "offbeat")
@@ -358,6 +362,8 @@ class ComposeOptions:
     grid_offset: float | None = None
     skip_empty_edges: bool = True
     progression: tuple | None = None
+    full: bool = False
+    voiced: tuple | None = None
 
 
 @dataclass
@@ -1406,6 +1412,23 @@ def _layer_pattern(rng, style, made, key):
     return made[key]
 
 
+def _played_bars(options, existing, offset):
+    first, last = song_match.occupied_bars(existing, options.bpm)
+    if options.voiced:
+        bar = 240.0 / options.bpm
+        begin, end = ((seconds - offset) / bar for seconds in options.voiced)
+        first = min(first, max(0, math.floor(begin)))
+        last = max(last, math.ceil(end - 1e-9))
+    return first, last
+
+
+def _full_roles(roles, section, sections):
+    roles = set(roles) | FULL_ROLES
+    if section.name in FULL_CALM_SECTIONS and len(sections) > 1:
+        return roles
+    return roles | set(FULL_COLOURS)
+
+
 def _heard_energy(energy, first, bars, name):
     heard = energy[first : first + bars]
     if not heard:
@@ -1501,7 +1524,7 @@ def compose(options, existing=None):
         if song_has_drums:
             user_roles = tuple(r for r in user_roles if r != "drums")
         if options.skip_empty_edges:
-            first_bar, last_bar = song_match.occupied_bars(existing, bpm)
+            first_bar, last_bar = _played_bars(options, existing, layer_offset)
         sections = [
             Section(
                 name,
@@ -1637,6 +1660,9 @@ def compose(options, existing=None):
             profile_roles = set(profile_roles) - ARC_REFLECTION_MUTED
         if layering and section.name in LAYER_RHYTHM_SECTIONS:
             profile_roles = set(profile_roles) | set(RHYTHM_ROLES)
+        if options.full:
+            profile_roles = _full_roles(profile_roles, section, sections)
+            section.energy = max(section.energy, FULL_ENERGY)
         section.roles = active_roles(profile_roles, user_roles, texture_on)
         section.act = act
         act_starts.setdefault(act, (section.start_bar, section.roles, chapter))

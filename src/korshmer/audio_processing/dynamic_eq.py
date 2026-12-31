@@ -4,8 +4,6 @@ FFT = 2048
 HOP = 512
 BLOCK_FRAMES = 4096
 EDGES_HZ = (40, 80, 160, 320, 640, 1280, 2560, 5120, 10240, 18000)
-MUSIC_SHAPE_DB = (-5.3, -5.4, -7.8, -11.9, -14.9, -15.8, -18.0, -19.4, -26.4)
-VOICE_SHAPE_DB = (-43.0, -37.2, -8.8, -4.8, -5.8, -9.1, -14.5, -18.2, -24.9)
 RANGE_DB = 4.0
 MOST_UP_DB = 8.0
 MOST_DOWN_DB = 10.0
@@ -117,13 +115,30 @@ def held_in_range(
 ):
     if len(audio) < FFT or not np.any(audio):
         return audio
-    gains = band_gains(
+    return held_from(
+        audio,
         band_levels(audio, sample_rate),
-        shape_db,
         sample_rate,
+        shape_db,
         range_db,
         most_up_db,
     )
+
+
+def held_from(
+    audio,
+    powers,
+    sample_rate,
+    shape_db,
+    range_db=RANGE_DB,
+    most_up_db=MOST_UP_DB,
+    tone_db=None,
+):
+    if tone_db is not None:
+        powers = powers * 10 ** (tone_db / 10)
+    gains = band_gains(powers, shape_db, sample_rate, range_db, most_up_db)
+    if tone_db is not None:
+        gains = gains + tone_db
 
     def gains_at(first, count):
         found = bins_from_bands(gains[first : first + count], sample_rate)

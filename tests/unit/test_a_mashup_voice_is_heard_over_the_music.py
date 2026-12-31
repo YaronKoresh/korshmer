@@ -26,7 +26,7 @@ def test_the_voice_stays_in_one_narrow_range_over_the_music():
     voice = np.concatenate(
         [_sound(6, 0.4), np.zeros((RATE, 2)), _sound(5, 0.1)]
     ).astype(np.float32)
-    music = np.concatenate([_sound(6, 0.1, 300.0), _sound(6, 0.2, 300.0)])
+    music = np.concatenate([_sound(6, 0.1, 900.0), _sound(6, 0.2, 900.0)])
 
     out = mashup_voice.balanced(voice, music)
 

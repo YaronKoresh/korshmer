@@ -89,8 +89,6 @@ def test_a_remix_adds_a_backing_in_the_chosen_style_under_the_vocal(
 def test_a_remixed_vocal_sits_above_its_new_backing(
     window, tmp_path, monkeypatch
 ):
-    from korshmer.ui.widgets.arranger.timeline import REMIX_VOCAL_LIFT_DB
-
     clip = _vocal(window, tmp_path, monkeypatch=monkeypatch)
     clip.gain, clip.balanced = 0.5, False
 
@@ -98,7 +96,7 @@ def test_a_remixed_vocal_sits_above_its_new_backing(
 
     vocal = window.arranger.model.clip_by_id(clip.id)
     assert vocal.balanced
-    assert vocal.gain == pytest.approx(10 ** (REMIX_VOCAL_LIFT_DB / 20))
+    assert vocal.gain == 1.0
 
 
 def test_a_vocal_without_a_melody_gets_no_backing_and_a_reason(

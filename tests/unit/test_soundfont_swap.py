@@ -81,16 +81,41 @@ class TestReadSoundfontKits:
 
 
 class TestSoundfontPathOverride:
-    def test_env_var_overrides_the_default_soundfont_path(self, monkeypatch):
-        monkeypatch.setenv("KORSHMER_SOUNDFONT", "/tmp/custom-bank.sf3")
+    def test_env_var_overrides_the_default_soundfont_path(
+        self, monkeypatch, tmp_path
+    ):
+        bank = tmp_path / "custom-bank.sf3"
+        bank.write_bytes(b"bank")
+        monkeypatch.setenv("KORSHMER_SOUNDFONT", str(bank))
         import korshmer.constants as constants
 
         constants = importlib.reload(constants)
         try:
-            assert constants.SF3_PATH == pathlib.Path("/tmp/custom-bank.sf3")
+            assert constants.SF3_PATH == bank
         finally:
             monkeypatch.delenv("KORSHMER_SOUNDFONT", raising=False)
             importlib.reload(constants)
+
+    def test_a_missing_file_leaves_the_bundled_soundfont_playing(
+        self, tmp_path
+    ):
+        import korshmer.constants as constants
+
+        wanted = str(tmp_path / "gone.sf3")
+        path, missing = constants.soundfont_path({"KORSHMER_SOUNDFONT": wanted})
+        assert path == constants.BUNDLED_SF3_PATH
+        assert missing == wanted
+        assert constants.soundfont_path({}) == (path, None)
+
+    def test_a_missing_file_is_named_in_the_log(self, caplog):
+        from korshmer import __main__ as studio
+
+        studio.warn_of_missing_soundfont("/music/gone.sf3")
+        assert "KORSHMER_SOUNDFONT='/music/gone.sf3'" in caplog.text
+        assert "file not found" in caplog.text
+        caplog.clear()
+        studio.warn_of_missing_soundfont(None)
+        assert not caplog.text
 
     def test_default_path_is_the_bundled_soundfont_without_the_env_var(
         self, monkeypatch
