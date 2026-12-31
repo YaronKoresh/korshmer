@@ -782,6 +782,12 @@ def _is_vocal_clip(clip):
     return isinstance(clip, dict) and clip.get("kind") == VOCAL_CLIP_KIND
 
 
+def _is_bed(clip):
+    from korshmer.audio_processing.remix_bed import BED
+
+    return isinstance(clip, dict) and clip.get("kind") == BED
+
+
 def _summed(layers, total_length):
     out = np.zeros((total_length, MIX_CHANNELS), dtype=np.float32)
     for offset, data in layers:
@@ -819,18 +825,29 @@ def mix_render_with_clips(
         except Exception as exc:
             logger.error(f"Could not load render {render_path}: {exc}")
     sung = [c for c in clips or [] if _is_vocal_clip(c)]
+    under = [c for c in clips or [] if _is_bed(c)]
     layers.extend(
-        clip_layers([c for c in clips or [] if c not in sung], sample_rate)
+        clip_layers(
+            [c for c in clips or [] if c not in sung and c not in under],
+            sample_rate,
+        )
     )
+    beds = clip_layers(under, sample_rate)
     voices = clip_layers(sung, sample_rate)
     layers = [(offset, data) for offset, data in layers if data.shape[0] > 0]
     voices = [(offset, data) for offset, data in voices if data.shape[0] > 0]
-    if not layers and not voices:
+    beds = [(offset, data) for offset, data in beds if data.shape[0] > 0]
+    if not layers and not voices and not beds:
         return None
     total_length = max(
-        offset + data.shape[0] for offset, data in layers + voices
+        offset + data.shape[0] for offset, data in layers + voices + beds
     )
     mix = _summed(layers, total_length)
+    if beds:
+        from korshmer.audio_processing.remix_bed import with_bed
+
+        mix = with_bed(mix, _summed(beds, total_length), sample_rate)
+        layers = layers + beds
     if voices:
         voice = _summed(voices, total_length)
         if layers:

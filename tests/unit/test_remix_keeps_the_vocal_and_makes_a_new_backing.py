@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 from korshmer.audio_processing import (
     clip_polish,
     clip_stems,
+    remix_bed,
     remix_structure,
     remix_vocal,
 )
@@ -61,7 +62,7 @@ def _remix(timeline, clip, parts, monkeypatch, tmp_path, choice=None):
     return said, ready
 
 
-def test_a_remix_keeps_the_vocal_and_mutes_the_old_backing(
+def test_a_remix_keeps_the_vocal_and_the_old_music_softly_under_it(
     qapp, tmp_path, edits_folder, monkeypatch
 ):
     timeline = _timeline(qapp)
@@ -72,8 +73,10 @@ def test_a_remix_keeps_the_vocal_and_mutes_the_old_backing(
     )
 
     clips = {c.kind: c for c in timeline.model.clips}
-    assert set(clips) == {"vocals", "music"}
-    assert not clips["vocals"].muted and clips["music"].muted
+    assert set(clips) == {"vocals", remix_bed.BED}
+    assert not any(c.muted for c in clips.values())
+    assert clips[remix_bed.BED].path != str(tmp_path / "music.wav")
+    assert all(os.path.isfile(c.path) for c in clips.values())
     assert all(c.start == 1.0 for c in clips.values())
     assert [sent[0] for sent in ready] == [clips["vocals"].id]
     assert ready[0][2] is None
@@ -181,9 +184,9 @@ def test_the_structure_adds_an_intro_a_break_and_an_outro(
         (c for c in timeline.model.clips if c.kind == "vocals"),
         key=lambda c: c.start,
     )
-    music = [c for c in timeline.model.clips if c.kind == "music"]
+    music = [c for c in timeline.model.clips if c.kind == remix_bed.BED]
     assert len(vocals) == len(plan.pieces) == len(music)
-    assert all(c.muted for c in music)
+    assert not any(c.muted for c in music)
     for vocal, piece in zip(vocals, plan.pieces, strict=True):
         assert vocal.offset == pytest.approx(max(piece.src_from, 0.0))
         assert vocal.start == pytest.approx(

@@ -37,6 +37,7 @@ class RemixChoice:
     lead: bool = False
     structure: bool = False
     harmony: object = field(default=None, compare=False, repr=False)
+    heard: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

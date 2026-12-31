@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from korshmer.constants import DATA_DIR, FLUID_DIR, NOTE_NAMES, SF3_PATH
 from korshmer.event_bus import Event, publish
+from korshmer.midi_generation.heard_music import beds_of, with_heard_music
 from korshmer.midi_generation.remix_harmony import (
     LAYER_MODE,
     compose_backing,
@@ -319,10 +320,35 @@ class EditorActionsMixin:
         return instruments
 
     @staticmethod
-    def _remix_options(choice, plan, root, scale, bpm, tracks, grid_offset):
+    def _remix_options(
+        choice, plan, root, scale, bpm, tracks, grid_offset, voiced=None
+    ):
         return remix_options(
-            choice, plan, root, scale, bpm, tracks, grid_offset
+            choice, plan, root, scale, bpm, tracks, grid_offset, voiced
         )
+
+    @staticmethod
+    def _voiced_edges(clips):
+        from korshmer.audio_processing.remix_structure import (
+            file_spans,
+            placed_spans,
+        )
+        from korshmer.midi_generation.sung_lead import heard_vocal_clips
+
+        spans = []
+        for clip in heard_vocal_clips(clips):
+            try:
+                spans += placed_spans(
+                    file_spans(clip.path),
+                    clip.start,
+                    clip.offset,
+                    clip.duration,
+                )
+            except Exception as e:
+                logging.warning(f"Could not hear where the vocal sings: {e}")
+        if not spans:
+            return None
+        return min(s for s, _e in spans), max(e for _s, e in spans)
 
     @staticmethod
     def _harmony_fits(harmony, plan, bpm):
@@ -359,6 +385,14 @@ class EditorActionsMixin:
             pm = pretty_midi.PrettyMIDI(initial_tempo=bpm)
         publish(Event.STATUS_UPDATE, text="Remix: listening to the vocal...")
         pm = self._follow_sung_vocals(pm, arranger)
+        if not getattr(choice, "new_tune", False):
+            pm = with_heard_music(
+                pm,
+                arranger.model.clips,
+                bpm,
+                self._editor_grid_offset(),
+                getattr(choice, "heard", None),
+            )
         if not has_vocal_lead(pm):
             publish(Event.STATUS_UPDATE, text=REMIX_NO_MELODY)
             QMessageBox.information(self, REMIX_TITLE, REMIX_NO_MELODY)
@@ -370,6 +404,9 @@ class EditorActionsMixin:
             root, scale = self._detected_key(pm)
         if plan is not None:
             pm = self._held_to(pm, plan.end_s)
+        voiced = self._voiced_edges(arranger.model.clips)
+        if voiced is not None:
+            pm = self._held_to(pm, voiced[1])
         options = self._remix_options(
             choice,
             plan,
@@ -378,6 +415,7 @@ class EditorActionsMixin:
             bpm,
             len(arranger.model.tracks),
             self._editor_grid_offset(),
+            voiced,
         )
         try:
             if self._harmony_fits(harmony, plan, bpm):
@@ -409,12 +447,14 @@ class EditorActionsMixin:
             )
             if text
         ]
+        bedded = bool(beds_of(arranger.model.clips))
+        old = "plays softly under them" if bedded else "is muted"
         publish(
             Event.STATUS_UPDATE,
             text=(
                 f"Remixed in {composition.style} at {root} {scale}, "
                 f"{bpm:.0f} BPM: {len(instruments)} new tracks follow the "
-                "vocal and the old backing is muted"
+                f"vocal and the old backing {old}"
                 + "".join(f"; {text}" for text in extras)
             ),
         )
