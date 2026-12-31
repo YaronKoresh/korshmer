@@ -101,7 +101,7 @@ def test_a_mashup_holds_the_planned_level_and_keeps_its_peaks():
     for bar in (12, 39):
         off = _bar_db(out, bar) - _bar_db(mix, bar)
         assert abs(off - (_bar_db(out, 21) - _bar_db(mix, 21))) < 1.7
-    assert _bar_db(out, 20) > _bar_db(out, 9) + 3.0
+    assert _bar_db(out, 20) > _bar_db(out, 9) + 1.5
 
 
 def test_a_silent_mix_is_left_silent():

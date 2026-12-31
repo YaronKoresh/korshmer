@@ -12,14 +12,14 @@ SHORT_BUILD_BARS = 4
 GAP_BEATS = 1.0
 EDGE_S = 0.012
 OPEN_HZ = 20000.0
-CLOSED_HZ = 1600.0
-BUILD_LOW_CUT_HZ = 320.0
+CLOSED_HZ = 2400.0
+BUILD_LOW_CUT_HZ = 240.0
 BUILD_CUT_CURVE = 2.5
 DEEP_HZ = 20.0
 THIN_HZ = 160.0
-LEVEL_DB = 10.0
-BUILD_UNDER_DB = 7.0
-BUILD_DIP_DB = 3.0
+LEVEL_DB = 6.0
+BUILD_UNDER_DB = 3.0
+BUILD_DIP_DB = 1.0
 MOST_FALL = 0.1
 TURN_BARS = 2
 TURN_DB = -10.0
@@ -377,7 +377,7 @@ def _peak_level(music, plan, bar):
 def with_builds(music, plan, bar, beat):
     if not plan.builds:
         return music
-    from korshmer.audio_processing import mashup_builds
+    from korshmer.audio_processing import mashup_builds, mashup_flow
 
     out = music.copy()
     level = _peak_level(music, plan, bar)
@@ -399,7 +399,9 @@ def with_builds(music, plan, bar, beat):
         )
         out[start:stop] = bed + added
         out[stop - edge : stop] *= mashup._ramp(edge, False)[:, None]
-        out[stop:end] = 0.0
+        out[stop:end] = mashup_flow.held_breath(
+            out[max(0, stop - int(beat)) : stop], end - stop, number
+        )
         hit = level * mashup_builds.landing(number)
         room = min(len(hit), len(out) - end)
         out[end : end + room] += hit[:room]

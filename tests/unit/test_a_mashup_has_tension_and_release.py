@@ -97,8 +97,8 @@ def test_every_peak_is_louder_and_brighter_than_the_calm_before_it():
         return 10 * np.log10(bands[-2:].sum() / bands.sum())
 
     for calm, peak in ((8, 16), (28, 36)):
-        assert level(out, peak, peak + 8) > level(out, calm, calm + 4) + 4.0
-        assert bright(peak, peak + 8) > bright(calm, calm + 4) + 1.0
+        assert level(out, peak, peak + 8) > level(out, calm, calm + 4) + 2.0
+        assert bright(peak, peak + 8) > bright(calm, calm + 4) + 0.7
 
 
 def test_a_quiet_stretch_of_a_song_is_still_a_full_peak():
@@ -114,7 +114,7 @@ def test_a_quiet_stretch_of_a_song_is_still_a_full_peak():
     assert first == pytest.approx(second, abs=1.0)
 
 
-def test_a_build_loses_its_bass_grows_stops_and_lands():
+def test_a_build_loses_its_bass_grows_takes_a_breath_and_lands():
     parts = _two_cycles()
     course = mashup_tension.plan_of(parts)
     music = _tones([60.0, 700.0], 52 * BAR)
@@ -124,7 +124,9 @@ def test_a_build_loses_its_bass_grows_stops_and_lands():
 
     assert course.builds == ((8, 8), (28, 8))
     drop = 16 * BAR
-    assert not np.any(out[drop - BEAT : drop])
+    breath = mashup._rms(out[drop - BEAT : drop])
+    before = mashup._rms(out[drop - 2 * BEAT : drop - BEAT])
+    assert 0.1 * before < breath < 0.7 * before
     assert _loud(calm, 60.0, 15, 16) < _loud(calm, 60.0, 9, 10) - 8.0
     added = np.abs(out - calm)
     early = added[8 * BAR : 9 * BAR].mean()

@@ -22,6 +22,8 @@ REST_S = 0.25
 REST_DB = 30.0
 THROW_BARS = 2.0
 THROW_DB = -10.0
+BREATH_DB = -7.0
+LAST_RIDE_BARS = 1.0
 SWELL_BEATS = 4.0
 SWELL_DB = -9.0
 ROOM_HZ = (350.0, 6000.0)
@@ -51,14 +53,26 @@ def _held_db(levels, sounding, size):
     return mashup._db(mean)
 
 
-def ride(mix, plan, bar):
+def held_breath(last, length, seed=0):
+    if length <= 0 or not len(last):
+        return np.zeros((max(0, length), 2), dtype=np.float32)
+    seconds = 2.0 * length / mashup.SAMPLE_RATE
+    level = mashup._rms(last) * 10 ** (BREATH_DB / 20)
+    out = _leveled(_room(last, seconds, seed), level)[:length]
+    edge = min(length // 4, int(EDGE_S * mashup.SAMPLE_RATE))
+    if edge:
+        out[-edge:] *= mashup._ramp(edge, False)[:, None]
+    return out.astype(np.float32)
+
+
+def ride(mix, plan, bar, bars=RIDE_BARS):
     from scipy.ndimage import gaussian_filter1d
 
     levels = _levels_db(mix)
     if not len(levels):
         return np.ones(len(mix), dtype=np.float32)
     sounding = levels > float(np.percentile(levels, 95)) - SOUNDING_DB
-    size = RIDE_BARS * bar / FRAME / 4
+    size = bars * bar / FRAME / 4
     places = (np.arange(len(levels)) + 0.5) * FRAME
     planned = mashup_tension.level_of(plan, len(mix), bar)
     planned = np.interp(
@@ -71,7 +85,7 @@ def ride(mix, plan, bar):
     gains = np.clip(np.median(far[sounding]) - far, -MOST_RIDE_DB, MOST_RIDE_DB)
     at = np.flatnonzero(sounding)
     gains = np.interp(np.arange(len(gains)), at, gains[at])
-    glide = RIDE_GLIDE_BARS * bar / FRAME / 4
+    glide = RIDE_GLIDE_BARS * bars / RIDE_BARS * bar / FRAME / 4
     gains = gaussian_filter1d(gains, max(1.0, glide), mode="nearest")
     curve = np.interp(np.arange(len(mix)), places, gains)
     return (10 ** (curve / 20)).astype(np.float32)

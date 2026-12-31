@@ -476,7 +476,7 @@ FINISHED_RECORDS = {
     "stereo_width": 1.0,
     "max_side_ratio": None,
     "groove_pump_db": 0.0,
-    "contrast": 2.0,
+    "contrast": 1.2,
     "genre_tone_db": 3.0,
     "groove_kick_db": 2.0,
     "groove_bass_duck_db": 3.0,

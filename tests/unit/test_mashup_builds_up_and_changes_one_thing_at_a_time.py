@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from korshmer.audio_processing import mashup
+from korshmer.audio_processing import mashup, mashup_layers
 from korshmer.audio_processing.mashup import Part, Song, Stems, Track
 
 RATE = mashup.SAMPLE_RATE
@@ -113,6 +113,39 @@ def test_a_scratch_marks_a_change_of_song_and_not_a_jump_in_one_song(
     assert not np.any(added[4 * BAR :])
     assert mashup.scratches_of(parts) == [2]
     assert mashup.builds_of(parts) == [1]
+
+
+def test_the_next_song_is_heard_before_it_leads_and_the_last_one_after(
+    monkeypatch,
+):
+    tracks = []
+    for seed in (1, 2):
+        audio = np.zeros((40 * RATE, 4), dtype=np.float32)
+        audio[:, 2:] = _beat_music(40.0, seed)
+        track = Track(str(seed), Song(120.0), audio, False, True)
+        track.beats = np.arange(0.0, 40.0, 0.5)
+        tracks.append(track)
+    parts = [Part("verse", 8, 0, 0), Part("chorus", 8, 1, 0)]
+
+    def bed():
+        stems = Stems(tracks, 120.0)
+        return mashup._music_bed(parts, stems, BAR, float(BEAT), 16 * BAR)
+
+    heard = bed()
+    monkeypatch.setattr(mashup_layers, "add", lambda *given: None)
+    added = heard - bed()
+
+    edge, reach = 8 * BAR, mashup_layers.BARS * BAR
+    assert np.any(added[edge - reach : edge]) and np.any(
+        added[edge : edge + reach]
+    )
+    assert not np.any(added[: edge - reach])
+    assert not np.any(added[edge + reach :])
+    early = mashup._rms(added[edge - reach : edge - reach + BAR])
+    assert mashup._rms(added[edge - 2 * BAR : edge - BAR]) > 1.5 * early
+    late = mashup._rms(added[edge + reach - BAR : edge + reach])
+    assert mashup._rms(added[edge + BAR : edge + 2 * BAR]) > 1.5 * late
+    assert _low(added) < 0.4 * mashup._rms(added)
 
 
 def test_songs_that_were_not_heard_are_named():

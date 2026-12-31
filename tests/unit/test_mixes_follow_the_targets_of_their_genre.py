@@ -145,7 +145,8 @@ def test_calm_singing_brings_the_music_down_with_it():
     out = mashup_voice.with_voice_energy(music, voice)
 
     calm, loud = slice(2 * RATE, 12 * RATE), slice(28 * RATE, 38 * RATE)
-    assert _db(out[calm]) < _db(music[calm]) - 3.0
+    fall = _db(music[calm]) - _db(out[calm])
+    assert 2.0 < fall < 3.5
     assert _db(out[loud]) == pytest.approx(_db(music[loud]), abs=0.7)
 
 
@@ -161,7 +162,7 @@ def test_the_bass_steps_back_only_where_a_kick_really_hits():
     assert not np.any(bass[second + 5 : 2 * second - 10])
 
 
-def test_a_mastered_mashup_keeps_its_calm_parts_calm():
+def test_a_mastered_mashup_keeps_calm_parts_calm_and_not_weak():
     song = _shaped(mix_profiles.usual(mix_profiles.MIX), seconds=48)
     for first in (0, 24):
         song[first * RATE : (first + 12) * RATE] *= 0.55
@@ -175,7 +176,7 @@ def test_a_mastered_mashup_keeps_its_calm_parts_calm():
     out = out.T if out.shape[0] == 2 else out
     calm = _db(out[26 * RATE : 34 * RATE])
     loud = _db(out[38 * RATE : 46 * RATE])
-    assert loud - calm > 4.0
+    assert 2.5 < loud - calm < 5.0
 
 
 def test_a_slope_that_was_asked_for_is_kept_as_asked():
@@ -211,7 +212,7 @@ def test_a_genre_preset_reaches_its_levels_from_any_recording():
         assert level - heard[0] == pytest.approx(goal - wanted[0], abs=1.0)
 
 
-def test_a_short_build_sinks_step_by_step_and_the_peak_jumps():
+def test_a_short_build_sinks_step_by_step_and_the_peak_lifts():
     from korshmer.audio_processing import mashup_tension
 
     energy = np.array([0.7, 0.7, 0.7, 0.75, 0.8, 0.85, 1.0, 1.0])
@@ -225,4 +226,4 @@ def test_a_short_build_sinks_step_by_step_and_the_peak_jumps():
     at = np.arange(len(level)) * 512 / bar
     by_bar = [level[(at >= n) & (at < n + 1)].mean() for n in range(8)]
     assert min(np.diff(by_bar)[:5]) > -3.0
-    assert by_bar[6] - by_bar[5] > 4.0
+    assert 1.5 < by_bar[6] - by_bar[5] < 4.0

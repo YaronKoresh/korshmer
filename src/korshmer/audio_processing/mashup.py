@@ -1556,7 +1556,7 @@ def _played_on(parts, bar_beats=BAR_BEATS):
 
 
 def _music_bed(parts, stems, bar, beat, total, made=None):
-    from korshmer.audio_processing import mashup_breaks
+    from korshmer.audio_processing import mashup_breaks, mashup_layers
 
     parts = _played_on(parts, stems.bar_beats)
 
@@ -1619,6 +1619,7 @@ def _music_bed(parts, stems, bar, beat, total, made=None):
         out[first:last] += piece[first - start : last - start] * 10 ** (
             gain / 20
         )
+    mashup_layers.add(out, parts, stems, gains, bar, beat)
     turn = 0
     for (start, _piece), cue in zip(pieces, cues, strict=True):
         if cue is None:
@@ -1826,6 +1827,7 @@ def render(parts, stems):
     from korshmer.audio_processing import (
         mashup_band,
         mashup_breaks,
+        mashup_endings,
         mashup_flow,
         mashup_tension,
         mashup_voice,
@@ -1846,6 +1848,8 @@ def render(parts, stems):
     music = _music_tone(backing.audio)
     vocal = mashup_voice.held(vocal)
     course = mashup_tension.plan_of(parts, clashing_parts(parts, stems.tracks))
+    ending = mashup_endings.kind_for(parts, [t.name for t in stems.tracks])
+    course = mashup_endings.kept_strong(course, ending)
     music = mashup_flow.carried(ducked(music, vocal), course, bar)
     music = mashup_tension.shaped(music, course, bar)
     music = mashup_voice.under_voice(music, vocal)
@@ -1859,11 +1863,16 @@ def render(parts, stems):
     music = mashup_tension.with_builds(music, course, bar, beat)
     vocal = mashup_voice.balanced(vocal, music)
     music = music + turns
+    steady = mashup_flow.ride(
+        music + vocal, course, bar, mashup_flow.LAST_RIDE_BARS
+    )[:, None]
+    music, vocal = music * steady, vocal * steady
     out = music + vocal
     opening = min(bar, total)
     out[:opening] *= _ramp(opening, True)[:, None]
-    closing = min(parts[-1].bars * bar, total)
-    out[total - closing :] *= _ramp(closing, False)[:, None]
+    out = mashup_endings.finished(
+        out, ending, parts[-1].bars, bar, beat, len(parts)
+    )
     out = mashup_voice.with_headroom(out, LIMIT_DB)
     return limited(out), music, vocal, backing
 

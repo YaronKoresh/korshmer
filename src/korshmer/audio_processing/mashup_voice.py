@@ -25,10 +25,16 @@ GATE_GLIDE_S = 0.08
 REST_SHARE = 0.2
 ENERGY_S = 6.0
 ENERGY_SHARE = 1.0
-MOST_CALM_DB = 5.0
+MOST_CALM_DB = 3.0
 CALM_GLIDE_S = 2.0
 PEAK_BLOCK_S = 0.05
 LIMITED_DB = 2.0
+STEADY_S = 4.0
+STEADY_GLIDE_S = 2.5
+STEADY_SHARE = 0.65
+STEADY_FREE_DB = 0.75
+STEADY_REACH_DB = 12.0
+MOST_STEADY_DB = 4.0
 
 
 def _frames_db(audio):
@@ -142,6 +148,27 @@ def with_voice_energy(music, voice, sample_rate=mashup.SAMPLE_RATE):
     at = np.flatnonzero(sounding)
     gains = np.interp(np.arange(len(calm)), at, calm[at])
     return music * _applied(music, gains, CALM_GLIDE_S)[:, None]
+
+
+def steadied(mix, sample_rate=mashup.SAMPLE_RATE):
+    levels = _frames_db(mix)
+    if not len(levels):
+        return mix
+    sounding = _sounding(levels)
+    if not sounding.any():
+        return mix
+    held = _phrase_db(
+        levels, sounding, STEADY_S * sample_rate / mashup.SAMPLE_RATE
+    )
+    middle = float(np.median(held[sounding]))
+    near = sounding & (held > middle - STEADY_REACH_DB)
+    far = held - middle
+    beyond = np.sign(far) * np.maximum(np.abs(far) - STEADY_FREE_DB, 0.0)
+    gains = np.clip(-STEADY_SHARE * beyond, -MOST_STEADY_DB, MOST_STEADY_DB)
+    at = np.flatnonzero(near)
+    gains = np.interp(np.arange(len(gains)), at, gains[at])
+    glide = STEADY_GLIDE_S * sample_rate / mashup.SAMPLE_RATE
+    return (mix * _applied(mix, gains, glide)[:, None]).astype(np.float32)
 
 
 def with_headroom(audio, ceiling_db):

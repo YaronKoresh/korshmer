@@ -868,6 +868,10 @@ def mix_render_with_clips(
                 voice_room.MIX_BROAD_DB,
             )
         mix = mix + voice
+        if any(clip.get("balanced") is True for clip in sung):
+            from korshmer.audio_processing import mashup_voice
+
+            mix = mashup_voice.steadied(mix, sample_rate)
     peak = float(np.max(np.abs(mix))) if mix.size else 0.0
     ceiling = float(10 ** (float(headroom_db) / 20.0))
     if peak > ceiling and peak > 0:
