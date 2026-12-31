@@ -161,7 +161,7 @@ Set these as environment variables before starting KORSHMER.
 
 | Variable | Effect |
 |----------|--------|
-| `KORSHMER_SOUNDFONT` | Path to a different SoundFont |
+| `KORSHMER_SOUNDFONT` | Path to a different SoundFont. When the file is not there, the SoundFont in `fluidsynth/` plays and the log names the missing file. |
 | `KORSHMER_ENABLE_USER_PLUGINS=1` | Loads every plugin in `saved_data/plugins/` (see [Plugins](#plugins)) |
 | `KORSHMER_HEALTH_PORT` | Starts the local [health server](#health-server) on this port |
 | `KORSHMER_LOG_FORMAT=json` | One JSON object per log line (`time`, `level`, `logger`, `file`, `line`, `thread`, `message`, plus `exception`, `stack`, `correlation_id` and any `extra` fields when they apply) |

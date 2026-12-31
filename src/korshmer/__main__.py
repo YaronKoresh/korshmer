@@ -19,7 +19,9 @@ from korshmer.constants import (
     BASE_DIR,
     DATA_DIR,
     FLUID_DIR,
+    MISSING_SOUNDFONT,
     SF3_PATH,
+    SOUNDFONT_ENV,
     TEMP_DIR,
 )
 from korshmer.core.audio_setup import init_audio_and_midi_processors
@@ -1534,10 +1536,21 @@ def read_command_line(argv=None):
     parser.parse_known_args(argv)
 
 
+def warn_of_missing_soundfont(missing=MISSING_SOUNDFONT):
+    if missing:
+        logging.warning(
+            "Ignoring %s=%r: file not found, using %s",
+            SOUNDFONT_ENV,
+            missing,
+            SF3_PATH,
+        )
+
+
 def main(argv=None):
     check_gpu(argv)
     read_command_line(argv)
     initialize_logging()
+    warn_of_missing_soundfont()
     install_crash_handler()
     register_exit_cleanup()
     load_plugins()
